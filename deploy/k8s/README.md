@@ -37,6 +37,7 @@ eval "$(minikube -p flavors docker-env)"          # this shell's `docker` now ta
 docker build -t flavors/backend:dev .             # the monolith (root Dockerfile)
 docker build -f deploy/web/Dockerfile -t flavors/web:dev .
 docker build -f services/identity/Dockerfile -t flavors-identity:dev .   # identity (build from the repo root: it needs libs/)
+docker build -f services/brand/Dockerfile -t flavors-brand:dev .         # the brand service (same)
 # other services, once they exist (Phase 1):  docker build -f services/<name>/Dockerfile -t flavors/<name>:dev .
 ```
 
