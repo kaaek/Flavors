@@ -13,7 +13,7 @@ public class OpenApiConfig {
     OpenAPI flavorsOpenApi() {
         return new OpenAPI().info(new Info()
                 .title("Flavors API")
-                .description("REST API of the Flavors platform. Most endpoints need a login session and, "
+                .description("REST API of the Flavors platform. Most endpoints need a login (the identity service sets an access-token cookie) and, "
                         + "for state-changing requests, the X-XSRF-TOKEN header (see docs/Architecture.md §5).")
                 .version("v1"));
     }

@@ -43,6 +43,17 @@ spec:
                 secretKeyRef: { name: flavors-secrets, key: monolith-db-password }
             - name: FLAVORS_PROOF_STORAGE_PATH
               value: /tmp/proof-files
+            # Logins are JWTs from identity (FLAVORS_JWKS_URI etc. come from the ConfigMap); revocation events
+            # arrive over RabbitMQ.
+            - name: FLAVORS_INTERNAL_KEY
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: internal-api-key }
+            - name: SPRING_RABBITMQ_USERNAME
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: rabbitmq-username }
+            - name: SPRING_RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: rabbitmq-password }
           resources:
             requests: { cpu: 200m, memory: 512Mi }
             limits: { memory: 1Gi }

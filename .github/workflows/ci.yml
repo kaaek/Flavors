@@ -27,6 +27,13 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: maven
+          cache-dependency-path: |
+            backend/pom.xml
+            libs/**/pom.xml
+      # The backend is a JWT resource server built on the shared platform library (libs/): install it first.
+      # libs.yml runs the libraries' own tests; here they are only compiled.
+      - run: ./mvnw -B -q -DskipTests install
+        working-directory: libs
       # The integration tests start Postgres through Testcontainers; GitHub's runners have Docker.
       - run: ./mvnw -B verify
         working-directory: backend

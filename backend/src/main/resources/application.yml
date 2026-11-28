@@ -33,20 +33,22 @@ spring:
   flyway:
     locations: classpath:db/migration
 
-  mail:
-    host: ${MAIL_HOST:localhost}
-    port: ${MAIL_PORT:1025}
-    username: ${MAIL_USERNAME:}
-    password: ${MAIL_PASSWORD:}
-    properties:
-      mail.smtp.auth: ${MAIL_AUTH:false}
-      mail.smtp.starttls.enable: ${MAIL_STARTTLS:false}
+  # Only the part of the platform library the monolith needs is switched on: the JWT resource server
+  # (SecurityConfig builds it) and the revocation deny-list. The rest (audit, idempotency, outbox, the error
+  # handler) the monolith still has its own copies of.
+  autoconfigure:
+    exclude:
+      - com.flavors.platform.config.PlatformAutoConfiguration
+      - com.flavors.platform.security.PlatformSecurityConfiguration
+      - com.flavors.platform.outbox.OutboxAutoConfiguration
 
-  # Login sessions live in Postgres (Spring Session JDBC), so users stay logged in across
-  # redeploys. Flyway's V1 creates the tables; Spring must not try to create them itself.
-  session:
-    jdbc:
-      initialize-schema: never
+  # RabbitMQ is only used to hear identity's "this user's logins are revoked" events (see flavors.platform).
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+    virtual-host: ${RABBITMQ_VHOST:/}
 
   servlet:
     multipart:
@@ -62,22 +64,11 @@ server:
   # trust the X-Forwarded-* headers, so it knows the original request was HTTPS
   # (needed later for Secure cookies and correct redirect URLs).
   forward-headers-strategy: framework
-  servlet:
-    session:
-      cookie:
-        # JavaScript can't read the session cookie, so an XSS bug can't steal the session.
-        http-only: true
-        # Sent over HTTPS only. Turned off in application-dev.yml for plain-HTTP localhost.
-        secure: true
-        # Not sent on requests started by other sites (forms, images), except top-level links.
-        # Together with CSRF tokens, this blocks cross-site request forgery.
-        same-site: lax
 
 management:
   health:
-    # Password-reset email is an external notification channel, not a prerequisite for serving
-    # the app. A temporary SMTP outage must not make Railway restart an otherwise healthy service.
-    mail:
+    # The broker only carries revocation events; an outage must not make Railway restart a healthy service.
+    rabbit:
       enabled: false
   endpoints:
     web:
@@ -89,15 +80,27 @@ management:
       show-details: never
 
 flavors:
+  platform:
+    security:
+      # Identity's public keys. The default is the service name on the compose/Kubernetes network; anywhere
+      # else (Railway) set FLAVORS_JWKS_URI. Keys are fetched on the first login-protected request, so a wrong
+      # address never stops the app from starting; every protected call just answers 401 until it is right.
+      jwks-uri: ${FLAVORS_JWKS_URI:http://identity:8080/.well-known/jwks.json}
+      issuer: ${FLAVORS_JWT_ISSUER:}
+      access-cookie-name: ${FLAVORS_ACCESS_COOKIE:flavors_access}
+    revocation:
+      # Hear identity's "logins revoked" events (needs RabbitMQ). Off, a suspended user or a reset password
+      # is only refused when the access token expires (5 minutes).
+      enabled: ${FLAVORS_REVOCATION_ENABLED:false}
+  identity:
+    # Registration calls identity's internal API (never routed by the gateway) to create and activate accounts.
+    base-url: ${FLAVORS_IDENTITY_URL:http://identity:8080}
+    internal-key: ${FLAVORS_INTERNAL_KEY:}
   payout:
     # Independent of collection. Simulation requires explicit opt-in AND an active dev/test profile.
     mode: ${FLAVORS_PAYOUT_MODE:disabled}
   app:
     base-url: ${FLAVORS_APP_BASE_URL:http://localhost:5173}
-  mail:
-    # SMTP remains available locally; use Resend HTTPS on Railway Hobby staging.
-    provider: ${FLAVORS_MAIL_PROVIDER:smtp}
-    from: ${FLAVORS_MAIL_FROM:no-reply@flavors.local}
   # Whish Money (EEC-44, docs/README.md). Credentials come from the environment only and are never committed.
   # mock = no network and no money (default, dev and tests); sandbox | live = call Whish at WHISH_BASE_URL;
   # disabled = no payments (production default until the merchant account is ready).

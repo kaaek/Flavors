@@ -8,6 +8,7 @@ history**. `_template` is the starting point; it is a working service, not a stu
 libs/platform    shared Spring Boot library: JWT, CSRF, errors, audit, idempotency, outbox/inbox, Money
 libs/contracts   versioned event and internal-API records (no framework dependency)
 services/_template
+services/identity   accounts, login, JWT issuing, refresh tokens (EEC-95 P1a; shares the monolith's database for now)
 ```
 
 ## Build and test locally

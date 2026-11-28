@@ -14,12 +14,12 @@ flowchart LR
         APP["Spring Boot app<br/>serves the SPA + /api/**"]
         DB[("PostgreSQL 17")]
     end
-    SPA -- "same origin: HTTPS, session cookie" --> APP
+    SPA -- "same origin: HTTPS, JWT cookies" --> APP
     APP -- JDBC --> DB
 ```
 
 - **One deployable.** The Spring Boot jar serves the built React files *and* the JSON API from the
-  same origin. So there is no CORS, the browser sends the session cookie on its own, and each
+  same origin. So there is no CORS, the browser sends the login cookies on its own, and each
   environment is one service plus one database.
 - **Monorepo:** `backend/` (Maven), `frontend/` (Vite), `docs/`, with one `Dockerfile` at the root
   that builds both.
@@ -315,8 +315,10 @@ classes instead of writing second copies.
   belongs to the current brand" (NF-1).
 - **Errors:** JSON `ProblemDetail`. **401** means not logged in, **403** means logged in with the wrong role.
   There are no redirects to a login page; the SPA decides what to show.
-- **Sessions:** server-side sessions stored in Postgres (Spring Session JDBC), so users stay logged in
-  across redeploys. The cookie is HttpOnly, Secure (staging/prod) and SameSite=Lax.
+- **Logins:** a short-lived JWT access token (5 minutes) issued by the identity service and sent in the
+  HttpOnly, Secure (staging/prod), SameSite=Lax cookie `flavors_access`, plus a rotated refresh token. There is no
+  server-side session any more; see §21 for the flow. The role rules above are unchanged in meaning: the user and
+  `ROLE_ADMIN_MFA` are rebuilt from the token's claims on every request.
 - **CSRF:** on, using Spring Security's SPA mode. The token travels in the `XSRF-TOKEN` cookie (readable by
   JavaScript) that the frontend echoes back in the `X-XSRF-TOKEN` header on every POST/PUT/PATCH/DELETE.
   `<AuthProvider>`'s initial `GET /api/me` forces Spring's SPA support to write that cookie before the first login.
@@ -324,11 +326,12 @@ classes instead of writing second copies.
   request cache would also create a session row for every anonymous 401.
 - **Passwords:** BCrypt (delegating encoder, hashes stored as `{bcrypt}...`). `AppUserDetailsServiceImpl` loads
   accounts case-insensitively by email; a suspended user loads as disabled, so login is refused (FR-F19.12).
-- **Logged-in user:** `CurrentUser` (id, email, role), injected with `@AuthenticationPrincipal`. It is
-  Java-serialized into the session table, so change its fields with care.
-- **Tests:** `RoleGuardTest` (every role × area, 401/403 bodies, CSRF), `MeControllerTest`, `SecurityIT`
-  (health public, no session on 401, CSRF cookie), `AppUserDetailsServiceImplIT`.
-- **Authentication endpoints:** UC-F19.3 adds session login and logout plus one-use, SHA-256-hashed password-reset
+- **Logged-in user:** `CurrentUser` (id, email, role), injected with `@AuthenticationPrincipal`. It is rebuilt
+  from the access token's claims on every request and never stored, so its fields can change freely.
+- **Tests:** `RoleGuardTest` (every role × area, 401/403 bodies, CSRF), `SecurityIT` (health public, no session on
+  401), `JwtResourceServerIT` (real signed tokens, role rules, revoked logins). Login, `/api/me`, password reset and
+  admin MFA moved to `services/identity` with their tests (§21).
+- **Authentication endpoints** (now served by the identity service, §21): UC-F19.3 adds login and logout plus one-use, SHA-256-hashed password-reset
   tokens that expire after one hour. A newer request invalidates all earlier unused tokens. A successful reset
   invalidates all of that user's sessions. Reset mail is sent only after the token transaction commits; mail
   failures are logged without changing the generic public response, which is identical whether the email exists.
@@ -383,6 +386,7 @@ decisions (UC-F7.2, F8.1). QR double scans are handled by the `redemption.claim_
   `ADMIN_SEEDED` audit entry **only if that email doesn't exist yet**, so it is safe to run on every start.
   It fails fast if enabled without credentials.
 - No password is ever in git or in a migration.
+- Since EEC-95 P1a the seeder lives in the identity service (`services/identity`), with the same variables.
 - It uses the Spring property names `flavors.seed.admin.enabled`, `flavors.admin.email` and `flavors.admin.password`
   (the environment variables above, by Spring's relaxed binding). The account and its audit entry are created in one
   transaction, and a startup race with another instance is tolerated (the unique email index decides).
@@ -725,7 +729,7 @@ Non-party and unknown ids answer 404 (NF-1). A campaign that can't be paid now (
 A logged-in **BRAND** opens `/brand/creators/:creatorId/portfolio` from the creator search results.
 `App.tsx` guards this route using `RequireRole` and `AppShell`. The read-only React page
 `brand/CreatorPortfolioPage.tsx` loads `GET /api/brand/creators/{creatorId}/portfolio` through
-`apiFetch`/`useFetch` (same-origin session cookie). The backend `CreatorPortfolioController` delegates
+`apiFetch`/`useFetch` (same-origin login cookies). The backend `CreatorPortfolioController` delegates
 to `PortfolioViewService` / `PortfolioViewServiceImpl`, which assembles a
 `CreatorPortfolioResponse` DTO from the approved creator, connected social accounts, featured
 campaigns, tracked redemptions, and reviews. The browser never receives JPA entities.
@@ -1075,7 +1079,8 @@ Errors preserve last-known data with a stale-data warning. The UI never equates 
 - **Requirement:** FT-71/NF-10. Admins must complete a second factor before accessing admin functions.
 - **Password stage:** `POST /api/public/auth/login` validates credentials. For ADMIN accounts it returns
   `{ "mfaRequired": true, "enrolled": boolean }` and stores an unprivileged, five-minute challenge
-  in the server-side Spring Session; it does **not** issue a fully authenticated session.
+  in a signed, HttpOnly challenge cookie (since EEC-95 P1a, §21; it was the server-side session before); it does
+  **not** issue a fully authenticated session.
 - **Enrollment:** `POST /api/public/auth/mfa/enroll/start` returns a one-time TOTP secret in manual/Base32
   and `otpauth://` form. `POST /api/public/auth/mfa/enroll/confirm` validates a six-digit code,
   encrypts the secret using AES-256-GCM and stores ten randomly generated recovery-code hashes.
@@ -1083,9 +1088,9 @@ Errors preserve last-known data with a stale-data warning. The UI never equates 
 - **Authentication:** `POST /api/public/auth/mfa/verify` checks a TOTP code in a narrow ±1-step
   clock-skew window and atomically advances `last_used_step`, rejecting reuse.
   `POST /api/public/auth/mfa/recovery` atomically consumes a single-use recovery code.
-- **Authorization:** Full admin sessions have `ROLE_ADMIN_MFA` in addition to `ROLE_ADMIN`.
-  All `/api/admin/**` endpoints require `ROLE_ADMIN_MFA`; previously issued sessions containing
-  only `ROLE_ADMIN` cannot bypass this check.
+- **Authorization:** A fully authenticated admin's access token has the `mfa` claim, which gives
+  `ROLE_ADMIN_MFA` in addition to `ROLE_ADMIN`. All `/api/admin/**` endpoints require `ROLE_ADMIN_MFA`; a
+  password-only admin token cannot bypass this check.
 - **Brute-force defense:** A pending challenge expires in five minutes and permits up to five
   local verification attempts. A PostgreSQL-backed attempt counter additionally limits guesses
   across sessions to five per fifteen minutes per admin. The normal password login's rate limits
@@ -1108,3 +1113,93 @@ Errors preserve last-known data with a stale-data warning. The UI never equates 
 - Offers are read directly from EEC-41: campaign **ACTIVE**, offer not expired (restaurant-local end-of-expiry day), and successful redemption count strictly below `maxRedemptions` when set. Valid days/hours are visible restrictions, not a reason to hide an otherwise live offer during closed hours. No data is cached, so each request reflects expiry and caps.
 - The public DTO includes only creator display information, restaurant name, branch names/locations, and offer conditions. It never exposes diner identifiers, private campaign budgets, internal IDs for users, or redemption details.
 - `/s/:slug` is the public SPA route; creators copy the link from `/creator/storefront`. QR claiming and redemption belong to EEC-42/EEC-11, and are not implemented by this story. No Flyway migration is required.
+
+## 21. Identity service and the JWT login (EEC-95 P1a) — built
+
+The identity service (`services/identity`, image `flavors-identity`) is the first domain service cut out of the
+monolith (plan: `EEC-95`, section 1.1 "identity"). It owns accounts and logins; every other service, including the
+monolith, only *validates* the tokens it issues.
+
+**What it owns.** The tables `app_user`, `password_reset_token`, `admin_mfa`, `admin_mfa_recovery_code`,
+`admin_mfa_attempt` and the new `refresh_token` (migration `V14`). In Phase 1 it connects to the **same Postgres
+database as the monolith**: its own Flyway is off, and schema changes go into `backend/.../db/migration`. It writes
+audit rows (`AuditLogger`), uses `IdempotencyService` and the outbox from `libs/platform`.
+
+**Endpoints** (same paths as before; the gateway routes them, see `deploy/gateway/nginx.conf`):
+
+| Path | What |
+|---|---|
+| `POST /api/public/auth/login` | email + password; sets the cookies below. An admin gets `{mfaRequired, enrolled}` and a challenge cookie instead |
+| `POST /api/public/auth/mfa/{enroll/start, enroll/confirm, verify, recovery}` | admin second factor (EEC-75); success starts the real login with `mfa=true` |
+| `POST /api/auth/refresh` | new access token + new refresh token (the old refresh token is spent) |
+| `POST /api/auth/logout` | works without a valid access token (it is permitted, CSRF-protected): revokes the login's refresh-token family named by the refresh cookie, audits, clears the cookies |
+| `GET /api/me` | who is logged in, from the token's claims (no database read) |
+| `POST /api/public/auth/password-reset/{request, confirm}` | one-use tokens; a reset ends every login of the user |
+| `GET /.well-known/jwks.json` | the public keys every service validates tokens with |
+| `/api/admin/users/**` | routed to identity for EEC-56 (suspend); no endpoint exists there yet |
+| `POST /internal/users`, `POST /internal/users/{id}/activate`, `DELETE /internal/users/{id}/pending` | registration (below). **Not routed by the gateway**; they need the `X-Flavors-Internal-Key` header |
+
+**Token flow.**
+
+```text
+browser                      gateway                identity                     any service (monolith, ...)
+  | POST /api/public/auth/login  |------------------->|  check password (BCrypt), status ACTIVE
+  |                              |                    |  issue access token (RS256, 5 min) + refresh token
+  |<-- Set-Cookie flavors_access (HttpOnly, Secure, SameSite=Lax, Path=/)         claims: sub, role, mfa, email
+  |<-- Set-Cookie flavors_refresh (HttpOnly, Secure, SameSite=Lax, Path=/api/auth) opaque, stored hashed
+  | GET /api/brand/... (cookie)  |---------------------------------------------------->| validate signature against
+  |                              |                    |<-- GET /.well-known/jwks.json  | identity's JWKS (cached),
+  |                              |                    |                                | expiry, issuer, claims, deny-list
+  | 401 (access token expired)   |                                                     | CurrentUser from the claims
+  | POST /api/auth/refresh ----->|------------------->|  rotate: old refresh token spent, new pair issued
+  | retry the call               |
+```
+
+- **Access token:** a JWT signed with RS256, 5 minutes. Claims: `sub` (user id), `role`, `mfa`, plus `email` (shown
+  as the actor in audit rows) and the usual `iss`, `iat`, `exp`, `jti`. `ROLE_ADMIN_MFA` is granted only when an
+  `ADMIN` token has `mfa=true`. The signing key comes from `FLAVORS_JWT_PRIVATE_KEY` (a PKCS#8 PEM, shared by all
+  replicas); the dev profile generates a throw-away one (every restart then logs everyone out).
+- **Cookies:** the access cookie goes to every API path; the refresh cookie only to `/api/auth/**`, so no other
+  service ever receives it. A stale access cookie never blocks `/api/public/**` or the refresh call (the platform's
+  `CookieTokenFilter` ignores it there). CSRF is unchanged (the double-submit `XSRF-TOKEN` cookie); a request that
+  carries an `Authorization: Bearer` header (service-to-service) skips it.
+- **Refresh tokens:** random 256 bits, only the SHA-256 hash is stored (`refresh_token`). One login is one *family*.
+  Each use rotates the token. Presenting an already spent token means it was copied, so the whole family is revoked
+  (`REFRESH_TOKEN_REUSE` is audited). A suspended user cannot refresh. Known limitation: a second browser tab that
+  replays a spent refresh token revokes the whole family, so multi-tab sessions can be logged out together; a short
+  grace window is a possible follow-up.
+- **Revocation:** a password reset (and, with EEC-56, a suspension) deletes the user's refresh tokens and publishes
+  `UserSessionsRevoked` (`libs/contracts`) through the outbox. Every service keeps a short in-memory **deny-list**
+  keyed by user id and token issue time (`RevocationDenyList`, fed from RabbitMQ): a token issued at or before the
+  revocation is refused at once instead of living out its 5 minutes. `iat` has one-second resolution, so a login in
+  the very second of a reset is refused too. Logging out ends this login's refresh tokens only; its access token
+  stays valid until it expires (at most 5 minutes).
+- **Admin second factor:** the password step answers with a signed challenge cookie (`flavors_mfa_challenge`, 5
+  minutes, only sent to `/api/public/auth/mfa/**`) that holds the user id, the failed tries and, during first-time
+  enrollment, the encrypted TOTP secret; it replaces the server session the monolith used. The database attempt
+  counter (`admin_mfa_attempt`) stays the real brake on guessing.
+- **Registration:** the brand and creator registration flows (still in the monolith) no longer write `app_user`.
+  They call `POST /internal/users` (status `PENDING_PROFILE`), write the profile in one local transaction,
+  call `activate` only after that transaction has committed, and call `DELETE .../pending` if anything fails before. A sweeper in identity deletes
+  pending users nobody finished. A `PENDING_PROFILE` user cannot log in.
+
+**The monolith** is now a JWT resource server: `SecurityConfig` builds the platform's rules (`libs/platform`)
+with a `CurrentUser` rebuilt from the claims. Spring Session JDBC, mail, login, logout, reset and MFA code were
+removed (the V1 session tables stay in the schema). It needs `FLAVORS_JWKS_URI` and `FLAVORS_IDENTITY_URL` (they default to the service
+name `identity:8080` on the compose and Kubernetes networks; anywhere else, such as Railway, they must be set, and
+until identity is reachable every protected call answers 401 and registration answers 503) and, for the
+deny-list, RabbitMQ with `FLAVORS_REVOCATION_ENABLED=true`.
+**Everyone is logged out once at the cutover.**
+
+**Running it.** `docker compose -f deploy/compose/docker-compose.yml up -d --build` starts identity next to the
+monolith; the gateway (`http://localhost:8088`) routes the identity paths to it and everything else to the monolith.
+A local admin is seeded (`admin@flavors.local` / `dev-admin-password`; log in, then enroll an authenticator). On
+Kubernetes (`deploy/k8s`) identity is one replica until its signing key is shared through the Secret key
+`jwt-private-key`.
+
+**Tests.** `services/identity`: `AuthFlowIT` (cookies and claims, JWKS, refresh rotation and reuse, logout, password
+reset ending logins, admin MFA with the `mfa` claim, the internal registration API), `RoleGuardTest`, `SecurityIT`,
+`AuthControllerTest`, `MeControllerTest`, `AdminMfaServiceIT`, `PasswordResetServiceImplIT`, and the others moved from
+the monolith. Its tests build the schema from the monolith's migrations. `backend`: `JwtResourceServerIT`,
+`RestIdentityClientTest`, and the registration ITs, which use a stand-in for identity.
+
