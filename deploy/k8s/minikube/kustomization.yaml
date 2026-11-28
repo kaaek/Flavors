@@ -7,7 +7,7 @@ resources:
 
 # Placeholder tags in the base become :dev, the tag the README builds into Minikube.
 images:
-  - name: flavors/identity
+  - name: flavors-identity
     newTag: dev
   - name: flavors/creator
     newTag: dev

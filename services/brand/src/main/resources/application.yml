@@ -65,8 +65,16 @@ flavors:
       # No outbox/inbox tables exist in the shared database yet (the monolith's schema has none) and this
       # service emits no events in Phase 1, so the relay stays off.
       relay-enabled: false
+    revocation:
+      # Hear identity's "logins revoked" events (suspension, password reset) over RabbitMQ, so a revoked token is
+      # refused at once instead of when it expires. Off, only expiry (5 minutes) ends it.
+      enabled: ${FLAVORS_REVOCATION_ENABLED:false}
     security:
       # Identity's public keys. Required: no default, so a missing value fails startup.
       jwks-uri: ${FLAVORS_JWKS_URI}
       issuer: ${FLAVORS_JWT_ISSUER:}
       access-cookie-name: ${FLAVORS_ACCESS_COOKIE:flavors_access}
+  identity:
+    # Brand registration calls identity's internal user API (never routed by the gateway).
+    base-url: ${FLAVORS_IDENTITY_URL:http://identity:8080}
+    internal-key: ${FLAVORS_INTERNAL_KEY:}

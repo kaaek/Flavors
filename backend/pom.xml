@@ -22,6 +22,9 @@
         <java.version>25</java.version>
         <!-- Railway Buckets speak the S3 API. Pin the client so builds stay reproducible. -->
         <aws.sdk.version>2.57.11</aws.sdk.version>
+        <!-- The shared platform (libs/): JWT resource server, revocation deny-list. Install first:
+             ./mvnw -f ../libs/pom.xml install (CI and the Dockerfile do it). -->
+        <flavors.libs.version>0.0.1-SNAPSHOT</flavors.libs.version>
     </properties>
 
     <!-- Spring Boot 4 splits auto-configuration into modules: each feature has its own
@@ -47,15 +50,17 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-security</artifactId>
         </dependency>
+        <!-- Logins are JWTs issued by the identity service (services/identity). The platform library
+             validates them against identity's JWKS and keeps the deny-list of revoked logins. -->
         <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-mail</artifactId>
+            <groupId>com.flavors</groupId>
+            <artifactId>flavors-platform</artifactId>
+            <version>${flavors.libs.version}</version>
         </dependency>
-        <!-- Stores login sessions in Postgres instead of server memory, so users stay
-             logged in across redeploys. The tables are created by Flyway (V1). -->
         <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-session-jdbc</artifactId>
+            <groupId>com.flavors</groupId>
+            <artifactId>flavors-contracts</artifactId>
+            <version>${flavors.libs.version}</version>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>

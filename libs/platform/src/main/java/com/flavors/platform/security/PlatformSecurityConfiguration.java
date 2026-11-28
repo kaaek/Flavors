@@ -1,5 +1,7 @@
 package com.flavors.platform.security;
 
+import com.flavors.platform.revocation.RevocationDenyList;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -9,7 +11,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
+import org.springframework.core.convert.converter.Converter;
+import org.springframework.security.authentication.AbstractAuthenticationToken;
+import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configurers.AuthorizeHttpRequestsConfigurer;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -34,12 +41,13 @@ public class PlatformSecurityConfiguration {
 
     @Bean
     @ConditionalOnMissingBean(JwtDecoder.class)
-    JwtDecoder platformJwtDecoder(PlatformSecurityProperties properties) {
+    JwtDecoder platformJwtDecoder(PlatformSecurityProperties properties,
+                                  ObjectProvider<RevocationDenyList> denyList) {
         if (properties.jwksUri() == null || properties.jwksUri().isBlank()) {
             // Like the PG* variables: a missing value fails startup instead of leaving the service open.
             throw new IllegalStateException("flavors.platform.security.jwks-uri must point at identity's JWKS URL");
         }
-        return PlatformJwt.decoder(properties);
+        return PlatformJwt.decoder(properties, denyList.getIfAvailable());
     }
 
     @Bean
@@ -62,9 +70,39 @@ public class PlatformSecurityConfiguration {
     /** The platform rules, for a service that builds its own chain but wants the same behaviour. */
     public static void configure(HttpSecurity http, PlatformSecurityProperties properties,
                                  ProblemDetailSecurityHandler errors, JwtDecoder jwtDecoder) throws Exception {
+        configure(http, properties, errors, jwtDecoder, Options.defaults());
+    }
+
+    /**
+     * What a service may change when it builds its own chain.
+     *
+     * @param converter       turns a validated token into the {@code Authentication} (default: platform
+     *                        {@link CurrentUser} principal; the monolith keeps its own principal class)
+     * @param firstRules      extra request rules checked before the platform ones (e.g. a service's own
+     *                        public paths such as the JWKS endpoint); may be null
+     * @param permitUnmatched true lets paths outside the rules below through (the monolith also serves the
+     *                        SPA's files); false (default) requires a token for them
+     */
+    public record Options(
+            Converter<Jwt, ? extends AbstractAuthenticationToken> converter,
+            Customizer<AuthorizeHttpRequestsConfigurer<HttpSecurity>.AuthorizationManagerRequestMatcherRegistry> firstRules,
+            boolean permitUnmatched) {
+
+        public static Options defaults() {
+            return new Options(PlatformJwt.converter(), null, false);
+        }
+    }
+
+    public static void configure(HttpSecurity http, PlatformSecurityProperties properties,
+                                 ProblemDetailSecurityHandler errors, JwtDecoder jwtDecoder, Options options)
+            throws Exception {
         http
                 // Rules are checked top to bottom; the first matching one wins.
-                .authorizeHttpRequests(auth -> auth
+                .authorizeHttpRequests(auth -> {
+                    if (options.firstRules() != null) {
+                        options.firstRules().customize(auth);
+                    }
+                    auth
                         // Diner pages: storefront, offer claim, QR page. No account needed.
                         .requestMatchers("/api/public/**").permitAll()
                         .requestMatchers("/api/creator/**").hasRole(Role.CREATOR.name())
@@ -85,15 +123,21 @@ public class PlatformSecurityConfiguration {
                         // Kubernetes probes and the CI smoke test. Other actuator endpoints are not exposed;
                         // denying them guards against exposing one by mistake.
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
-                        .requestMatchers("/actuator/**").denyAll()
-                        // Internal service-to-service APIs and anything else: a valid token is required.
-                        .anyRequest().authenticated())
+                        .requestMatchers("/actuator/**").denyAll();
+                    // Internal service-to-service APIs and anything else: a valid token is required
+                    // (unless the service also serves the SPA's files, see Options).
+                    if (options.permitUnmatched()) {
+                        auth.anyRequest().permitAll();
+                    } else {
+                        auth.anyRequest().authenticated();
+                    }
+                })
                 .oauth2ResourceServer(oauth -> oauth
                         .authenticationEntryPoint(errors)
                         .accessDeniedHandler(errors)
                         .jwt(jwt -> jwt
                                 .decoder(jwtDecoder)
-                                .jwtAuthenticationConverter(PlatformJwt.converter())))
+                                .jwtAuthenticationConverter(options.converter())))
                 // 401/403 as JSON instead of a redirect to a login page.
                 .exceptionHandling(e -> e
                         .authenticationEntryPoint(errors)

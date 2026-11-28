@@ -27,7 +27,7 @@ class OpenApiIT {
         mvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("Flavors API")))
-                .andExpect(content().string(containsString("/api/me")));
+                .andExpect(content().string(containsString("/api/creator/portfolio")));
     }
 
     @Test

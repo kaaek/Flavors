@@ -14,6 +14,17 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @RestControllerAdvice
 public class BrandExceptionHandler {
 
+    @ExceptionHandler(DuplicateEmailException.class)
+    ProblemDetail duplicateEmail(DuplicateEmailException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
+    }
+
+    /** Identity did not answer a registration call: nothing was created, and the user can try again. */
+    @ExceptionHandler(IdentityUnavailableException.class)
+    ProblemDetail identityUnavailable(IdentityUnavailableException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, exception.getMessage());
+    }
+
     @ExceptionHandler(SavedCreatorNotFoundException.class)
     ProblemDetail savedCreatorNotFound(SavedCreatorNotFoundException exception) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, exception.getMessage());

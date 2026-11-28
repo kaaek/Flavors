@@ -26,14 +26,47 @@ function readCookie(name: string): string | undefined {
   return part ? decodeURIComponent(part.slice(prefix.length)) : undefined
 }
 
+/** One refresh at a time: several calls that fail together wait for the same answer. */
+let refreshing: Promise<boolean> | undefined
+
 /**
- * fetch() for our own API. The SPA and the API share one origin, so the session cookie goes along
+ * The access token lives 5 minutes (docs/Architecture.md §21). When a call answers 401, the identity service
+ * can swap the refresh-token cookie for a new pair; true means the caller may retry once.
+ */
+function refreshSession(): Promise<boolean> {
+  refreshing ??= (async () => {
+    try {
+      const token = readCookie('XSRF-TOKEN')
+      const response = await fetch('/api/auth/refresh', {
+        method: 'POST',
+        headers: { Accept: 'application/json', ...(token ? { 'X-XSRF-TOKEN': token } : {}) },
+        credentials: 'same-origin',
+      })
+      return response.ok
+    } catch {
+      return false
+    } finally {
+      refreshing = undefined
+    }
+  })()
+  return refreshing
+}
+
+/** Login, logout and refresh themselves never trigger a refresh. */
+function canRefresh(path: string): boolean {
+  return !path.startsWith('/api/public/auth/') && !path.startsWith('/api/auth/')
+}
+
+/**
+ * fetch() for our own API. The SPA and the API share one origin, so the login cookies go along
  * automatically. For anything that changes data, the server's CSRF protection requires the value of
- * the XSRF-TOKEN cookie to be echoed in the X-XSRF-TOKEN header (docs/Architecture.md §5).
+ * the XSRF-TOKEN cookie to be echoed in the X-XSRF-TOKEN header (docs/Architecture.md §5). A 401 caused by
+ * an expired access token is repaired once with the refresh token before the caller sees an error.
  */
 export async function apiFetch<T>(
   path: string,
   options: { method?: string; body?: unknown; headers?: Record<string, string> } = {},
+  retried = false,
 ): Promise<T> {
   const method = (options.method ?? 'GET').toUpperCase()
   const headers: Record<string, string> = { Accept: 'application/json', ...options.headers }
@@ -60,6 +93,9 @@ export async function apiFetch<T>(
           : JSON.stringify(options.body),
   })
 
+  if (response.status === 401 && !retried && canRefresh(path) && (await refreshSession())) {
+    return apiFetch<T>(path, options, true)
+  }
   if (!response.ok) {
     // An error body may be missing or not JSON (e.g. a proxy error page); the status still tells the story.
     const problem = (await response.json().catch(() => ({}))) as ProblemDetail

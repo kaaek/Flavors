@@ -4,12 +4,12 @@
 #   open http://localhost:8088                      # gateway (GATEWAY_PORT to change)
 #   open http://localhost:15672                     # RabbitMQ management UI (flavors / flavors-dev-pw)
 #
-# Always on: one Postgres per service (+ one for the monolith), RabbitMQ, the monolith (`backend`), `web`, `gateway`,
-# and every service that has already moved out of the monolith (`brand`, since EEC-95 Phase 1b: the gateway routes to it).
+# Always on: one Postgres per service (+ one for the monolith), RabbitMQ, the monolith (`backend`), `identity`
+# (since EEC-95 P1a: logins are JWTs it issues; it shares the monolith's database), `brand` (since P1b), `web`, `gateway`.
 # The other service containers are placeholders behind compose profiles: they stay off until the service exists
 # (its Maven project under services/<name>) and you ask for them:
 #
-#   docker compose -f deploy/compose/docker-compose.yml --profile identity --profile creator up -d --build
+#   docker compose -f deploy/compose/docker-compose.yml --profile creator --profile brand up -d --build
 #   docker compose -f deploy/compose/docker-compose.yml --profile services up -d --build     # all of them
 #
 # Then point the gateway route at the service (deploy/gateway/nginx.conf, `set $up_<service>`) and reload it.
@@ -31,8 +31,11 @@ x-service: &service-defaults
     SPRING_RABBITMQ_PORT: "5672"
     SPRING_RABBITMQ_USERNAME: flavors
     SPRING_RABBITMQ_PASSWORD: flavors-dev-pw
-    FLAVORS_JWT_ISSUER_URI: http://identity:8080
-    FLAVORS_JWT_JWKS_URI: http://identity:8080/.well-known/jwks.json
+    # Where services find identity's public keys, and the issuer every token must carry.
+    FLAVORS_JWKS_URI: http://identity:8080/.well-known/jwks.json
+    FLAVORS_JWT_ISSUER: http://identity:8080
+    # Hear identity's "this user's logins are revoked" events.
+    FLAVORS_REVOCATION_ENABLED: "true"
     MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
   networks: [flavors]
 
@@ -198,6 +201,7 @@ services:
     restart: unless-stopped
     depends_on:
       monolith-db: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
     environment:
       SPRING_PROFILES_ACTIVE: dev
       PGHOST: monolith-db
@@ -207,6 +211,23 @@ services:
       PGPASSWORD: monolith-dev-pw
       MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
       FLAVORS_PROOF_STORAGE_PATH: /tmp/proof-files
+      # Logins are JWTs from identity: its public keys, the issuer, and the internal API registration calls.
+      FLAVORS_JWKS_URI: http://identity:8080/.well-known/jwks.json
+      FLAVORS_JWT_ISSUER: http://identity:8080
+      FLAVORS_IDENTITY_URL: http://identity:8080
+      FLAVORS_INTERNAL_KEY: dev-internal-key
+      FLAVORS_REVOCATION_ENABLED: "true"
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_USERNAME: flavors
+      SPRING_RABBITMQ_PASSWORD: flavors-dev-pw
+    # The image has no curl: a bash TCP request to the readiness probe. The monolith owns the shared schema,
+    # so identity starts only once its Flyway migrations have run.
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health/readiness HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 20s
     networks: [flavors]
 
   # The React SPA behind nginx (deploy/web). Build context is the repo root; frontend/ is not modified.
@@ -225,25 +246,45 @@ services:
     volumes:
       - ../gateway/nginx.conf:/etc/nginx/nginx.conf:ro
       - ../gateway/flavors-proxy.conf:/etc/nginx/flavors-proxy.conf:ro
-    depends_on: [backend, web, brand]
+    depends_on: [backend, identity, brand, web]
     networks: [flavors]
 
-  # ---- Placeholders: disabled until the service exists. Enable with --profile <name> (or --profile services). ----
+  # Identity (EEC-95 P1a): accounts, login, JWT issuing (JWKS at /.well-known/jwks.json), refresh tokens, password
+  # reset, admin MFA. Phase 1: it connects to the MONOLITH's database (monolith-db), whose Flyway owns the schema.
   identity:
     <<: *service-defaults
-    profiles: ["identity", "services"]
-    image: flavors/identity:dev
+    image: flavors-identity:dev
     build:
-      context: ../../services/identity      # does not exist yet (Phase 1)
+      context: ../..
+      dockerfile: services/identity/Dockerfile
     depends_on:
-      identity-db: { condition: service_healthy }
+      monolith-db: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
+      backend: { condition: service_healthy }
     environment:
       <<: *service-env
-      SPRING_DATASOURCE_URL: jdbc:postgresql://identity-db:5432/identity
-      SPRING_DATASOURCE_USERNAME: identity
-      SPRING_DATASOURCE_PASSWORD: identity-dev-pw
+      SPRING_DATASOURCE_URL: jdbc:postgresql://monolith-db:5432/monolith
+      SPRING_DATASOURCE_USERNAME: monolith
+      SPRING_DATASOURCE_PASSWORD: monolith-dev-pw
+      # The gateway serves plain http on localhost, so the cookies cannot be Secure here.
+      FLAVORS_COOKIE_SECURE: "false"
+      # Dev signs with a key generated at startup (restarting identity logs everyone out).
+      # Shared secret of /internal/** (the monolith's registration calls it).
+      FLAVORS_INTERNAL_KEY: dev-internal-key
+      # The local admin account for trying the admin console: log in, then enroll an authenticator.
+      FLAVORS_SEED_ADMIN_ENABLED: "true"
+      FLAVORS_ADMIN_EMAIL: admin@flavors.local
+      FLAVORS_ADMIN_PASSWORD: dev-admin-password
+      # 32 bytes, base64: encrypts the admins' TOTP secrets. Throwaway local value.
+      FLAVORS_ADMIN_MFA_ENCRYPTION_KEY: ZGV2LW9ubHktYWRtaW4tbWZhLWtleS0zMi1ieXRlcyE=
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health/readiness HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 20s
 
+  # ---- Placeholders: disabled until the service exists. Enable with --profile <name> (or --profile services). ----
   creator:
     <<: *service-defaults
     profiles: ["creator", "services"]
@@ -261,8 +302,7 @@ services:
 
   # The brand service (EEC-95 Phase 1b). Phase 1 rule: it uses the SAME database as the monolith (`monolith-db`),
   # whose Flyway owns the schema, so `brand-db` above stays unused until the data-ownership phase.
-  # Needs identity's public keys: BRAND_JWKS_URI points at them (identity does not exist yet; docs/Microservices-Brand.md
-  # explains how to run a stand-in key server).
+  # Tokens are validated against identity's keys (service-env); registration calls identity's /internal/users.
   brand:
     <<: *service-defaults
     image: flavors/brand:dev
@@ -271,7 +311,8 @@ services:
       dockerfile: services/brand/Dockerfile
     depends_on:
       monolith-db: { condition: service_healthy }
-      backend: { condition: service_started }
+      backend: { condition: service_healthy }
+      identity: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
     environment:
       <<: *service-env
@@ -280,7 +321,8 @@ services:
       PGDATABASE: monolith
       PGUSER: monolith
       PGPASSWORD: monolith-dev-pw
-      FLAVORS_JWKS_URI: ${BRAND_JWKS_URI:-http://identity:8080/.well-known/jwks.json}
+      FLAVORS_IDENTITY_URL: http://identity:8080
+      FLAVORS_INTERNAL_KEY: dev-internal-key
 
   campaign:
     <<: *service-defaults

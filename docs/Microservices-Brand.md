@@ -9,7 +9,7 @@ dependency on the monolith, so the data-ownership phase knows what to replace.
 | | |
 |---|---|
 | Tables | `brand`, `branch`, `saved_creator` |
-| Endpoints | `/api/brand/profile`, `/api/brand/branches/**`, `/api/brand/saved-creators/**`, `/api/creator/brands/search` |
+| Endpoints | `/api/public/auth/register/brand`, `/api/brand/profile`, `/api/brand/branches/**`, `/api/brand/saved-creators/**`, `/api/creator/brands/search` |
 | Package names | unchanged (`com.flavors.controller`, `service`, `entity`, ...) |
 | Image | `flavors-brand` (`services/brand/Dockerfile`, built from the repository root) |
 
@@ -43,70 +43,56 @@ otherwise.
 | 3 | brand service, audit | writes the monolith's `audit_log` | the platform `AuditLogger` writes `audit_log`; the table is shared in Phase 1 | the service's own `audit_log` (platform template) |
 | 4 | monolith, `CampaignServiceImpl`, `OfferServiceImpl`, `StorefrontService`, `CampaignMapper` | `brand`, `branch` through the **read-only copies** `Brand`, `Branch`, `BrandRepository`, `BranchRepository`, `BranchResponse` that stay in `backend/` | campaigns validate and display brand and branch data | API calls to the brand service, or event-fed replicas |
 | 5 | monolith, `CreatorSearchRepository` | `saved_creator` (native SQL join) | the "saved" flag on creator search results | a call to the brand service that returns the brand's saved creator ids (plan §1.1) |
-| 6 | monolith, `BrandRegistrationServiceImpl` | **writes** `app_user`, `brand`, `branch` | registration has not moved (see next section) | identity's `POST /internal/users` plus the brand service's own registration |
+| 6 | brand service, `RegistrationActivation` | `app_user.status` (identity) | after a failed activation call, tell "activation landed, answer lost" from "still pending" | an identity API call to read the account's status |
 
-Nothing in the monolith writes `brand`, `branch` or `saved_creator` apart from row 6.
+Nothing in the monolith writes `brand`, `branch` or `saved_creator`.
 
-## Registration stays in the monolith (split out of this PR)
+## Registration
 
-`POST /api/public/auth/register/brand` is **not** served by the brand service yet. The plan (§1.3) makes brand
-registration a three-step flow: call identity's `POST /internal/users` (status `PENDING_PROFILE`), create the brand and
-its branches locally, then call `activate` (or `delete-pending` on failure). That endpoint belongs to the identity
-service, which another worker is building in parallel and which has not merged. The monolith's current registration
-creates the user and the brand rows in one database transaction using code (`AppUserRepository`, the password encoder,
-the email-uniqueness rules) that the brand service must not own and cannot reach without identity.
+`POST /api/public/auth/register/brand` is served by the brand service. The flow is the one identity's PR (#52) put
+in the monolith, moved unchanged apart from the pieces that now belong elsewhere:
 
-So registration stays in the monolith, unchanged: `BrandRegistrationController`, `BrandRegistrationService(Impl)`,
-`BrandRegistrationRequest`, `BrandRegistrationResponse`, their tests, and the `Brand`/`Branch` entities and
-repositories it needs. The gateway keeps `/api/public/auth/register/brand` on the default upstream (the monolith), and so
-does the Kubernetes Ingress.
+1. `IdentityClient.createPending` calls identity's `POST /internal/users` (status `PENDING_PROFILE`, idempotency key,
+   shared `X-Flavors-Internal-Key`). A taken email is identity's `409`, which becomes `DuplicateEmailException`.
+2. The brand and its branches are written in one local transaction (with the `BRAND_REGISTERED` audit row).
+   If that fails, `deletePending` removes the account.
+3. Only after that transaction has committed, `RegistrationActivation` calls `activate` (safe to repeat; retried once).
+   If activation still fails, the account's real status decides: already `ACTIVE` keeps the profile, otherwise the
+   committed profile rows are removed and the pending account is deleted.
 
-**When identity merges**, move registration into the brand service in a small follow-up:
+`IdentityClient`/`RestIdentityClient` are copies of the monolith's (the monolith keeps its own for creator
+registration), so the brief's temporary `UserDirectoryClient` stub is not needed. `FLAVORS_IDENTITY_URL` and
+`FLAVORS_INTERNAL_KEY` configure it; the gateway and the Ingress do not route `/internal/**`.
 
-1. Add a `UserDirectoryClient` interface to the service (`create(email, password, role)`, `activate(id)`,
-   `deletePending(id)`), with an HTTP implementation for identity's `/internal/users`.
-2. Move `BrandRegistrationController/Service/Request/Response` and their tests, create the brand and branch rows in
-   a local transaction between `create` and `activate`, and call `deletePending` if anything fails.
-3. Point the two route entries (`nginx.conf`, `ingress.yaml`) back at brand, and delete the registration code and the
-   write access from the monolith (cross-read 6 disappears).
+The old brand registration code and tests are deleted from `backend/`. The monolith keeps `Brand`, `Branch` and their
+repositories as read-only copies for campaigns, so it no longer writes `brand` or `branch`.
 
 ## Authentication
 
-The service uses the JWT resource-server setup from `libs/platform` (same path rules as the monolith's
+The service uses the JWT resource-server setup from `libs/platform` (same path rules as the monolith's former
 `SecurityConfig`: `/api/creator/**` needs `CREATOR`, `/api/brand/**` needs `BRAND`, CSRF double-submit for cookie
-requests). It validates access tokens against `FLAVORS_JWKS_URI` (identity's JWKS).
+requests). It validates access tokens against identity's JWKS (`FLAVORS_JWKS_URI`, `FLAVORS_JWT_ISSUER`) and, with
+`FLAVORS_REVOCATION_ENABLED=true` (compose and Kubernetes set it), refuses tokens of users whose logins identity
+revoked (suspension, password reset) at once.
 
-**Merge-order dependency.** The monolith still logs users in with a session cookie, and the brand service only
-understands identity's tokens. Until identity merges and the gateway sends login to it, a real browser session
-that reaches the brand routes through the gateway gets `401`. Production (Railway) is unaffected, because it still
-deploys the monolith alone; the gateway, compose and Kubernetes stacks are the target platform. Merge this PR
-together with or after identity if the compose or Minikube demo must stay usable with real logins.
-
-Tests sign their own tokens with a throwaway key served by a JWKS server inside the test JVM
-(`BrandServiceIT`, plus `TestUsers` for the controller slice tests), so this PR does not depend on identity's PR.
+Tests sign their own tokens with a throwaway key served by a JWKS server inside the test JVM (`BrandServiceIT`, and
+`TestUsers` for the controller slice tests); registration tests use a fake identity (`FakeIdentityConfiguration`)
+that writes `app_user` like the real one.
 
 ## Run it on docker compose
 
 ```bash
-docker compose -f deploy/compose/docker-compose.yml up -d --build        # brand is part of the default stack now
+docker compose -f deploy/compose/docker-compose.yml up -d --build        # identity and brand are in the default stack
 ```
 
-Until identity exists nothing serves `http://identity:8080/.well-known/jwks.json`. To try the brand endpoints
-by hand, serve any JWKS under a name the stack can reach and point the service at it:
-
-```bash
-BRAND_JWKS_URI=http://<jwks-host>/.well-known/jwks.json docker compose -f deploy/compose/docker-compose.yml up -d --build
-```
-
-then call `http://localhost:8088/api/brand/profile` with `Authorization: Bearer <token>`, where the token is an RS256
-JWT signed by that key with the claims `sub` (a brand's `app_user.id`) and `role` (`BRAND`).
+Log in through identity (`/api/public/auth/login`) and call the brand routes on the gateway with the cookies it sets.
 
 ## Behaviour that could not be preserved
 
-- **Sessions.** Brand endpoints now need an access token, not the monolith's session cookie (see Authentication).
+- **Sessions.** Brand endpoints need identity's access token, not the monolith's old session cookie (identity replaced it for every service).
 - **`CurrentUser`.** Controllers receive the platform's `CurrentUser` (built from the token's claims) instead of the
   monolith's session object. Its `getId()` is the same, so the code is unchanged.
 - **Audit actor.** The audit row's `actor_label` is the token's `email` claim when identity includes one, otherwise
   `user:<id>` (the monolith used the session's email). `actor_user_id` is unchanged.
 - Everything else (status codes, error bodies, validation messages, SQL) is the monolith's code, moved unchanged.
-  `BrandSearchCriteria` carries its own `DEFAULT_SIZE = 20` instead of reading the creator search's constant.
+  The registration's duplicate-email pre-check against `app_user` is gone: identity's `409` is the single source of that answer. `BrandSearchCriteria` carries its own `DEFAULT_SIZE = 20` instead of reading the creator search's constant.

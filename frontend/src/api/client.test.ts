@@ -83,4 +83,54 @@ describe('apiFetch', () => {
 
     await expect(apiFetch('/api/x', { method: 'DELETE' })).resolves.toBeUndefined()
   })
+
+  describe('when the access token has expired', () => {
+    it('refreshes once and retries the call', async () => {
+      fetchMock
+        .mockResolvedValueOnce(new Response(null, { status: 401 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ id: 1 }), { status: 200 })) // refresh
+        .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }))
+
+      await expect(apiFetch('/api/brand/campaigns')).resolves.toEqual({ ok: true })
+
+      expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
+        '/api/brand/campaigns',
+        '/api/auth/refresh',
+        '/api/brand/campaigns',
+      ])
+      const refreshInit = fetchMock.mock.calls[1][1]
+      expect(refreshInit.method).toBe('POST')
+      expect(refreshInit.headers['X-XSRF-TOKEN']).toBe('abc=123')
+    })
+
+    it('reports the 401 when the refresh fails, without looping', async () => {
+      fetchMock.mockResolvedValue(new Response(null, { status: 401 }))
+
+      const error = await apiFetch('/api/me').catch((e: unknown) => e)
+
+      expect((error as ApiError).status).toBe(401)
+      expect(fetchMock).toHaveBeenCalledTimes(2) // the call, then one refresh
+    })
+
+    it('does not try to refresh a failed login or logout', async () => {
+      fetchMock.mockResolvedValue(new Response(null, { status: 401 }))
+
+      await apiFetch('/api/public/auth/login', { method: 'POST', body: {} }).catch(() => undefined)
+      await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined)
+
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+    })
+
+    it('retries only once even if the second answer is 401 again', async () => {
+      fetchMock
+        .mockResolvedValueOnce(new Response(null, { status: 401 }))
+        .mockResolvedValueOnce(new Response('{}', { status: 200 })) // refresh ok
+        .mockResolvedValueOnce(new Response(null, { status: 401 }))
+
+      const error = await apiFetch('/api/brand/campaigns').catch((e: unknown) => e)
+
+      expect((error as ApiError).status).toBe(401)
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+    })
+  })
 })

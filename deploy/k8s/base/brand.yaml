@@ -44,10 +44,18 @@ spec:
             - name: PGPASSWORD
               valueFrom:
                 secretKeyRef: { name: flavors-secrets, key: monolith-db-password }
-            # Identity's public keys (the platform library validates the access token against them).
-            - name: FLAVORS_JWKS_URI
-              value: http://identity:8080/.well-known/jwks.json
-            # FLAVORS_JWT_ISSUER is left unset: the issuer is not checked until identity pins its `iss`.
+            # Registration calls identity's internal user API (FLAVORS_IDENTITY_URL comes from flavors-config; the
+            # Ingress does not route /internal/**). Tokens are validated against FLAVORS_JWKS_URI / FLAVORS_JWT_ISSUER
+            # (also flavors-config), and FLAVORS_REVOCATION_ENABLED makes it hear identity's revocation events.
+            - name: FLAVORS_INTERNAL_KEY
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: internal-api-key }
+            - name: SPRING_RABBITMQ_USERNAME
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: rabbitmq-username }
+            - name: SPRING_RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: rabbitmq-password }
           resources:
             requests: { cpu: 200m, memory: 512Mi }
             limits: { memory: 1Gi }
