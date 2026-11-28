@@ -1,13 +1,15 @@
 package com.flavors.entity;
 
+import com.flavors.campaign.entity.Campaign;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.flavors.TestcontainersConfiguration;
-import com.flavors.enums.CampaignStatus;
+import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.enums.Role;
 import com.flavors.repository.AppUserRepository;
-import com.flavors.repository.CampaignRepository;
+import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.repository.CreatorProfileRepository;
 import com.flavors.repository.PortfolioFeatureRepository;
 import java.util.List;

@@ -1,7 +1,7 @@
 package com.flavors.mapper;
 
 import com.flavors.dto.PortfolioResponse;
-import com.flavors.entity.Campaign;
+import com.flavors.campaign.entity.Campaign;
 import com.flavors.entity.CreatorProfile;
 import com.flavors.entity.SocialAccount;
 import java.util.Comparator;
