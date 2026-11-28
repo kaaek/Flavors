@@ -36,19 +36,10 @@ public class GlobalExceptionHandler {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
     }
 
-    @ExceptionHandler(InvalidCredentialsException.class)
-    ProblemDetail invalidCredentials(InvalidCredentialsException exception) {
-        return ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, exception.getMessage());
-    }
-
-    @ExceptionHandler(SuspendedAccountException.class)
-    ProblemDetail suspended(SuspendedAccountException exception) {
-        return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, exception.getMessage());
-    }
-
-    @ExceptionHandler(InvalidPasswordResetTokenException.class)
-    ProblemDetail invalidResetToken(InvalidPasswordResetTokenException exception) {
-        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, exception.getMessage());
+    /** Identity did not answer a registration call: nothing was created, and the user can try again. */
+    @ExceptionHandler(IdentityUnavailableException.class)
+    ProblemDetail identityUnavailable(IdentityUnavailableException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, exception.getMessage());
     }
 
     @ExceptionHandler(ValidationFailedException.class)

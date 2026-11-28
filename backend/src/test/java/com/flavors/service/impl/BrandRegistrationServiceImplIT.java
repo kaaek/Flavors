@@ -3,12 +3,14 @@ package com.flavors.service.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.flavors.FakeIdentityConfiguration;
 import com.flavors.TestcontainersConfiguration;
 import com.flavors.dto.BranchRegistrationRequest;
 import com.flavors.dto.BrandRegistrationRequest;
 import com.flavors.dto.BrandRegistrationResponse;
 import com.flavors.enums.Role;
 import com.flavors.exception.DuplicateEmailException;
+import com.flavors.exception.IdentityUnavailableException;
 import com.flavors.repository.AppUserRepository;
 import com.flavors.repository.BrandRepository;
 import com.flavors.repository.BranchRepository;
@@ -20,6 +22,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 @Import(TestcontainersConfiguration.class)
@@ -39,7 +42,10 @@ class BrandRegistrationServiceImplIT {
     BranchRepository branches;
 
     @Autowired
-    PasswordEncoder passwordEncoder;
+    FakeIdentityConfiguration.FakeIdentity identity;
+
+    // Identity hashes the password (the real service uses the same delegating BCrypt encoder).
+    final PasswordEncoder passwordEncoder = PasswordEncoderFactories.createDelegatingPasswordEncoder();
 
     @Autowired
     JdbcTemplate jdbc;
@@ -85,6 +91,22 @@ class BrandRegistrationServiceImplIT {
                 .hasMessage("At least one branch is required.");
 
         assertThat(users.findByEmailIgnoreCase(email)).isEmpty();
+    }
+
+    @Test
+    void identityFailingAtTheLastStepLeavesNoAccountAndNoProfile() {
+        String email = UUID.randomUUID() + "@example.com";
+        identity.deleted.clear();
+        identity.failActivation = true;
+
+        assertThatThrownBy(() -> registration.register(
+                request(email, List.of(new BranchRegistrationRequest("Hamra", "Beirut")))))
+                .isInstanceOf(IdentityUnavailableException.class);
+
+        // The local transaction rolled back the brand and its branches, and the pending account was removed.
+        assertThat(users.findByEmailIgnoreCase(email)).isEmpty();
+        assertThat(identity.deleted).hasSize(1);
+        assertThat(brands.findById(identity.deleted.getFirst())).isEmpty();
     }
 
     private static BrandRegistrationRequest request(String email, List<BranchRegistrationRequest> branchList) {

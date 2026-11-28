@@ -9,6 +9,11 @@ data:
   SERVER_PORT: "8080"
   SPRING_RABBITMQ_HOST: rabbitmq
   SPRING_RABBITMQ_PORT: "5672"
-  FLAVORS_JWT_ISSUER_URI: http://identity:8080
-  FLAVORS_JWT_JWKS_URI: http://identity:8080/.well-known/jwks.json
+  # Where services find identity's public keys, and the issuer every token must carry.
+  FLAVORS_JWKS_URI: http://identity:8080/.well-known/jwks.json
+  FLAVORS_JWT_ISSUER: http://identity:8080
+  # Hear identity's "this user's logins are revoked" events.
+  FLAVORS_REVOCATION_ENABLED: "true"
+  # The monolith's registration calls identity's internal API (not routed by the Ingress).
+  FLAVORS_IDENTITY_URL: http://identity:8080
   MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"

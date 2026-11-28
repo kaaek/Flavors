@@ -8,10 +8,10 @@ metadata:
     app.kubernetes.io/name: identity
     app.kubernetes.io/part-of: flavors
     flavors.io/tier: service
-  annotations:
-    flavors.io/placeholder: "true"   # image not built yet (Phase 1); replicas stay 0 until it is
 spec:
-  replicas: 0
+  # One replica until the signing key is shared through the Secret (jwt-private-key): in dev each pod would
+  # generate its own key, and the JWKS (served by whichever pod answers) would not match the other pod's tokens.
+  replicas: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: identity
@@ -24,7 +24,7 @@ spec:
     spec:
       containers:
         - name: identity
-          image: flavors/identity:placeholder-not-built
+          image: flavors-identity:latest   # docker build -f services/identity/Dockerfile -t flavors-identity:dev .
           ports:
             - name: http
               containerPort: 8080
@@ -32,13 +32,29 @@ spec:
             - configMapRef:
                 name: flavors-config
           env:
+            # Phase 1 (EEC-95): identity uses the SAME database as the monolith (its Flyway owns the schema).
+            # The identity-db below stays for the later data split; nothing connects to it yet.
             - name: SPRING_DATASOURCE_URL
-              value: jdbc:postgresql://identity-db:5432/identity
+              value: jdbc:postgresql://monolith-db:5432/monolith
             - name: SPRING_DATASOURCE_USERNAME
-              value: identity
+              value: monolith
             - name: SPRING_DATASOURCE_PASSWORD
               valueFrom:
-                secretKeyRef: { name: flavors-secrets, key: identity-db-password }
+                secretKeyRef: { name: flavors-secrets, key: monolith-db-password }
+            # The RSA private key (PKCS#8 PEM) tokens are signed with. Unset in the fake Secret: the dev profile
+            # then generates a throw-away key at startup. Set it (and keep replicas > 1 possible) for real use.
+            - name: FLAVORS_JWT_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: jwt-private-key, optional: true }
+            - name: FLAVORS_INTERNAL_KEY
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: internal-api-key }
+            - name: FLAVORS_ADMIN_MFA_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: admin-mfa-encryption-key }
+            # Plain-http Ingress on Minikube: the cookies cannot be Secure there. Real clusters terminate TLS.
+            - name: FLAVORS_COOKIE_SECURE
+              value: "false"
             - name: SPRING_RABBITMQ_USERNAME
               valueFrom:
                 secretKeyRef: { name: flavors-secrets, key: rabbitmq-username }
@@ -71,9 +87,8 @@ metadata:
     app.kubernetes.io/part-of: flavors
     flavors.io/tier: service
 spec:
-  # STRANGLER: points at the monolith until identity ships. At cutover change this selector to `identity` and set replicas on the Deployment.
   selector:
-    app.kubernetes.io/name: backend
+    app.kubernetes.io/name: identity
   ports:
     - name: http
       port: 8080

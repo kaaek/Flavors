@@ -3,6 +3,7 @@ package com.flavors.service.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.flavors.FakeIdentityConfiguration;
 import com.flavors.TestcontainersConfiguration;
 import com.flavors.dto.CreatorRegistrationRequest;
 import com.flavors.dto.CreatorRegistrationResponse;
@@ -10,6 +11,7 @@ import com.flavors.dto.SocialAccountRegistrationRequest;
 import com.flavors.enums.Role;
 import com.flavors.enums.VerificationStatus;
 import com.flavors.exception.DuplicateEmailException;
+import com.flavors.exception.IdentityUnavailableException;
 import com.flavors.exception.ValidationFailedException;
 import com.flavors.repository.AppUserRepository;
 import com.flavors.repository.CreatorProfileRepository;
@@ -22,6 +24,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 @Import(TestcontainersConfiguration.class)
@@ -41,7 +44,10 @@ class CreatorRegistrationServiceImplIT {
     SocialAccountRepository socialAccounts;
 
     @Autowired
-    PasswordEncoder passwordEncoder;
+    FakeIdentityConfiguration.FakeIdentity identity;
+
+    // Identity hashes the password (the real service uses the same delegating BCrypt encoder).
+    final PasswordEncoder passwordEncoder = PasswordEncoderFactories.createDelegatingPasswordEncoder();
 
     @Autowired
     JdbcTemplate jdbc;
@@ -112,6 +118,21 @@ class CreatorRegistrationServiceImplIT {
                 .hasMessage("This social account is already connected to another creator.");
 
         assertThat(users.findByEmailIgnoreCase(second)).isEmpty();
+    }
+
+    @Test
+    void identityFailingAtTheLastStepLeavesNoAccountAndNoProfile() {
+        String email = UUID.randomUUID() + "@example.com";
+        identity.deleted.clear();
+        identity.failActivation = true;
+
+        assertThatThrownBy(() -> registration.register(request(email, 1000, 2000, social())))
+                .isInstanceOf(IdentityUnavailableException.class);
+
+        assertThat(users.findByEmailIgnoreCase(email)).isEmpty();
+        assertThat(identity.deleted).hasSize(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM creator_profile WHERE user_id = ?", Integer.class,
+                identity.deleted.getFirst())).isZero();
     }
 
     private static List<SocialAccountRegistrationRequest> social() {

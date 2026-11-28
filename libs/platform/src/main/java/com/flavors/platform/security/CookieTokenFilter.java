@@ -34,8 +34,19 @@ public final class CookieTokenFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        String token = request.getHeader("Authorization") == null ? cookieToken(request) : null;
+        String token = request.getHeader("Authorization") == null && !ignoresCookie(request)
+                ? cookieToken(request) : null;
         chain.doFilter(token == null ? request : new WithBearer(request, "Bearer " + token), response);
+    }
+
+    /**
+     * Paths that never need a login must not fail because of a stale cookie: the resource-server filter
+     * rejects an expired or revoked token even where the rule says {@code permitAll}. That would lock a
+     * user out of the login page (and of the refresh call, which exists precisely for an expired token).
+     */
+    private static boolean ignoresCookie(HttpServletRequest request) {
+        String path = request.getRequestURI();
+        return path.startsWith("/api/public/") || path.equals("/api/auth/refresh");
     }
 
     private String cookieToken(HttpServletRequest request) {

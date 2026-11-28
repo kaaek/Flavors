@@ -13,6 +13,11 @@ RUN npm run build
 # --- Stage 2: package the Spring Boot jar, with the React build inside it -----------------
 FROM eclipse-temurin:25-jdk AS backend
 WORKDIR /build
+# The shared libraries (libs/) first: the backend depends on them (JWT resource server, EEC-95), and this layer
+# is cached until libs/ changes.
+COPY libs/ libs/
+RUN libs/mvnw -B -q -f libs/pom.xml install -DskipTests
+WORKDIR /build/backend
 COPY backend/.mvn .mvn
 COPY backend/mvnw backend/pom.xml ./
 # Download dependencies before copying the sources, for the same caching reason.
@@ -29,7 +34,9 @@ FROM eclipse-temurin:25-jre
 RUN useradd --system --no-create-home flavors
 USER flavors
 WORKDIR /app
-COPY --from=backend /build/target/flavors.jar app.jar
-# Railway provides PORT (application.yml reads it) and the PG* database variables.
+COPY --from=backend /build/backend/target/flavors.jar app.jar
+# Railway provides PORT (application.yml reads it) and the PG* database variables. Logins come from the
+# identity service: set FLAVORS_JWKS_URI (its public keys) and FLAVORS_IDENTITY_URL (registration calls it);
+# both default to the service name `identity` on port 8080 (compose, Kubernetes).
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "app.jar"]

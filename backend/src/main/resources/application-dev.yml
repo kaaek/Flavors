@@ -5,14 +5,13 @@ spring:
     username: ${PGUSER:flavors}
     password: ${PGPASSWORD:flavors}
 
-server:
-  servlet:
-    session:
-      cookie:
-        # Local development runs on plain http://localhost.
-        secure: false
-
 flavors:
+  platform:
+    security:
+      jwks-uri: ${FLAVORS_JWKS_URI:http://localhost:8081/.well-known/jwks.json}
+  identity:
+    base-url: ${FLAVORS_IDENTITY_URL:http://localhost:8081}
+    internal-key: ${FLAVORS_INTERNAL_KEY:dev-internal-key}
   proof-storage:
     type: filesystem
     filesystem-root: ${FLAVORS_PROOF_STORAGE_PATH:./data/proof-files}

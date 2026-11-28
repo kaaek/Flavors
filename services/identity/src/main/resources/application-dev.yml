@@ -1,0 +1,21 @@
+# Local development against the compose stack (deploy/compose). Activate with SPRING_PROFILES_ACTIVE=dev.
+spring:
+  datasource:
+    url: jdbc:postgresql://${PGHOST:localhost}:${PGPORT:5432}/${PGDATABASE:flavors}
+    username: ${PGUSER:flavors}
+    password: ${PGPASSWORD:flavors}
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    username: ${RABBITMQ_USER:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+
+flavors:
+  identity:
+    jwt:
+      # Dev only: with no FLAVORS_JWT_PRIVATE_KEY a throw-away key is generated at startup.
+      generate-if-missing: true
+    cookies:
+      # Local development runs on plain http://localhost.
+      secure: ${FLAVORS_COOKIE_SECURE:false}
+    internal:
+      key: ${FLAVORS_INTERNAL_KEY:dev-internal-key}

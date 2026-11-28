@@ -10,11 +10,12 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 
 /**
- * The logged-in user, as Spring Security keeps it in the session. Controllers get it with
- * {@code @AuthenticationPrincipal CurrentUser user}.
+ * The logged-in user. Controllers get it with {@code @AuthenticationPrincipal CurrentUser user}.
  *
- * <p>It is stored in the session table (Spring Session JDBC) with Java serialization, so keep it
- * small and change its fields with care: sessions saved by an older version must still load.
+ * <p>It is rebuilt from the claims of the access token that the identity service issued ({@code sub},
+ * {@code email}, {@code role}) on every request (see {@code SecurityConfig}); it is no longer stored in a
+ * session, so it never carries a password hash and can change freely. Kept as a {@code UserDetails} with the
+ * same constructor as before, so the controllers and their tests did not have to change.
  */
 public final class CurrentUser implements UserDetails, CredentialsContainer {
 

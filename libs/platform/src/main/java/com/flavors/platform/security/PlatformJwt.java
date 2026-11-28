@@ -1,5 +1,6 @@
 package com.flavors.platform.security;
 
+import com.flavors.platform.revocation.RevocationDenyList;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.core.convert.converter.Converter;
@@ -21,9 +22,26 @@ public final class PlatformJwt {
 
     /** Validates signature against identity's JWKS, expiry, optional issuer, and the Flavors claims. */
     public static JwtDecoder decoder(PlatformSecurityProperties properties) {
+        return decoder(properties, null);
+    }
+
+    /** Same, and also refuses logins on the deny-list (a suspended user, a reset password). */
+    public static JwtDecoder decoder(PlatformSecurityProperties properties, RevocationDenyList denyList) {
         NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(properties.jwksUri())
                 .jwsAlgorithm(org.springframework.security.oauth2.jose.jws.SignatureAlgorithm.RS256)
                 .build();
+        decoder.setJwtValidator(validator(properties, denyList));
+        return decoder;
+    }
+
+    /**
+     * Everything checked after the signature: expiry, optional issuer, the Flavors claims and the deny-list.
+     * Identity builds its own decoder from its own public key and reuses this.
+     *
+     * @param denyList may be null
+     */
+    public static OAuth2TokenValidator<Jwt> validator(PlatformSecurityProperties properties,
+                                                      RevocationDenyList denyList) {
         List<OAuth2TokenValidator<Jwt>> validators = new ArrayList<>();
         if (properties.issuer() != null && !properties.issuer().isBlank()) {
             validators.add(JwtValidators.createDefaultWithIssuer(properties.issuer()));
@@ -31,8 +49,10 @@ public final class PlatformJwt {
             validators.add(JwtValidators.createDefault());
         }
         validators.add(PlatformJwt::validateFlavorsClaims);
-        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(validators));
-        return decoder;
+        if (denyList != null) {
+            validators.add(denyList::validate);
+        }
+        return new DelegatingOAuth2TokenValidator<>(validators);
     }
 
     /** {@code sub} must be a user id and {@code role} one of the known roles; anything else is not ours. */

@@ -78,15 +78,20 @@ spec:
             pathType: ImplementationSpecific
             backend:
               service: { name: identity, port: { number: 8080 } }
-          - path: /api/public/auth/(login|password-reset|mfa)(/|$)
+          # Everything under /api/public/auth except registration: the longer register/... paths below win.
+          - path: /api/public/auth(/|$)
             pathType: ImplementationSpecific
             backend:
               service: { name: identity, port: { number: 8080 } }
-          - path: /api/auth/logout(/|$)
+          - path: /api/auth(/|$)
             pathType: ImplementationSpecific
             backend:
               service: { name: identity, port: { number: 8080 } }
           - path: /api/admin/users(/|$)
+            pathType: ImplementationSpecific
+            backend:
+              service: { name: identity, port: { number: 8080 } }
+          - path: /\.well-known/jwks\.json$
             pathType: ImplementationSpecific
             backend:
               service: { name: identity, port: { number: 8080 } }

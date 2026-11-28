@@ -3,6 +3,7 @@ package com.flavors;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
@@ -12,6 +13,8 @@ import org.testcontainers.utility.DockerImageName;
  * needs the database.
  */
 @TestConfiguration(proxyBeanMethods = false)
+// Registration calls the identity service; every test context gets a stand-in for it (it is not running here).
+@Import(FakeIdentityConfiguration.class)
 public class TestcontainersConfiguration {
 
     @Bean

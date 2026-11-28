@@ -1,0 +1,104 @@
+# Settings every environment shares. Profile files (application-<profile>.yml) override these; pick one
+# with SPRING_PROFILES_ACTIVE=dev|staging|prod. Local defaults live in application-dev.yml.
+spring:
+  application:
+    name: identity
+
+  # PG* variables, like the monolith and Railway/CloudNativePG expose them. There are deliberately no
+  # defaults: a missing variable fails startup instead of silently connecting somewhere else.
+  # Phase 1 (EEC-95): identity connects to the SAME database as the monolith. It owns app_user,
+  # password_reset_token, admin_mfa*, refresh_token; the monolith's Flyway still creates and migrates them.
+  datasource:
+    url: jdbc:postgresql://${PGHOST}:${PGPORT}/${PGDATABASE}
+    username: ${PGUSER}
+    password: ${PGPASSWORD}
+
+  flyway:
+    # Never migrate the shared database from here: schema changes go in backend/src/main/resources/db/migration.
+    enabled: false
+
+  jpa:
+    hibernate:
+      # The monolith's migrations own the schema; Hibernate only checks the entities match it at startup.
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate.jdbc.time_zone: UTC
+
+  mail:
+    host: ${MAIL_HOST:localhost}
+    port: ${MAIL_PORT:1025}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail.smtp.auth: ${MAIL_AUTH:false}
+      mail.smtp.starttls.enable: ${MAIL_STARTTLS:false}
+
+  rabbitmq:
+    host: ${RABBITMQ_HOST}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER}
+    password: ${RABBITMQ_PASSWORD}
+    virtual-host: ${RABBITMQ_VHOST:/}
+    # The outbox relay marks an event published only after the broker confirmed it.
+    publisher-confirm-type: correlated
+
+server:
+  port: ${PORT:8080}
+  # The gateway/Ingress terminates TLS and forwards plain HTTP with X-Forwarded-* headers.
+  forward-headers-strategy: framework
+
+management:
+  health:
+    # Password-reset email is an external channel, not a prerequisite for serving logins.
+    mail:
+      enabled: false
+  endpoints:
+    web:
+      exposure:
+        # Only the health endpoints are public; the Kubernetes probes poll them.
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        # /actuator/health/liveness and /actuator/health/readiness
+        enabled: true
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          # Not ready without the database. The broker is not listed: with the outbox a broker outage only
+          # delays events, it must not take the service out of rotation.
+          include: readinessState,db
+
+flavors:
+  platform:
+    security:
+      # Identity validates tokens with its own key (SigningKeys), so it needs no jwks-uri. The issuer is
+      # put in every token and checked on every request; leave it blank to skip the check.
+      issuer: ${FLAVORS_JWT_ISSUER:}
+      access-cookie-name: ${FLAVORS_ACCESS_COOKIE:flavors_access}
+  identity:
+    jwt:
+      # RSA private key, PKCS#8 PEM. Required: every replica shares it. application-dev.yml generates one.
+      private-key: ${FLAVORS_JWT_PRIVATE_KEY:}
+    cookies:
+      secure: ${FLAVORS_COOKIE_SECURE:true}
+    internal:
+      # Shared secret of /internal/** (registration calls it). Blank switches the internal API off.
+      key: ${FLAVORS_INTERNAL_KEY:}
+  app:
+    base-url: ${FLAVORS_APP_BASE_URL:http://localhost:5173}
+  mail:
+    # SMTP remains available locally; use Resend HTTPS on Railway Hobby staging.
+    provider: ${FLAVORS_MAIL_PROVIDER:smtp}
+    from: ${FLAVORS_MAIL_FROM:no-reply@flavors.local}
+  seed:
+    admin:
+      enabled: ${FLAVORS_SEED_ADMIN_ENABLED:false}
+  admin:
+    email: ${FLAVORS_ADMIN_EMAIL:}
+    password: ${FLAVORS_ADMIN_PASSWORD:}
+  admin-mfa:
+    encryption-key: ${FLAVORS_ADMIN_MFA_ENCRYPTION_KEY:}
