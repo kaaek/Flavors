@@ -46,7 +46,8 @@ public final class CookieTokenFilter extends OncePerRequestFilter {
      */
     private static boolean ignoresCookie(HttpServletRequest request) {
         String path = request.getRequestURI();
-        return path.startsWith("/api/public/") || path.equals("/api/auth/refresh");
+        return path.startsWith("/api/public/") || path.equals("/api/auth/refresh")
+                || path.equals("/api/auth/logout");
     }
 
     private String cookieToken(HttpServletRequest request) {

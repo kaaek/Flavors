@@ -34,8 +34,10 @@ public class FakeIdentityConfiguration {
         private final JdbcTemplate jdbc;
         private final PasswordEncoder encoder = PasswordEncoderFactories.createDelegatingPasswordEncoder();
         public final List<Long> deleted = new ArrayList<>();
-        /** Make the next activate call fail, like identity being down at the last step. */
-        public volatile boolean failActivation;
+        /** How many of the next activate calls fail, like identity being down at the last step. */
+        public volatile int activationFailures;
+        /** When true, a failing activate call still takes effect at identity: the answer is lost, as in a timeout. */
+        public volatile boolean failureLosesAnswerOnly;
 
         FakeIdentity(JdbcTemplate jdbc) {
             this.jdbc = jdbc;
@@ -57,11 +59,17 @@ public class FakeIdentityConfiguration {
 
         @Override
         public void activate(long userId) {
-            if (failActivation) {
-                failActivation = false;
+            boolean fail = activationFailures > 0;
+            if (fail) {
+                activationFailures--;
+            }
+            if (!fail || failureLosesAnswerOnly) {
+                jdbc.update("UPDATE app_user SET status = 'ACTIVE' WHERE id = ? AND status = 'PENDING_PROFILE'",
+                        userId);
+            }
+            if (fail) {
                 throw new IdentityUnavailableException();
             }
-            jdbc.update("UPDATE app_user SET status = 'ACTIVE' WHERE id = ? AND status = 'PENDING_PROFILE'", userId);
         }
 
         @Override

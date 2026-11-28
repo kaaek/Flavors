@@ -97,7 +97,8 @@ class BrandRegistrationServiceImplIT {
     void identityFailingAtTheLastStepLeavesNoAccountAndNoProfile() {
         String email = UUID.randomUUID() + "@example.com";
         identity.deleted.clear();
-        identity.failActivation = true;
+        identity.activationFailures = 2;
+        identity.failureLosesAnswerOnly = false;
 
         assertThatThrownBy(() -> registration.register(
                 request(email, List.of(new BranchRegistrationRequest("Hamra", "Beirut")))))
@@ -107,6 +108,33 @@ class BrandRegistrationServiceImplIT {
         assertThat(users.findByEmailIgnoreCase(email)).isEmpty();
         assertThat(identity.deleted).hasSize(1);
         assertThat(brands.findById(identity.deleted.getFirst())).isEmpty();
+    }
+
+    @Test
+    void aLostActivationAnswerIsRetriedAndTheRegistrationSucceeds() {
+        String email = UUID.randomUUID() + "@example.com";
+        identity.deleted.clear();
+        identity.activationFailures = 1;
+        identity.failureLosesAnswerOnly = true;
+
+        var response = registration.register(request(email, List.of(new BranchRegistrationRequest("Hamra", "Beirut"))));
+
+        assertThat(identity.deleted).isEmpty();
+        assertThat(brands.findById(response.id())).isPresent();
+        assertThat(users.findByEmailIgnoreCase(email)).get().extracting("status").hasToString("ACTIVE");
+    }
+
+    @Test
+    void anAccountThatIsActiveDespiteLostAnswersKeepsItsProfile() {
+        String email = UUID.randomUUID() + "@example.com";
+        identity.deleted.clear();
+        identity.activationFailures = 2;
+        identity.failureLosesAnswerOnly = true;
+
+        var response = registration.register(request(email, List.of(new BranchRegistrationRequest("Hamra", "Beirut"))));
+
+        assertThat(brands.findById(response.id())).isPresent();
+        assertThat(users.findByEmailIgnoreCase(email)).get().extracting("status").hasToString("ACTIVE");
     }
 
     private static BrandRegistrationRequest request(String email, List<BranchRegistrationRequest> branchList) {

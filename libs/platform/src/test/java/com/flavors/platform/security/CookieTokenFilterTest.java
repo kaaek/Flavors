@@ -32,6 +32,7 @@ class CookieTokenFilterTest {
 
         assertThat(authorizationSeenBy(request("/api/public/auth/login", stale))).isNull();
         assertThat(authorizationSeenBy(request("/api/auth/refresh", stale))).isNull();
+        assertThat(authorizationSeenBy(request("/api/auth/logout", stale))).isNull();
     }
 
     private static MockHttpServletRequest request(String path, Cookie cookie) {

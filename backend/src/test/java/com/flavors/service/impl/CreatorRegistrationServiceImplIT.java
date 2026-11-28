@@ -124,7 +124,8 @@ class CreatorRegistrationServiceImplIT {
     void identityFailingAtTheLastStepLeavesNoAccountAndNoProfile() {
         String email = UUID.randomUUID() + "@example.com";
         identity.deleted.clear();
-        identity.failActivation = true;
+        identity.activationFailures = 2;
+        identity.failureLosesAnswerOnly = false;
 
         assertThatThrownBy(() -> registration.register(request(email, 1000, 2000, social())))
                 .isInstanceOf(IdentityUnavailableException.class);
@@ -133,6 +134,20 @@ class CreatorRegistrationServiceImplIT {
         assertThat(identity.deleted).hasSize(1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM creator_profile WHERE user_id = ?", Integer.class,
                 identity.deleted.getFirst())).isZero();
+    }
+
+    @Test
+    void anAccountThatIsActiveDespiteLostAnswersKeepsItsProfile() {
+        String email = UUID.randomUUID() + "@example.com";
+        identity.deleted.clear();
+        identity.activationFailures = 2;
+        identity.failureLosesAnswerOnly = true;
+
+        var response = registration.register(request(email, 1000, 2000, social()));
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM creator_profile WHERE user_id = ?", Integer.class,
+                response.id())).isOne();
+        assertThat(users.findByEmailIgnoreCase(email)).get().extracting("status").hasToString("ACTIVE");
     }
 
     private static List<SocialAccountRegistrationRequest> social() {

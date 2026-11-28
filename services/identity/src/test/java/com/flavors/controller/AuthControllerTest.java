@@ -4,7 +4,6 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -19,9 +18,6 @@ import com.flavors.identity.token.AuthCookies;
 import com.flavors.identity.token.MfaChallenges;
 import com.flavors.identity.token.RefreshTokens;
 import com.flavors.identity.token.Sessions;
-import com.flavors.platform.security.CurrentUser;
-import com.flavors.platform.security.CurrentUserAuthentication;
-import org.springframework.security.oauth2.jwt.Jwt;
 import com.flavors.exception.InvalidCredentialsException;
 import com.flavors.exception.SuspendedAccountException;
 import com.flavors.mapper.MeMapper;
@@ -142,17 +138,17 @@ class AuthControllerTest {
     }
 
     @Test
-    void logoutNeedsLoginAndEndsTheSession() throws Exception {
-        CurrentUser karim = new CurrentUser(7, "karim@example.com", com.flavors.platform.security.Role.BRAND, false);
-        Jwt token = Jwt.withTokenValue("t").header("alg", "RS256").subject("7").claim("role", "BRAND").build();
+    void logoutNeedsOnlyTheRefreshCookieAndEndsTheSession() throws Exception {
+        when(cookies.refreshToken(org.mockito.ArgumentMatchers.any())).thenReturn(java.util.Optional.of("raw-refresh"));
+        when(refreshTokens.revokeFamily("raw-refresh")).thenReturn(java.util.Optional.of(7L));
 
         mvc.perform(post("/api/auth/logout")
-                        .with(authentication(new CurrentUserAuthentication(karim, token)))
                         .cookie(new Cookie("XSRF-TOKEN", "token"))
                         .header("X-XSRF-TOKEN", "token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.message").value("Logged out."));
 
+        verify(refreshTokens).revokeFamily("raw-refresh");
         verify(authService).recordLogout(7L);
         verify(cookies).endSession(org.mockito.ArgumentMatchers.any());
     }

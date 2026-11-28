@@ -29,23 +29,26 @@ public class CreatorRegistrationServiceImpl implements CreatorRegistrationServic
     private final IdentityClient identity;
     private final AuditLogger auditLogger;
     private final TransactionTemplate tx;
+    private final RegistrationActivation activation;
 
     public CreatorRegistrationServiceImpl(AppUserRepository users, CreatorProfileRepository creators,
                                           SocialAccountRepository socialAccounts, IdentityClient identity,
-                                          AuditLogger auditLogger, TransactionTemplate tx) {
+                                          AuditLogger auditLogger, TransactionTemplate tx,
+                                          RegistrationActivation activation) {
         this.users = users;
         this.creators = creators;
         this.socialAccounts = socialAccounts;
         this.identity = identity;
         this.auditLogger = auditLogger;
         this.tx = tx;
+        this.activation = activation;
     }
 
     /**
      * Not one transaction any more: the account belongs to the identity service (EEC-95 section 1.3). Identity
      * creates it as PENDING_PROFILE, then this method writes the profile and social accounts in one local
-     * transaction and asks identity to activate the account as the last step. If anything fails, the
-     * pending account is deleted again.
+     * transaction, then asks identity to activate the account once that has committed. If anything fails, the
+     * pending account is deleted again (see {@link RegistrationActivation}).
      */
     @Override
     public CreatorRegistrationResponse register(CreatorRegistrationRequest request) {
@@ -64,8 +67,9 @@ public class CreatorRegistrationServiceImpl implements CreatorRegistrationServic
 
         // The case-insensitive unique email index in identity also protects concurrent registrations.
         IdentityClient.CreatedUser user = identity.createPending(email, request.password(), Role.CREATOR);
+        CreatorProfile profile;
         try {
-            CreatorProfile profile = tx.execute(status -> {
+            profile = tx.execute(status -> {
                 // A new profile starts as PENDING_APPROVAL: not verified, not searchable, no storefront (FR-F19.4).
                 CreatorProfile created = new CreatorProfile(user.id(), request.name().trim(),
                         request.foodCategory().trim(), request.location().trim(),
@@ -90,15 +94,17 @@ public class CreatorRegistrationServiceImpl implements CreatorRegistrationServic
 
                 auditLogger.record("CREATOR_REGISTERED", "app_user", user.id(),
                         Map.of("socialAccountCount", accounts.size()));
-                identity.activate(user.id());
                 return created;
             });
-            return new CreatorRegistrationResponse(user.id(), user.email(), user.role(),
-                    profile.getVerificationStatus());
         } catch (RuntimeException exception) {
             identity.deletePending(user.id());
             throw exception;
         }
+        activation.activate(user.id(), () -> {
+            socialAccounts.deleteAll(socialAccounts.findByCreatorId(user.id()));
+            creators.deleteById(user.id());
+        });
+        return new CreatorRegistrationResponse(user.id(), user.email(), user.role(), profile.getVerificationStatus());
     }
 
     private static SocialAccount toEntity(Long creatorId, SocialAccountRegistrationRequest account) {

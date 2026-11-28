@@ -93,6 +93,14 @@ class RestIdentityClientTest {
     }
 
     @Test
+    void deletingAnAlreadyActiveUserIsRefusedByIdentityAndNeverThrows() {
+        status.set(409);
+
+        assertThatCode(() -> client.deletePending(42)).doesNotThrowAnyException();
+        assertThat(requests).singleElement().satisfies(r -> assertThat(r).startsWith("DELETE /internal/users/42/pending"));
+    }
+
+    @Test
     void anUnreachableIdentityNeverMakesCleanupThrow() {
         server.stop(0);
 

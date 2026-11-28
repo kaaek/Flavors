@@ -25,23 +25,26 @@ public class BrandRegistrationServiceImpl implements BrandRegistrationService {
     private final IdentityClient identity;
     private final AuditLogger auditLogger;
     private final TransactionTemplate tx;
+    private final RegistrationActivation activation;
 
     public BrandRegistrationServiceImpl(AppUserRepository users, BrandRepository brands,
                                         BranchRepository branches, IdentityClient identity,
-                                        AuditLogger auditLogger, TransactionTemplate tx) {
+                                        AuditLogger auditLogger, TransactionTemplate tx,
+                                        RegistrationActivation activation) {
         this.users = users;
         this.brands = brands;
         this.branches = branches;
         this.identity = identity;
         this.auditLogger = auditLogger;
         this.tx = tx;
+        this.activation = activation;
     }
 
     /**
      * Not one transaction any more: the account belongs to the identity service (EEC-95 section 1.3). Identity
      * creates it as PENDING_PROFILE, then this method writes the brand and its branches in one local
-     * transaction and asks identity to activate the account as the last step. If anything fails, the
-     * pending account is deleted again.
+     * transaction, then asks identity to activate the account once that has committed. If anything fails, the
+     * pending account is deleted again (see {@link RegistrationActivation}).
      */
     @Override
     public BrandRegistrationResponse register(BrandRegistrationRequest request) {
@@ -67,12 +70,15 @@ public class BrandRegistrationServiceImpl implements BrandRegistrationService {
                 auditLogger.record("BRAND_REGISTERED", "app_user", user.id(),
                         Map.of("branchCount", request.branches().size()));
                 brands.flush();
-                identity.activate(user.id());
             });
         } catch (RuntimeException exception) {
             identity.deletePending(user.id());
             throw exception;
         }
+        activation.activate(user.id(), () -> {
+            branches.deleteAll(branches.findByBrandId(user.id()));
+            brands.deleteById(user.id());
+        });
 
         return new BrandRegistrationResponse(user.id(), user.email(), user.role(),
                 request.cuisine() == null || request.cuisine().isBlank() ? null : request.cuisine().trim(),

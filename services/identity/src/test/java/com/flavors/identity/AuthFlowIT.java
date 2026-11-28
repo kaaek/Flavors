@@ -201,9 +201,27 @@ class AuthFlowIT {
     }
 
     @Test
-    void logoutNeedsALogin() throws Exception {
-        mvc.perform(post("/api/auth/logout").cookie(csrfCookie()).header("X-XSRF-TOKEN", CSRF))
-                .andExpect(status().isUnauthorized());
+    void logoutWorksWithoutAnAccessTokenAndStillRevokesTheFamily() throws Exception {
+        String email = brand("right-password").email();
+        String refresh = cookie(login(email, "right-password").andReturn(), "flavors_refresh");
+
+        MvcResult logout = mvc.perform(post("/api/auth/logout")
+                        .cookie(new Cookie("flavors_access", "expired.or.garbage"))
+                        .cookie(new Cookie("flavors_refresh", refresh)).cookie(csrfCookie())
+                        .header("X-XSRF-TOKEN", CSRF))
+                .andExpect(status().isOk()).andReturn();
+
+        assertThat(logout.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
+                .anyMatch(c -> c.startsWith("flavors_refresh=") && c.contains("Max-Age=0"))
+                .anyMatch(c -> c.startsWith("flavors_access=") && c.contains("Max-Age=0"));
+        refresh(refresh).andExpect(status().isUnauthorized());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_log WHERE action = 'LOGOUT' AND entity_id = ?",
+                Integer.class, idOf(email))).isOne();
+    }
+
+    @Test
+    void logoutStillRequiresTheCsrfToken() throws Exception {
+        mvc.perform(post("/api/auth/logout")).andExpect(status().isForbidden());
     }
 
     @Test
@@ -319,6 +337,8 @@ class AuthFlowIT {
         internal(post("/internal/users"), "{\"email\":\"" + email.toUpperCase()
                 + "\",\"password\":\"x-password\",\"role\":\"BRAND\"}").andExpect(status().isConflict());
 
+        internal(post("/internal/users/" + id + "/activate"), null).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ACTIVE"));
         internal(post("/internal/users/" + id + "/activate"), null).andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("ACTIVE"));
         login(email, "right-password").andExpect(status().isOk());

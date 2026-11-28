@@ -95,9 +95,11 @@ public class RefreshTokens {
 
     /** Logout: this login's refresh tokens stop working; the user's other logins are untouched. */
     @Transactional
-    public void revokeFamily(String rawToken) {
-        tokens.findByTokenHashForUpdate(hash(rawToken))
-                .ifPresent(token -> tokens.revokeFamily(token.getFamilyId(), clock.instant()));
+    public Optional<Long> revokeFamily(String rawToken) {
+        return tokens.findByTokenHashForUpdate(hash(rawToken)).map(token -> {
+            tokens.revokeFamily(token.getFamilyId(), clock.instant());
+            return token.getUserId();
+        });
     }
 
     /** Suspension and password reset: every login of the user ends at its next refresh. */

@@ -16,7 +16,8 @@ import org.springframework.security.web.SecurityFilterChain;
 
 /**
  * Identity is a resource server like every other service (platform rules, unchanged in meaning), plus the few
- * paths that cannot require a login: the JWKS, the refresh call (its access token has expired by definition)
+ * paths that cannot require a login: the JWKS, the refresh call (its access token has expired by definition),
+ * logout (an idle page must still be able to end its session)
  * and the internal API (guarded by its own key, never routed by the gateway).
  */
 @Configuration(proxyBeanMethods = false)
@@ -28,8 +29,8 @@ public class IdentitySecurityConfig {
             throws Exception {
         PlatformSecurityConfiguration.configure(http, properties, errors, jwtDecoder,
                 new PlatformSecurityConfiguration.Options(PlatformJwt.converter(),
-                        auth -> auth.requestMatchers("/.well-known/**", "/internal/**", "/api/auth/refresh")
-                                .permitAll(),
+                        auth -> auth.requestMatchers("/.well-known/**", "/internal/**", "/api/auth/refresh",
+                                "/api/auth/logout").permitAll(),
                         false));
         // Service-to-service calls carry no browser cookie, so there is nothing to forge.
         http.csrf(csrf -> csrf.ignoringRequestMatchers("/internal/**"));

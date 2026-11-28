@@ -14,14 +14,12 @@ import com.flavors.identity.token.MfaChallenges;
 import com.flavors.identity.token.RefreshTokens;
 import com.flavors.identity.token.Sessions;
 import com.flavors.mapper.MeMapper;
-import com.flavors.platform.security.CurrentUser;
 import com.flavors.service.AuthService;
 import com.flavors.service.PasswordResetService;
 import com.flavors.service.impl.AdminMfaService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -94,10 +92,8 @@ public class AuthController {
     }
 
     @PostMapping("/api/auth/logout")
-    MessageResponse logout(@AuthenticationPrincipal CurrentUser user, HttpServletRequest request,
-                           HttpServletResponse response) {
-        authService.recordLogout(user.id());
-        cookies.refreshToken(request).ifPresent(refreshTokens::revokeFamily);
+    MessageResponse logout(HttpServletRequest request, HttpServletResponse response) {
+        cookies.refreshToken(request).flatMap(refreshTokens::revokeFamily).ifPresent(authService::recordLogout);
         cookies.endSession(response);
         return new MessageResponse("Logged out.");
     }
