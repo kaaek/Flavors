@@ -11,7 +11,7 @@ import com.flavors.repository.AppUserRepository;
 import com.flavors.repository.BranchRepository;
 import com.flavors.repository.BrandRepository;
 import com.flavors.repository.CreatorProfileRepository;
-import com.flavors.repository.CampaignRepository;
+import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.repository.OfferRepository;
 import java.time.Clock;
 import java.time.LocalDate;

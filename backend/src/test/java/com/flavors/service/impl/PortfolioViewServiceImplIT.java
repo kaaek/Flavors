@@ -3,7 +3,7 @@ package com.flavors.service.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.flavors.exception.ReviewNotAllowedException;
-import com.flavors.service.CampaignReviewService;
+import com.flavors.campaign.service.CampaignReviewService;
 import com.flavors.TestcontainersConfiguration;
 import com.flavors.dto.CreatorPortfolioResponse;
 import com.flavors.entity.AppUser;

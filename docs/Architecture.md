@@ -664,7 +664,7 @@ provider; its setup is in [README.md](README.md#whish-money-payments-eec-44).
 Non-party and unknown ids answer 404 (NF-1). A campaign that can't be paid now (not `AWAITING_PAYMENT`, window passed) answers
 409. The provider being unreachable answers 502, and nothing has changed. Payments switched off answer 503.
 
-- **Provider port** (`PaymentProvider`, `service/`): `name()` (stored in `escrow_payment.provider`, `WHISH`),
+- **Provider port** (`PaymentProvider`, `payment/provider/`): `name()` (stored in `escrow_payment.provider`, `WHISH`),
   `startHostedPayment(...)` (returns the hosted checkout URL) and `queryStatus(...)` (`PAID`, `PENDING` or `FAILED`).
   Real card data is entered on the provider's page (FR-F7.2). Adapters are chosen by `flavors.whish.mode`:
   `SimulatedPaymentProvider` (`mock`, the default for dev and tests: no network and no money; its checkout is the return URL, and
