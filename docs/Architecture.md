@@ -1165,7 +1165,9 @@ browser                      gateway                identity                    
   carries an `Authorization: Bearer` header (service-to-service) skips it.
 - **Refresh tokens:** random 256 bits, only the SHA-256 hash is stored (`refresh_token`). One login is one *family*.
   Each use rotates the token. Presenting an already spent token means it was copied, so the whole family is revoked
-  (`REFRESH_TOKEN_REUSE` is audited). A suspended user cannot refresh.
+  (`REFRESH_TOKEN_REUSE` is audited). A suspended user cannot refresh. Known limitation: a second browser tab that
+  replays a spent refresh token revokes the whole family, so multi-tab sessions can be logged out together; a short
+  grace window is a possible follow-up.
 - **Revocation:** a password reset (and, with EEC-56, a suspension) deletes the user's refresh tokens and publishes
   `UserSessionsRevoked` (`libs/contracts`) through the outbox. Every service keeps a short in-memory **deny-list**
   keyed by user id and token issue time (`RevocationDenyList`, fed from RabbitMQ): a token issued at or before the
