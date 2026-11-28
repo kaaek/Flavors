@@ -14,7 +14,7 @@ public interface OfferRepository extends JpaRepository<Offer, Long> {
     @Query("""
             select o from Offer o, Campaign c
             where o.campaignId = c.id and c.creatorId = :creatorId
-              and c.status = com.flavors.enums.CampaignStatus.ACTIVE
+              and c.status = com.flavors.campaign.enums.CampaignStatus.ACTIVE
               and o.expiresAt > :now
             order by o.id desc
             """)

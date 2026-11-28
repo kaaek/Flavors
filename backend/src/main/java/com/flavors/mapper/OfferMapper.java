@@ -1,7 +1,7 @@
 package com.flavors.mapper;
 
 import com.flavors.dto.OfferResponse;
-import com.flavors.entity.Campaign;
+import com.flavors.campaign.entity.Campaign;
 import com.flavors.entity.Offer;
 import com.flavors.enums.OfferState;
 import java.time.LocalDate;

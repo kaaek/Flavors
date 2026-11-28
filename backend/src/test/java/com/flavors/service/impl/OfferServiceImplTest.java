@@ -3,7 +3,7 @@ package com.flavors.service.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.flavors.entity.Offer;
-import com.flavors.enums.CampaignStatus;
+import com.flavors.campaign.enums.CampaignStatus;
 import com.flavors.enums.OfferState;
 import java.time.DayOfWeek;
 import java.time.Instant;

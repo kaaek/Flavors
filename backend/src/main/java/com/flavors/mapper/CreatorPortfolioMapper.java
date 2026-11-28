@@ -1,9 +1,9 @@
 package com.flavors.mapper;
 
 import com.flavors.dto.CreatorPortfolioResponse;
-import com.flavors.entity.Campaign;
+import com.flavors.campaign.entity.Campaign;
 import com.flavors.entity.CreatorProfile;
-import com.flavors.entity.Review;
+import com.flavors.campaign.entity.Review;
 import com.flavors.entity.SocialAccount;
 import java.math.BigDecimal;
 import java.util.List;

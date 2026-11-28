@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.flavors.TestcontainersConfiguration;
-import com.flavors.dto.CampaignRequest;
+import com.flavors.campaign.dto.CampaignRequest;
 import com.flavors.dto.OfferRequest;
 import com.flavors.dto.OfferResponse;
 import com.flavors.enums.OfferState;
@@ -12,7 +12,7 @@ import com.flavors.exception.CampaignNotFoundException;
 import com.flavors.exception.OfferCreatorRequiredException;
 import com.flavors.exception.OfferLockedException;
 import com.flavors.exception.OfferValidationException;
-import com.flavors.service.CampaignService;
+import com.flavors.campaign.service.CampaignService;
 import com.flavors.service.OfferService;
 import java.math.BigDecimal;
 import java.sql.Connection;
