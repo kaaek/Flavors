@@ -47,7 +47,7 @@ railway.json  Railway build and health-check settings
 
 See [Architecture.md](Architecture.md) for how the system is built and why. The backend's `campaign`, `proof` and
 `payment` packages and the interfaces between them are in [package-boundaries.md](package-boundaries.md): read it before
-adding a payment or campaign feature.
+adding a payment or campaign feature. The approved EEC-95 designs are the [money-flow design](EEC-95-money-flow-design.md) (states, sagas, events, tests) and the [migration plan](EEC-95-migration-plan.md) (service map, phases, freeze rule, Kubernetes shape).
 
 ## Styling pages (brand identity, EEC-86)
 
