@@ -263,6 +263,12 @@ Nothing here is in git because it is account configuration and secrets.
    | `FLAVORS_SEED_ADMIN_ENABLED` | `true` (can be switched off after the first start) |
    | `FLAVORS_ADMIN_EMAIL`, `FLAVORS_ADMIN_PASSWORD` | the first admin's login; use a strong password |
    | `FLAVORS_APP_BASE_URL` | the public app URL used in password-reset links |
+
+   > **EEC-95 P2a:** delivery-proof endpoints and the `FLAVORS_PROOF_STORAGE_*` variables above now belong to the proof
+   > service (`services/proof`, image `flavors-proof`), not to this app: the monolith has no proof upload any more, and
+   > needs `FLAVORS_PROOF_URL` and `FLAVORS_INTERNAL_KEY` to read proof. A single-service Railway deployment of the
+   > monolith therefore no longer serves proof (the same applies to the brand and identity services); see
+   > `docs/Microservices-Proof.md`.
    | `FLAVORS_MAIL_PROVIDER` | `resend` for Railway Hobby staging; defaults to `smtp` for local development |
    | `RESEND_API_KEY` | Resend API credential; secret, staging only |
    | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD` | SMTP settings for local development (not used with Resend) |
@@ -313,7 +319,7 @@ On Railway, the variables are set per environment (staging, production).
 | `MAIL_AUTH` | Enable SMTP authentication | `false` |
 | `MAIL_STARTTLS` | Enable SMTP STARTTLS | `false` |
 | `FLAVORS_MAIL_FROM` | From address for password-reset email | `no-reply@flavors.local` |
-| `FLAVORS_PROOF_STORAGE_TYPE` | Delivery-proof screenshot storage adapter | `filesystem` in dev/tests; `s3` elsewhere |
+| `FLAVORS_PROOF_STORAGE_TYPE` | Delivery-proof screenshot storage adapter (read by the **proof service**, `services/proof`, since EEC-95 P2a) | `filesystem` in dev/tests; `s3` elsewhere |
 | `FLAVORS_PROOF_STORAGE_PATH` | Local proof screenshot directory; used only by the `filesystem` adapter | `./data/proof-files` |
 | `FLAVORS_PROOF_STORAGE_BUCKET` | Railway Bucket's globally unique S3 name (`BUCKET`, not `RAILWAY_BUCKET_NAME`) | (required for `s3`) |
 | `FLAVORS_PROOF_STORAGE_ENDPOINT` | Railway Bucket's base S3 endpoint | (required for `s3`) |

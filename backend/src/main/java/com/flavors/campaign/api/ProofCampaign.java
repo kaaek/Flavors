@@ -4,7 +4,7 @@ import java.time.Instant;
 
 /**
  * The campaign facts the proof side works with: who owns it, where it is, which proof round is open. A snapshot taken
- * when the facade was asked; ask again after a change (for example after {@link CampaignFacade#markProofSubmitted}).
+ * when the facade was asked; ask again after a change (for example after {@link CampaignFacade#acceptProofSubmission}).
  */
 public record ProofCampaign(long id, String name, CampaignStatus status, Long brandId, Long creatorId,
                             int currentProofRound, Instant proofReviewDeadline, boolean screenshotsRequired) {

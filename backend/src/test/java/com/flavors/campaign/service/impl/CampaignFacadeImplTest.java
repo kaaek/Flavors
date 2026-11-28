@@ -2,7 +2,9 @@ package com.flavors.campaign.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -14,6 +16,7 @@ import com.flavors.campaign.entity.Campaign;
 import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.exception.CampaignNotFoundException;
 import com.flavors.exception.CampaignResponseStateException;
+import com.flavors.exception.DeliveryProofConflictException;
 import com.flavors.exception.DeliveryProofNotFoundException;
 import java.time.Instant;
 import java.util.Optional;
@@ -101,33 +104,51 @@ class CampaignFacadeImplTest {
     }
 
     @Test
-    void proofSeesTheCampaignOfItsCreatorBrandAndAdminOnly() {
+    void proofContextIsTheCampaignAsAPlainRecord() {
         campaign(CampaignStatus.ACTIVE, 9L, 7L, null);
 
-        ProofCampaign seen = facade.proofCampaignForCreator(7L, 42L, true);
-
-        assertThat(seen).isEqualTo(new ProofCampaign(42L, "Summer", CampaignStatus.ACTIVE, 9L, 7L, 2, null, true));
-        assertThat(facade.proofCampaignForBrand(9L, 42L).id()).isEqualTo(42L);
-        assertThat(facade.proofCampaign(42L).id()).isEqualTo(42L);
-        assertThatThrownBy(() -> facade.proofCampaignForCreator(8L, 42L, false))
-                .isInstanceOf(DeliveryProofNotFoundException.class);
-        assertThatThrownBy(() -> facade.proofCampaignForBrand(8L, 42L)).isInstanceOf(DeliveryProofNotFoundException.class);
+        assertThat(facade.proofCampaign(42L))
+                .isEqualTo(new ProofCampaign(42L, "Summer", CampaignStatus.ACTIVE, 9L, 7L, 2, null, true));
+        when(campaigns.findById(43L)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> facade.proofCampaign(43L)).isInstanceOf(DeliveryProofNotFoundException.class);
     }
 
     @Test
-    void aDraftIsNotVisibleToItsCreatorUntilItIsSent() {
-        campaign(CampaignStatus.DRAFT, 9L, 7L, null);
-
-        assertThatThrownBy(() -> facade.proofCampaignForCreator(7L, 42L, false))
-                .isInstanceOf(DeliveryProofNotFoundException.class);
-    }
-
-    @Test
-    void sendingProofMovesTheLockedCampaign() {
+    void acceptingProofMovesTheLockedCampaignWhenItIsAcceptingThatRound() {
         Campaign campaign = campaign(CampaignStatus.ACTIVE, 9L, 7L, null);
 
-        facade.markProofSubmitted(42L, NOW, NOW.plusSeconds(3600));
+        facade.acceptProofSubmission(42L, 2, NOW, NOW.plusSeconds(3600));
 
         verify(campaign).markProofSubmitted(NOW, NOW.plusSeconds(3600));
+    }
+
+    @Test
+    void aRepeatedAcceptanceOfTheSameRoundChangesNothing() {
+        Campaign campaign = campaign(CampaignStatus.PROOF_SUBMITTED, 9L, 7L, null);
+
+        ProofCampaign answer = facade.acceptProofSubmission(42L, 2, NOW, NOW.plusSeconds(3600));
+
+        assertThat(answer.status()).isEqualTo(CampaignStatus.PROOF_SUBMITTED);
+        verify(campaign, never()).markProofSubmitted(any(), any());
+    }
+
+    @Test
+    void aCampaignThatMovedOnRefusesTheProofAndStaysAsItWas() {
+        for (CampaignStatus status : new CampaignStatus[] {CampaignStatus.CANCELLED, CampaignStatus.EXPIRED,
+                CampaignStatus.DISPUTED, CampaignStatus.COMPLETED}) {
+            Campaign campaign = campaign(status, 9L, 7L, null);
+            assertThatThrownBy(() -> facade.acceptProofSubmission(42L, 2, NOW, NOW.plusSeconds(3600)))
+                    .isInstanceOf(DeliveryProofConflictException.class);
+            verify(campaign, never()).markProofSubmitted(any(), any());
+        }
+    }
+
+    @Test
+    void anotherRoundIsRefusedEvenWhenTheCampaignIsAcceptingProof() {
+        Campaign campaign = campaign(CampaignStatus.ACTIVE, 9L, 7L, null);
+
+        assertThatThrownBy(() -> facade.acceptProofSubmission(42L, 1, NOW, NOW.plusSeconds(3600)))
+                .isInstanceOf(DeliveryProofConflictException.class);
+        verify(campaign, never()).markProofSubmitted(any(), any());
     }
 }

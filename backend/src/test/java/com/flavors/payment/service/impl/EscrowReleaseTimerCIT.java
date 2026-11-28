@@ -5,7 +5,7 @@ import com.flavors.campaign.service.impl.EscrowReleaseDeadlineJob;
 import static org.assertj.core.api.Assertions.*;
 
 import com.flavors.TestcontainersConfiguration;
-import com.flavors.proof.dto.ProofDraftRequest;
+import com.flavors.proof.TestProofSubmitter;
 import com.flavors.campaign.dto.ProofReviewRequest;
 import com.flavors.payment.entity.EscrowReleaseOperation;
 import com.flavors.payment.api.PayoutStatus;
@@ -14,7 +14,6 @@ import com.flavors.payment.enums.ReleaseAuthorizationSource;
 import com.flavors.exception.DeliveryProofConflictException;
 import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.payment.repository.EscrowReleaseOperationRepository;
-import com.flavors.proof.service.DeliveryProofService;
 import com.flavors.campaign.service.EscrowReleaseProcessingService;
 import com.flavors.payment.service.EscrowReleaseService;
 import com.flavors.campaign.service.ProofReviewService;
@@ -43,7 +42,7 @@ class EscrowReleaseTimerCIT {
     @Autowired EscrowReleaseProcessingService processing;
     @Autowired EscrowReleaseDeadlineJob job;
     @Autowired ProofReviewService reviews;
-    @Autowired DeliveryProofService proofs;
+    @Autowired TestProofSubmitter proofs;
     @Autowired EscrowReleaseOperationRepository operations;
     @Autowired CampaignRepository campaigns;
     @Autowired JdbcTemplate jdbc;
@@ -116,10 +115,8 @@ class EscrowReleaseTimerCIT {
         expire(first);
         assertThat(releases.authorizeOverdue(first.campaign())).isFalse();
         assertThat(reviews.findOverdueCampaignIds()).doesNotContain(first.campaign());
-        var response = proofs.submit(first.creator(), first.campaign(),
-                new ProofDraftRequest(List.of("https://example.com/corrected"), null), List.of());
-        Fixture second = new Fixture(first.brand(), first.creator(), first.campaign(), first.escrow(),
-                response.submissions().getLast().id());
+        long resubmitted = proofs.submit(first.campaign(), "https://example.com/corrected");
+        Fixture second = new Fixture(first.brand(), first.creator(), first.campaign(), first.escrow(), resubmitted);
         Instant submitted = jdbc.queryForObject("SELECT submitted_at FROM proof_submission WHERE id = ?",
                 Timestamp.class, second.submission()).toInstant();
         assertThat(Duration.between(submitted, deadline(second))).isEqualTo(Duration.ofDays(5));
@@ -316,9 +313,8 @@ class EscrowReleaseTimerCIT {
         fixtureIds.add(campaign);
         long escrow = jdbc.queryForObject("INSERT INTO escrow_payment (campaign_id, amount_cents, provider, status, held_at) "
                 + "VALUES (?, 20000, 'test-only', 'HELD', now()) RETURNING id", Long.class, campaign);
-        var proof = proofs.submit(creator, campaign,
-                new ProofDraftRequest(List.of("https://example.com/post"), null), List.of());
-        return new Fixture(brand, creator, campaign, escrow, proof.submissions().getFirst().id());
+        long proof = proofs.submit(campaign, "https://example.com/post");
+        return new Fixture(brand, creator, campaign, escrow, proof);
     }
 
     private long user(String role) {

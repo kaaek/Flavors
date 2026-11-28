@@ -50,13 +50,6 @@ spring:
     password: ${RABBITMQ_PASSWORD:guest}
     virtual-host: ${RABBITMQ_VHOST:/}
 
-  servlet:
-    multipart:
-      # One proof may contain at most five images of 5 MiB. The request allowance includes
-      # multipart headers and the small JSON/link portion; the service still enforces every rule.
-      max-file-size: 5MB
-      max-request-size: 27MB
-
 server:
   # Railway tells the app which port to use through PORT.
   port: ${PORT:8080}
@@ -96,6 +89,14 @@ flavors:
     # Registration calls identity's internal API (never routed by the gateway) to create and activate accounts.
     base-url: ${FLAVORS_IDENTITY_URL:http://identity:8080}
     internal-key: ${FLAVORS_INTERNAL_KEY:}
+  internal:
+    # Shared key of the internal service-to-service APIs (/internal/**, never routed by the gateway). Campaign's own
+    # internal API is guarded by it (the proof service calls it); empty means that API answers 503, never open.
+    key: ${FLAVORS_INTERNAL_KEY:}
+  proof:
+    # The proof service (services/proof) owns proof submissions and screenshots; campaign reads them through its
+    # internal API (never routed by the gateway).
+    base-url: ${FLAVORS_PROOF_URL:http://proof:8080}
   payout:
     # Independent of collection. Simulation requires explicit opt-in AND an active dev/test profile.
     mode: ${FLAVORS_PAYOUT_MODE:disabled}
@@ -110,13 +111,3 @@ flavors:
     channel: ${WHISH_CHANNEL:}
     secret: ${WHISH_SECRET:}
     website-url: ${WHISH_WEBSITE_URL:}
-  proof-storage:
-    # Staging/production fail at startup if Railway bucket settings are absent. Dev and tests
-    # override this with filesystem storage, so no cloud credentials are needed locally.
-    type: ${FLAVORS_PROOF_STORAGE_TYPE:s3}
-    filesystem-root: ${FLAVORS_PROOF_STORAGE_PATH:./data/proof-files}
-    bucket: ${FLAVORS_PROOF_STORAGE_BUCKET:}
-    endpoint: ${FLAVORS_PROOF_STORAGE_ENDPOINT:}
-    region: ${FLAVORS_PROOF_STORAGE_REGION:}
-    access-key: ${FLAVORS_PROOF_STORAGE_ACCESS_KEY:}
-    secret-key: ${FLAVORS_PROOF_STORAGE_SECRET_KEY:}

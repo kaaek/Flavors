@@ -15,7 +15,7 @@ images:
     newTag: dev
   - name: flavors/campaign
     newTag: dev
-  - name: flavors/proof
+  - name: flavors-proof
     newTag: dev
   - name: flavors/payment
     newTag: dev

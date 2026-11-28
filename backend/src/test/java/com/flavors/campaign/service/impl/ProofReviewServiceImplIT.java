@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
 
 import com.flavors.TestcontainersConfiguration;
-import com.flavors.proof.dto.ProofDraftRequest;
+import com.flavors.proof.TestProofSubmitter;
 import com.flavors.campaign.dto.ProofReviewRequest;
 import com.flavors.campaign.dto.ProofReviewResponse;
 import com.flavors.campaign.api.CampaignStatus;
@@ -18,7 +18,6 @@ import com.flavors.exception.DeliveryProofConflictException;
 import com.flavors.exception.DeliveryProofNotFoundException;
 import com.flavors.exception.ValidationFailedException;
 import com.flavors.campaign.repository.ProofReviewRepository;
-import com.flavors.proof.service.DeliveryProofService;
 import com.flavors.campaign.service.ProofReviewService;
 import java.time.Duration;
 import java.time.Instant;
@@ -42,7 +41,7 @@ class ProofReviewServiceImplIT {
     ProofReviewService reviews;
 
     @Autowired
-    DeliveryProofService proofs;
+    TestProofSubmitter proofs;
 
     @Autowired
     ProofReviewRepository reviewRows;
@@ -106,7 +105,8 @@ class ProofReviewServiceImplIT {
                 .containsExactly(ProofReviewDecision.APPROVED, ProofReviewDecision.REJECTED);
         assertThatThrownBy(() -> review(third, ProofReviewDecision.CORRECTIONS_REQUESTED, "Fourth version"))
                 .isInstanceOf(DeliveryProofConflictException.class);
-        assertThat(proofs.getForCreator(third.creatorId(), third.campaignId()).submissions()).hasSize(3);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM proof_submission WHERE campaign_id = ? AND status = 'SUBMITTED'",
+                Integer.class, third.campaignId())).isEqualTo(3);
         assertThat(reviewRows.findByCampaignId(third.campaignId())).hasSize(2);
         review(third, ProofReviewDecision.APPROVED, null);
         assertThat(reviewRows.findByCampaignId(third.campaignId())).hasSize(3);
@@ -252,11 +252,10 @@ class ProofReviewServiceImplIT {
     }
 
     private Fixture resubmit(Fixture fixture, String url) {
-        var response = proofs.submit(fixture.creatorId(), fixture.campaignId(),
-                new ProofDraftRequest(List.of(url), null), List.of());
-        assertThat(response.reviewDeadline()).isNotNull();
-        return new Fixture(fixture.brandId(), fixture.creatorId(), fixture.campaignId(),
-                response.submissions().getLast().id());
+        long submissionId = proofs.submit(fixture.campaignId(), url);
+        assertThat(jdbc.queryForObject("SELECT proof_review_deadline FROM campaign WHERE id = ?", java.sql.Timestamp.class,
+                fixture.campaignId())).isNotNull();
+        return new Fixture(fixture.brandId(), fixture.creatorId(), fixture.campaignId(), submissionId);
     }
 
     private Fixture newFixture() {
@@ -279,9 +278,7 @@ class ProofReviewServiceImplIT {
                 INSERT INTO escrow_payment (campaign_id, status, amount_cents, provider, held_at)
                 VALUES (?, 'HELD', 20000, 'test-only', now())
                 """, campaignId);
-        var response = proofs.submit(creatorId, campaignId,
-                new ProofDraftRequest(List.of("https://example.com/post"), null), List.of());
-        return new Fixture(brandId, creatorId, campaignId, response.submissions().getFirst().id());
+        return new Fixture(brandId, creatorId, campaignId, proofs.submit(campaignId, "https://example.com/post"));
     }
 
     private long user(String role) {

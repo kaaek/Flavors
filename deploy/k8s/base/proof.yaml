@@ -8,10 +8,8 @@ metadata:
     app.kubernetes.io/name: proof
     app.kubernetes.io/part-of: flavors
     flavors.io/tier: service
-  annotations:
-    flavors.io/placeholder: "true"   # image not built yet (Phase 1); replicas stay 0 until it is
 spec:
-  replicas: 0
+  replicas: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: proof
@@ -24,7 +22,7 @@ spec:
     spec:
       containers:
         - name: proof
-          image: flavors/proof:placeholder-not-built
+          image: flavors-proof:dev
           ports:
             - name: http
               containerPort: 8080
@@ -32,13 +30,47 @@ spec:
             - configMapRef:
                 name: flavors-config
           env:
-            - name: SPRING_DATASOURCE_URL
-              value: jdbc:postgresql://proof-db:5432/proof
-            - name: SPRING_DATASOURCE_USERNAME
-              value: proof
-            - name: SPRING_DATASOURCE_PASSWORD
+            # Phase 1 of the split: the proof service uses the SAME database as the monolith (it owns the tables
+            # proof_submission, proof_link and proof_file; its Flyway is off, the monolith's migrations own the
+            # schema). `proof-db` below is not used until the data-ownership phase.
+            - name: PGHOST
+              value: monolith-db
+            - name: PGPORT
+              value: "5432"
+            - name: PGDATABASE
+              value: monolith
+            - name: PGUSER
+              value: monolith
+            - name: PGPASSWORD
               valueFrom:
-                secretKeyRef: { name: flavors-secrets, key: proof-db-password }
+                secretKeyRef: { name: flavors-secrets, key: monolith-db-password }
+            # Shared key of the internal APIs: it guards this service's /internal/** (campaign calls it) and is sent to
+            # campaign's (FLAVORS_CAMPAIGN_URL comes from flavors-config). The Ingress does not route /internal/**.
+            - name: FLAVORS_INTERNAL_KEY
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: internal-api-key }
+            # Screenshots. The dev profile (flavors-config) stores them in the container; any other environment sets
+            # SPRING_PROFILES_ACTIVE and the bucket below (this service owns the S3 credentials).
+            - name: FLAVORS_PROOF_STORAGE_PATH
+              value: /tmp/proof-files
+            - name: FLAVORS_PROOF_STORAGE_TYPE
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: proof-storage-type, optional: true }
+            - name: FLAVORS_PROOF_STORAGE_BUCKET
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: proof-storage-bucket, optional: true }
+            - name: FLAVORS_PROOF_STORAGE_ENDPOINT
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: proof-storage-endpoint, optional: true }
+            - name: FLAVORS_PROOF_STORAGE_REGION
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: proof-storage-region, optional: true }
+            - name: FLAVORS_PROOF_STORAGE_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: proof-storage-access-key, optional: true }
+            - name: FLAVORS_PROOF_STORAGE_SECRET_KEY
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: proof-storage-secret-key, optional: true }
             - name: SPRING_RABBITMQ_USERNAME
               valueFrom:
                 secretKeyRef: { name: flavors-secrets, key: rabbitmq-username }
@@ -71,9 +103,11 @@ metadata:
     app.kubernetes.io/part-of: flavors
     flavors.io/tier: service
 spec:
-  # STRANGLER: points at the monolith until proof ships. At cutover change this selector to `proof` and set replicas on the Deployment.
+  # STRANGLER: proof has shipped (EEC-95 P2a), so this Service now selects the proof pods. Campaign (the monolith)
+  # also reads proof through it (FLAVORS_PROOF_URL, internal API).
+  # To roll back, change the selector to `backend` (the monolith keeps no copy of these routes, so also revert the PR).
   selector:
-    app.kubernetes.io/name: backend
+    app.kubernetes.io/name: proof
   ports:
     - name: http
       port: 8080

@@ -38,6 +38,7 @@ docker build -t flavors/backend:dev .             # the monolith (root Dockerfil
 docker build -f deploy/web/Dockerfile -t flavors/web:dev .
 docker build -f services/identity/Dockerfile -t flavors-identity:dev .   # identity (build from the repo root: it needs libs/)
 docker build -f services/brand/Dockerfile -t flavors-brand:dev .         # the brand service (same)
+docker build -f services/proof/Dockerfile -t flavors-proof:dev .         # the proof service (same)
 # other services, once they exist (Phase 1):  docker build -f services/<name>/Dockerfile -t flavors/<name>:dev .
 ```
 
