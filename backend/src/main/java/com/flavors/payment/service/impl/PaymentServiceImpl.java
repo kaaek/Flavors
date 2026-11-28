@@ -26,6 +26,7 @@ import com.flavors.repository.NotificationRepository;
 import com.flavors.payment.repository.PaymentTransactionRepository;
 import com.flavors.service.AuditLogger;
 import com.flavors.service.IdempotencyService;
+import com.flavors.payment.provider.DemoPaymentProvider;
 import com.flavors.payment.provider.PaymentProvider;
 import com.flavors.payment.service.PaymentService;
 import com.flavors.payment.provider.PayoutProvider;
@@ -65,6 +66,7 @@ public class PaymentServiceImpl implements PaymentService {
 
     private static final int MAX_IDEMPOTENCY_KEY_LENGTH = 200;
     private static final int MAX_SETTLE_ROUNDS = 3;
+    private static final String DEMO_REFERENCE_PREFIX = "demo:";
 
     private final CampaignFacade campaigns;
     private final EscrowPaymentRepository escrows;
@@ -133,6 +135,9 @@ public class PaymentServiceImpl implements PaymentService {
         // not processed yet, so the provider is asked first, under the same rules as the callback.
         if (!(ran.get() && created.get())) {
             attempt = settleBeforeReopening(brandId, campaignId, idempotencyKey, attempt);
+        }
+        if (!usesConfiguredProvider(attempt.reference())) {
+            throw new CampaignResponseStateException("This payment was started with a different provider.");
         }
         assertStillPayable(campaignId, attempt.transactionId());
 
@@ -215,6 +220,8 @@ public class PaymentServiceImpl implements PaymentService {
         if (escrow == null) {
             escrow = escrows.save(new EscrowPayment(campaignId,
                     Objects.requireNonNull(campaign.agreedPriceCents()), provider.name(), now));
+        } else if (DemoPaymentProvider.NAME.equals(escrow.getProvider()) != (provider instanceof DemoPaymentProvider)) {
+            throw new CampaignResponseStateException("This payment was started with a different provider.");
         }
 
         // One open attempt at a time: a second Pay click (a second key) reuses the open attempt, so nobody is charged twice.
@@ -224,6 +231,9 @@ public class PaymentServiceImpl implements PaymentService {
                 .stream().findFirst().orElse(null);
         if (open == null) {
             String reference = UUID.randomUUID().toString();
+            if (provider instanceof DemoPaymentProvider) {
+                reference = DEMO_REFERENCE_PREFIX + reference;
+            }
             open = transactions.save(new PaymentTransaction(escrow.getId(), PaymentTransactionType.CHARGE,
                     escrow.getAmountCents(), reference, idempotencyKey));
             escrow.attachProviderPayment(reference, now);
@@ -245,10 +255,17 @@ public class PaymentServiceImpl implements PaymentService {
             // Already recorded: a repeated callback needs no provider call and records nothing new.
             return resultFor(reference);
         }
+        if (!usesConfiguredProvider(reference)) {
+            return resultFor(reference);
+        }
 
         // Outside any transaction: the provider call must not hold a lock.
         ProviderPaymentStatus status = provider.queryStatus(reference, known.get().getAmountCents(), CURRENCY);
         return tx.execute(s -> applyStatus(reference, status));
+    }
+
+    private boolean usesConfiguredProvider(String reference) {
+        return reference.startsWith(DEMO_REFERENCE_PREFIX) == (provider instanceof DemoPaymentProvider);
     }
 
     /** Runs inside a transaction, under the campaign lock. */
@@ -296,13 +313,22 @@ public class PaymentServiceImpl implements PaymentService {
             notify(campaign.brandId(), campaign, Notification.ESCROW_HELD, message);
             notify(campaign.creatorId(), campaign, Notification.ESCROW_HELD, message);
         } else {
-            // The money arrived after Timer B (or for a campaign that is no longer waiting). Nothing is held
-            // automatically: the record stays so that EEC-45 (refunds) can return it to the brand.
+            // The campaign can no longer accept this charge. Only the demo provider can return it.
             LOGGER.warn("Payment {} was received for campaign {} in status {} after its payment window; not held.",
                     payment.getId(), campaign.id(), campaign.status());
             auditLogger.record("PAYMENT_NOT_HELD", "campaign", campaign.id(), Map.of(
                     "transactionId", payment.getId(),
                     "campaignStatus", campaign.status().name()));
+            if (provider instanceof DemoPaymentProvider demo && DemoPaymentProvider.NAME.equals(escrow.getProvider())) {
+                String refundReference = demo.refund(reference, payment.getAmountCents(), CURRENCY);
+                PaymentTransaction refund = new PaymentTransaction(escrow.getId(), PaymentTransactionType.REFUND,
+                        payment.getAmountCents(), refundReference, null);
+                refund.succeed();
+                transactions.save(refund);
+                escrow.refundUnheldCharge(now);
+                auditLogger.record("PAYMENT_REFUNDED", "campaign", campaign.id(), Map.of(
+                        "transactionId", refund.getId(), "chargeTransactionId", payment.getId()));
+            }
         }
         return Optional.of(resultOf(campaign.id(), payment));
     }

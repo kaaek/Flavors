@@ -91,6 +91,16 @@ public class EscrowPayment {
         this.updatedAt = now;
     }
 
+    /** Records a full refund of a charge that never entered escrow. */
+    public void refundUnheldCharge(Instant now) {
+        if (status != EscrowStatus.PENDING) {
+            throw new IllegalStateException("An unheld charge can only be refunded from pending escrow.");
+        }
+        status = EscrowStatus.REFUNDED;
+        refundedCents = amountCents;
+        updatedAt = Objects.requireNonNull(now);
+    }
+
     /** Freezing reserves the held balance for later dispute handling; no money moves. */
     public void freeze(Instant now) {
         if (status != EscrowStatus.HELD) {

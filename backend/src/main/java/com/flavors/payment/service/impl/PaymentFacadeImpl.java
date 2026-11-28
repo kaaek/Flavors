@@ -9,6 +9,7 @@ import com.flavors.payment.entity.PaymentTransaction;
 import com.flavors.payment.enums.PaymentTransactionStatus;
 import com.flavors.payment.enums.PaymentTransactionType;
 import com.flavors.payment.repository.EscrowPaymentRepository;
+import com.flavors.payment.provider.DemoPaymentProvider;
 import com.flavors.payment.repository.EscrowReleaseOperationRepository;
 import com.flavors.payment.repository.PaymentTransactionRepository;
 import com.flavors.payment.service.EscrowReleaseService;
@@ -55,7 +56,8 @@ public class PaymentFacadeImpl implements PaymentFacade {
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean closePaymentWindow(long campaignId) {
         EscrowPayment escrow = escrows.findByCampaignId(campaignId).orElse(null);
-        if (escrow != null && escrow.getStatus() != EscrowStatus.PENDING) {
+        if (escrow != null && escrow.getStatus() != EscrowStatus.PENDING
+                && !(escrow.getStatus() == EscrowStatus.REFUNDED && DemoPaymentProvider.NAME.equals(escrow.getProvider()))) {
             return false;
         }
         if (escrow != null) {

@@ -211,6 +211,9 @@ services:
       PGPASSWORD: monolith-dev-pw
       MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
       FLAVORS_PROOF_STORAGE_PATH: /tmp/proof-files
+      WHISH_MODE: ${WHISH_MODE:-mock}
+      FLAVORS_PAYOUT_MODE: ${FLAVORS_PAYOUT_MODE:-disabled}
+      FLAVORS_APP_BASE_URL: ${FLAVORS_APP_BASE_URL:-http://localhost:5173}
       # Logins are JWTs from identity: its public keys, the issuer, and the internal API registration calls.
       FLAVORS_JWKS_URI: http://identity:8080/.well-known/jwks.json
       FLAVORS_JWT_ISSUER: http://identity:8080

@@ -36,9 +36,9 @@ com.flavors
 ```
 
 **The payment-provider port is `com.flavors.payment.provider.PaymentProvider`** (collection side) and
-`com.flavors.payment.provider.PayoutProvider` (payout side). A new gateway (EEC-100, the demo gateway of the open
-pull request) is one more class in `payment/provider/` implementing `PaymentProvider`, selected in
-`payment/config/PaymentConfig`. It needs nothing from campaign or proof.
+`com.flavors.payment.provider.PayoutProvider` (payout side). A new gateway is one more class in `payment/provider/` implementing `PaymentProvider`, selected in
+`payment/config/PaymentConfig` or by its own `flavors.whish.mode` condition. The demo gateway (EEC-95 part 1) is
+`DemoPaymentProvider` in `payment/provider/` with its browser checkout `DemoCheckoutController` in `payment/controller/`. It needs nothing from campaign or proof.
 
 ### Where the jobs went
 
@@ -147,7 +147,7 @@ OpenAPI, SPA forwarding, scheduling). In P2 each service gets its own copy from 
 |---|---|---|
 | EEC-53 track payments | `payment` | read side on `PaymentService` / a new controller; `PaymentFacade.payoutStatus` is there for the campaign side |
 | EEC-58 monitor payments | `payment` | admin views over `payment` tables; keep reads inside the package |
-| EEC-100 Whish replacement and the demo gateway (open pull request) | `payment/provider` | implement `PaymentProvider`; select it in `payment/config/PaymentConfig` |
+| EEC-100 Whish replacement (the demo gateway is already in `payment/provider`) | `payment/provider` | implement `PaymentProvider`; select it in `payment/config/PaymentConfig` or by a `flavors.whish.mode` condition |
 | EEC-54 disputes | `campaign` | the dispute and its decision live in campaign; the money effect is a new `PaymentFacade` command (settle), and `EscrowReleaseServiceImpl` grows a dispute-decision source |
 | EEC-55 cancellation | `campaign` | the cancel decision in campaign; the refund is a new `PaymentFacade` command (refund) |
 | EEC-57 removal | `campaign` | same: decision in campaign, refund through `PaymentFacade` |

@@ -215,8 +215,9 @@ function CampaignDetail({ campaignId }: { campaignId: number }) {
         <div className="fl-alert fl-alert--danger" role="alert">
           <Icon name="alert" />
           <div>
-            We received a payment after the payment window closed. It is not held in escrow and the
-            campaign is not active. Refunds are not automated yet.
+            {campaign.escrowStatus === 'REFUNDED'
+              ? 'The demo payment arrived after the payment window closed and was refunded.'
+              : 'We received a payment after the payment window closed. It is not held in escrow and the campaign is not active. Refunds are not automated yet.'}
           </div>
         </div>
       )}
