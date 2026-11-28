@@ -5,8 +5,7 @@ inside the same Maven module and the same Spring Boot application. Nothing chang
 database, same behaviour. The point is the next phase (P2): each package can then become its own service by a rename,
 because the lines between them are already drawn and tested.
 
-Design behind the lines: `EEC-95-microservices-plan/report-full-migration.md` §1 and `EEC-95-p0-saga-design/report.md`
-(firstmate data folder). The rule that decides every line is **campaign decides, payment executes**.
+Design behind the lines: [EEC-95-migration-plan.md](EEC-95-migration-plan.md) §1 and [EEC-95-money-flow-design.md](EEC-95-money-flow-design.md). The rule that decides every line is **campaign decides, payment executes**.
 
 ## 1. Package map
 
