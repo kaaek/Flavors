@@ -27,7 +27,7 @@ import tools.jackson.databind.json.JsonMapper;
  * Credentials are sent as headers and never logged.
  */
 @Component
-@ConditionalOnExpression("'${flavors.whish.mode:mock}' != 'mock' and '${flavors.whish.mode:mock}' != 'disabled'")
+@ConditionalOnExpression("'${flavors.whish.mode:mock}' != 'mock' and '${flavors.whish.mode:mock}' != 'disabled' and '${flavors.whish.mode:mock}' != 'demo'")
 public class WhishPaymentProvider implements PaymentProvider {
 
     private static final String PROVIDER_NAME = "WHISH";

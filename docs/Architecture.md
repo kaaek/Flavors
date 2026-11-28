@@ -666,17 +666,17 @@ Non-party and unknown ids answer 404 (NF-1). A campaign that can't be paid now (
 
 - **Provider port** (`PaymentProvider`, `service/`): `name()` (stored in `escrow_payment.provider`, `WHISH`),
   `startHostedPayment(...)` (returns the hosted checkout URL) and `queryStatus(...)` (`PAID`, `PENDING` or `FAILED`).
-  Card data is entered on the provider's page, never in Flavors (FR-F7.2). Three adapters, chosen by `flavors.whish.mode`:
+  Real card data is entered on the provider's page (FR-F7.2). Adapters are chosen by `flavors.whish.mode`:
   `SimulatedPaymentProvider` (`mock`, the default for dev and tests: no network and no money; its checkout is the return URL, and
   tests set outcomes in code, so no HTTP path can mark a payment paid),
   `WhishPaymentProvider` (`sandbox` or `live`: calls Whish with the credentials from the environment, `RestClient`), and
-  `UnavailablePaymentProvider` (`disabled`, the production default). In the prod profile the mock is not created, so
+  `UnavailablePaymentProvider` (`disabled`, the production default), or `DemoPaymentProvider` (`demo`, see below). In the prod profile the mock is not created, so
   `mock` there fails at startup instead of taking fake money.
 - **Starting a payment** (`PaymentServiceImpl.startPayment`): the call is idempotent per key (scope
   `brand-payment:{brandId}`, fingerprint = campaign id; the same key for another campaign is refused). Inside the idempotency
   transaction the campaign row is locked, the status and window are checked, the escrow row is created (`PENDING`, the agreed
-  price in cents) or reused, and an open `CHARGE` attempt is reused or created. The attempt's `provider_ref` is a random UUID,
-  which is the Whish `externalId`. The provider call comes after that transaction, because an external call can't be rolled back.
+  price in cents) or reused, and an open `CHARGE` attempt is reused or created. The attempt's `provider_ref` is a random UUID
+  (prefixed with `demo:` for demo charges). The provider call comes after that transaction, because an external call can't be rolled back.
   Calling it again for the same attempt is safe. An open attempt is reused, so a second Pay click never opens a second charge.
   **Before a reused attempt (or the attempt of a replayed key) is opened again, the provider is asked for its status** through
   the same `reconcile` path as the callback, because the payer may have paid and closed the tab before the return or the
@@ -699,10 +699,10 @@ Non-party and unknown ids answer 404 (NF-1). A campaign that can't be paid now (
   normal reconcile path (callback, return or sweep) and Timer B then leaves the campaign alone.
 - **Reconciliation sweep** (`PaymentReconciliationJob`, every 5 minutes): asks the provider about payments still `PENDING` for
   campaigns that are still `AWAITING_PAYMENT`, once they are two minutes old. This covers a callback that never arrived.
-- **Known gap, for EEC-45:** a payment confirmed after the deadline (or on a campaign that is no longer waiting) is recorded as
-  `SUCCEEDED` but not held. The escrow stays `PENDING`, the audit log has `PAYMENT_NOT_HELD`, and the payer is told the payment was
-  received but not held (`payment=received`). A PAID answer after expiry is never held and never reported as held. Residual: a brand
-  that pays in the last minutes before the deadline can be charged without a campaign until EEC-45 adds refunds.
+- **Late charges:** a payment confirmed at or after the deadline (or on a campaign that is no longer waiting) is recorded as
+  `SUCCEEDED` and logs `PAYMENT_NOT_HELD`. In demo mode, the same transaction records a full `REFUND` and `PAYMENT_REFUNDED`
+  and marks the escrow `REFUNDED` without activating the campaign. Timer B can still expire it. For Whish, the escrow stays
+  `PENDING` and the payer is told the charge was received without being held (`payment=received`).
 - **Escrow is a Flavors ledger state.** The current Whish integration is collection-only; it implements no hold, refund or payout API. `HELD` means Flavors has recorded
   money that Whish collected. Creator payout capability is unconfirmed while the virtual account application is pending.
   EEC-45's proposed release/payout design is in section 20; account approval alone will not establish payout API access.
@@ -713,13 +713,35 @@ Non-party and unknown ids answer 404 (NF-1). A campaign that can't be paid now (
   `/creator/campaigns/:id` shows the escrow status and that she is waiting for the brand. Both pages check again every 30 seconds
   while the campaign is `AWAITING_PAYMENT`, so the status shows well inside the 1-minute target (NF-3). The escrow block is hidden
   for an expired campaign that was never paid (`PENDING` is not shown then); no escrow status was added for it.
-- **Audit:** `PAYMENT_STARTED`, `PAYMENT_FAILED`, `ESCROW_HELD`, `CAMPAIGN_ACTIVATED`, `PAYMENT_WINDOW_EXPIRED`, `PAYMENT_NOT_HELD`.
+- **Audit:** `PAYMENT_STARTED`, `PAYMENT_FAILED`, `ESCROW_HELD`, `CAMPAIGN_ACTIVATED`, `PAYMENT_WINDOW_EXPIRED`,
+  `PAYMENT_NOT_HELD`, and `PAYMENT_REFUNDED` for demo refunds.
 - **Tests:** `PaymentServiceImplIT` (TC-F7.1.1 to TC-F7.1.5, EX-F7.1.1 to EX-F7.1.3, idempotent start, concurrent confirmations,
   payment vs Timer B race, sweep, visibility), `WhishPaymentProviderTest` (the adapter against a mocked HTTP server: headers,
   paid only on exact `success`, pending on `status: false`, provider errors), `PaymentControllerTest` (roles, the key header,
   callback and return, already-paid and provider-error answers), `PaymentRestartIT` and `PaymentStartActionTest` (a Pay click on an
   attempt that may already be paid: paid at the provider with the tab closed, still waiting, ended, provider error, paid after the
   window), frontend `CampaignPayment.test.tsx` and `timeLeft.test.ts`.
+
+#### Built-in demo gateway (EEC-95 Part 1)
+
+Use a dedicated local demo database. Set `WHISH_MODE=demo` (`flavors.whish.mode`) for collection,
+`FLAVORS_PAYOUT_MODE=simulated` (`flavors.payout.mode`) for creator payouts, and
+`FLAVORS_APP_BASE_URL=http://localhost:8088` for the local Compose gateway. From the repository root, run
+`docker compose -f deploy/compose/docker-compose.yml up -d --build`. Use the gateway port in the base URL if
+you override `GATEWAY_PORT`. For a backend served through Vite, use `http://localhost:5173` as the base URL.
+The demo adapter is rejected under `prod` and `production`. Whish is disabled by default under `prod`.
+
+Open a campaign awaiting payment as its brand, select **Pay**, and choose a displayed test card.
+
+- `4242424242424242` approves the payment. If still within the window, the campaign activates and escrow shows **Held**.
+  Submit proof as the creator and approve it as the brand. The existing payout job runs the simulated transfer.
+- `4000000000000002` declines the attempt. Select **Pay** again to start a new attempt within the window.
+- For the late refund, leave checkout open until the campaign's payment deadline, then select the approving card.
+  The return shows the refund, and the ledger records the full refund without holding the funds.
+
+The demo checkout accepts only the fixed card choices. The payment and payout adapters use local memory and require
+no external payment API, account, or credentials. Use one backend instance for the demo. A backend restart clears
+open checkout outcomes and simulated payout provider state. Committed escrow, transactions, and audits remain in PostgreSQL.
 - **Not built here:** the real Whish merchant integration. The paths and answer fields come from unofficial notes and are
   configurable (`flavors.whish.create-path`, `status-path`). See the README for what the merchant account must provide.
   Amount and currency must be verified once the official Whish spec is available: the status check does not compare them today.
