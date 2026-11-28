@@ -8,7 +8,7 @@ import com.flavors.campaign.dto.CampaignRequest;
 import com.flavors.campaign.dto.CampaignRequest.DeliverableRequest;
 import com.flavors.campaign.dto.CampaignResponse;
 import com.flavors.campaign.dto.CampaignSummaryResponse;
-import com.flavors.campaign.enums.CampaignStatus;
+import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.exception.CampaignNotEditableException;
 import com.flavors.exception.CampaignNotFoundException;
 import com.flavors.exception.CampaignValidationException;

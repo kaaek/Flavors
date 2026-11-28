@@ -15,7 +15,7 @@ import com.flavors.dto.CurrentUser;
 import com.flavors.payment.dto.EscrowResponse;
 import com.flavors.payment.dto.PaymentResult;
 import com.flavors.payment.dto.PaymentStartResponse;
-import com.flavors.payment.enums.EscrowStatus;
+import com.flavors.payment.api.EscrowStatus;
 import com.flavors.payment.enums.PaymentTransactionStatus;
 import com.flavors.enums.Role;
 import com.flavors.exception.GlobalExceptionHandler;

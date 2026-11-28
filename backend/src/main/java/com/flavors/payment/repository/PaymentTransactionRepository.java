@@ -1,7 +1,7 @@
 package com.flavors.payment.repository;
 
 import com.flavors.payment.entity.PaymentTransaction;
-import com.flavors.campaign.enums.CampaignStatus;
+import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.payment.enums.PaymentTransactionStatus;
 import com.flavors.payment.enums.PaymentTransactionType;
 import java.time.Instant;

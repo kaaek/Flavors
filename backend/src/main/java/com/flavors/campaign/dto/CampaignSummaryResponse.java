@@ -1,6 +1,6 @@
 package com.flavors.campaign.dto;
 
-import com.flavors.campaign.enums.CampaignStatus;
+import com.flavors.campaign.api.CampaignStatus;
 import java.time.Instant;
 
 /** A row of the brand's campaign list. {@code creatorName} is null for a draft with no creator yet. */

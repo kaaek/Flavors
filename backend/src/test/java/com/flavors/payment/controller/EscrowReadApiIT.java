@@ -8,8 +8,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.flavors.TestcontainersConfiguration;
 import com.flavors.dto.CurrentUser;
 import com.flavors.campaign.dto.ProofReviewRequest;
-import com.flavors.payment.enums.EscrowStatus;
-import com.flavors.payment.enums.PayoutStatus;
+import com.flavors.payment.api.EscrowStatus;
+import com.flavors.payment.api.PayoutStatus;
 import com.flavors.payment.enums.PaymentTransactionType;
 import com.flavors.campaign.enums.ProofReviewDecision;
 import com.flavors.enums.Role;

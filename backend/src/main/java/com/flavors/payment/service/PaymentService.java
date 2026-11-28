@@ -32,9 +32,6 @@ public interface PaymentService {
     /** The reconciliation sweep: re-checks payments that are still PENDING and older than {@code olderThan}. */
     int reconcileOpenPayments(Duration olderThan);
 
-    /** Timer B (FR-F7.6): expires campaigns whose payment deadline has passed and nothing is held. */
-    int expireOverduePayments();
-
     /** The escrow of a campaign of this brand. @throws com.flavors.exception.PaymentNotFoundException if none yet */
     EscrowResponse getEscrowForBrand(long brandId, long campaignId);
 

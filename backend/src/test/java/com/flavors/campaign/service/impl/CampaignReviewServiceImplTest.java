@@ -3,7 +3,7 @@ package com.flavors.campaign.service.impl;
 
 import com.flavors.campaign.entity.Campaign;
 import com.flavors.campaign.entity.Review;
-import com.flavors.campaign.enums.CampaignStatus;
+import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.exception.CampaignNotFoundException;
 import com.flavors.exception.ReviewNotAllowedException;
 import com.flavors.exception.ValidationFailedException;

@@ -7,7 +7,7 @@ import com.flavors.dto.UpdatePortfolioRequest;
 import com.flavors.campaign.entity.Campaign;
 import com.flavors.entity.CreatorProfile;
 import com.flavors.entity.PortfolioFeature;
-import com.flavors.campaign.enums.CampaignStatus;
+import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.enums.VerificationStatus;
 import com.flavors.exception.AlreadyFeaturedException;
 import com.flavors.exception.FeatureNotFoundException;

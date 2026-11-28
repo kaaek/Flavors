@@ -16,7 +16,7 @@ import com.flavors.campaign.entity.Campaign;
 import com.flavors.proof.entity.ProofFile;
 import com.flavors.proof.entity.ProofLink;
 import com.flavors.proof.entity.ProofSubmission;
-import com.flavors.campaign.enums.CampaignStatus;
+import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.proof.enums.ProofSubmissionStatus;
 import com.flavors.enums.Role;
 import com.flavors.exception.DeliveryProofConflictException;
@@ -26,6 +26,7 @@ import com.flavors.proof.mapper.DeliveryProofMapper;
 import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.proof.repository.ProofFileRepository;
 import com.flavors.proof.repository.ProofLinkRepository;
+import com.flavors.campaign.service.impl.CampaignFacadeImpl;
 import com.flavors.proof.repository.ProofSubmissionRepository;
 import com.flavors.service.AuditLogger;
 import com.flavors.proof.service.ProofFileStorage;
@@ -55,7 +56,7 @@ class DeliveryProofServiceImplTest {
     private final ProofFileRepository files = mock(ProofFileRepository.class);
     private final ProofFileStorage storage = mock(ProofFileStorage.class);
     private final AuditLogger audit = mock(AuditLogger.class);
-    private final DeliveryProofServiceImpl service = new DeliveryProofServiceImpl(campaigns, submissions, links,
+    private final DeliveryProofServiceImpl service = new DeliveryProofServiceImpl(new CampaignFacadeImpl(campaigns), submissions, links,
             files, storage, new DeliveryProofMapper(), audit, Clock.fixed(NOW, ZoneOffset.UTC));
     private Campaign campaign;
     private ProofSubmission draft;

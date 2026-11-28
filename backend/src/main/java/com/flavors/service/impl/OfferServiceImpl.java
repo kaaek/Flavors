@@ -7,7 +7,7 @@ import com.flavors.dto.OfferResponse;
 import com.flavors.entity.Branch;
 import com.flavors.campaign.entity.Campaign;
 import com.flavors.entity.Offer;
-import com.flavors.campaign.enums.CampaignStatus;
+import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.enums.OfferState;
 import com.flavors.exception.CampaignNotFoundException;
 import com.flavors.exception.OfferCreatorRequiredException;

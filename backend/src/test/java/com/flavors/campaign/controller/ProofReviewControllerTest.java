@@ -17,7 +17,7 @@ import com.flavors.config.SecurityConfig;
 import com.flavors.campaign.dto.CampaignProofReviewsResponse;
 import com.flavors.dto.CurrentUser;
 import com.flavors.campaign.dto.ProofReviewResponse;
-import com.flavors.campaign.enums.CampaignStatus;
+import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.campaign.enums.ProofReviewDecision;
 import com.flavors.campaign.enums.ProofReviewFollowUp;
 import com.flavors.enums.Role;

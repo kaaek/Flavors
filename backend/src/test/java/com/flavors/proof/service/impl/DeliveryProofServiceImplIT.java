@@ -6,7 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.flavors.TestcontainersConfiguration;
 import com.flavors.proof.dto.DeliveryProofResponse;
 import com.flavors.proof.dto.ProofDraftRequest;
-import com.flavors.campaign.enums.CampaignStatus;
+import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.proof.enums.ProofSubmissionStatus;
 import com.flavors.enums.Role;
 import com.flavors.exception.DeliveryProofConflictException;

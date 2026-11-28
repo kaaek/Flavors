@@ -10,9 +10,8 @@ import com.flavors.entity.Brand;
 import com.flavors.campaign.entity.Campaign;
 import com.flavors.campaign.entity.CampaignDeliverable;
 import com.flavors.entity.CreatorProfile;
-import com.flavors.payment.entity.EscrowPayment;
-import com.flavors.payment.enums.EscrowStatus;
-import com.flavors.payment.repository.EscrowPaymentRepository;
+import com.flavors.payment.api.EscrowStatus;
+import com.flavors.payment.api.PaymentFacade;
 import com.flavors.entity.Notification;
 import com.flavors.campaign.enums.DeliverablePlatform;
 import com.flavors.campaign.enums.DeliverableType;
@@ -60,7 +59,7 @@ public class CampaignServiceImpl implements CampaignService {
     private final NotificationRepository notifications;
     private final CampaignMapper mapper;
     private final AuditLogger auditLogger;
-    private final EscrowPaymentRepository escrows;
+    private final PaymentFacade escrows;
     private final Clock clock;
     private final ZoneId zone;
 
@@ -72,7 +71,7 @@ public class CampaignServiceImpl implements CampaignService {
     public CampaignServiceImpl(CampaignRepository campaigns, BranchRepository branches, BrandRepository brands,
                                CreatorProfileRepository creators, AppUserRepository users,
                                NotificationRepository notifications, CampaignMapper mapper, AuditLogger auditLogger,
-                               EscrowPaymentRepository escrows,
+                               PaymentFacade escrows,
                                @Value("${flavors.campaign.zone:Asia/Beirut}") String zone) {
         this(campaigns, branches, brands, creators, users, notifications, mapper, auditLogger, escrows,
                 Clock.systemUTC(), ZoneId.of(zone));
@@ -81,7 +80,7 @@ public class CampaignServiceImpl implements CampaignService {
     CampaignServiceImpl(CampaignRepository campaigns, BranchRepository branches, BrandRepository brands,
                         CreatorProfileRepository creators, AppUserRepository users,
                         NotificationRepository notifications, CampaignMapper mapper, AuditLogger auditLogger,
-                        EscrowPaymentRepository escrows, Clock clock, ZoneId zone) {
+                        PaymentFacade escrows, Clock clock, ZoneId zone) {
         this.campaigns = campaigns;
         this.branches = branches;
         this.brands = brands;
@@ -111,7 +110,7 @@ public class CampaignServiceImpl implements CampaignService {
 @Transactional(readOnly = true)
 public List<CreatorCampaignSummaryResponse> listForCreator(long creatorId) {
     List<Campaign> mine = campaigns.findByCreatorIdAndStatusNotOrderByUpdatedAtDescIdDesc(
-            creatorId, com.flavors.campaign.enums.CampaignStatus.DRAFT);
+            creatorId, com.flavors.campaign.api.CampaignStatus.DRAFT);
 
     Map<Long, Brand> brandsById = brands.findAllById(
                     mine.stream().map(Campaign::getBrandId).distinct().toList())
@@ -146,7 +145,7 @@ public List<CreatorCampaignSummaryResponse> listForCreator(long creatorId) {
 public CampaignResponse getForCreator(long creatorId, long campaignId) {
     Campaign campaign = campaigns.findById(campaignId)
             .filter(c -> java.util.Objects.equals(c.getCreatorId(), creatorId))
-            .filter(c -> c.getStatus() != com.flavors.campaign.enums.CampaignStatus.DRAFT)
+            .filter(c -> c.getStatus() != com.flavors.campaign.api.CampaignStatus.DRAFT)
             .orElseThrow(CampaignNotFoundException::new);
 
     return toResponse(campaign);
@@ -234,8 +233,7 @@ public CampaignResponse getForCreator(long creatorId, long campaignId) {
     private CampaignResponse toResponse(Campaign campaign) {
         CreatorProfile creator = campaign.getCreatorId() == null ? null
                 : creators.findById(campaign.getCreatorId()).orElse(null);
-        EscrowStatus escrowStatus = escrows.findByCampaignId(campaign.getId())
-                .map(EscrowPayment::getStatus).orElse(null);
+        EscrowStatus escrowStatus = escrows.escrowStatus(campaign.getId()).orElse(null);
         return mapper.toResponse(campaign, creator, branches.findAllById(campaign.getBranchIds()), escrowStatus);
     }
 

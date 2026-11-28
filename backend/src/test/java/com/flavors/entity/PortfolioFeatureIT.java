@@ -6,7 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.flavors.TestcontainersConfiguration;
-import com.flavors.campaign.enums.CampaignStatus;
+import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.enums.Role;
 import com.flavors.repository.AppUserRepository;
 import com.flavors.campaign.repository.CampaignRepository;

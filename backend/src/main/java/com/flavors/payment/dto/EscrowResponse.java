@@ -1,7 +1,7 @@
 package com.flavors.payment.dto;
 
-import com.flavors.payment.enums.EscrowStatus;
-import com.flavors.payment.enums.PayoutStatus;
+import com.flavors.payment.api.EscrowStatus;
+import com.flavors.payment.api.PayoutStatus;
 import com.flavors.payment.enums.ReleaseAuthorizationSource;
 import java.time.Instant;
 

@@ -1,7 +1,7 @@
 
 package com.flavors.campaign.entity;
 
-import com.flavors.campaign.enums.CampaignStatus;
+import com.flavors.campaign.api.CampaignStatus;
 import java.time.Instant;
 import org.springframework.test.util.ReflectionTestUtils;
 

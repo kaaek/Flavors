@@ -32,8 +32,8 @@ public interface ProofReviewRepository extends JpaRepository<ProofReview, Long> 
             where e.campaignId = c.id and s.campaignId = c.id and r.submissionId = s.id
               and r.id > :afterReviewId and r.decision = com.flavors.campaign.enums.ProofReviewDecision.APPROVED
               and r.decidedBy = c.brandId
-              and c.status = com.flavors.campaign.enums.CampaignStatus.PROOF_SUBMITTED
-              and e.status = com.flavors.payment.enums.EscrowStatus.HELD
+              and c.status = com.flavors.campaign.api.CampaignStatus.PROOF_SUBMITTED
+              and e.status = com.flavors.payment.api.EscrowStatus.HELD
               and s.status = com.flavors.proof.enums.ProofSubmissionStatus.SUBMITTED
               and s.round = c.correctionRoundsUsed + 1
               and not exists (select newer.id from ProofSubmission newer where newer.campaignId = c.id

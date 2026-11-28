@@ -1,6 +1,6 @@
 package com.flavors.payment.entity;
 
-import com.flavors.payment.enums.EscrowStatus;
+import com.flavors.payment.api.EscrowStatus;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;

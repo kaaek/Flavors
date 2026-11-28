@@ -268,7 +268,7 @@ class EscrowPayoutIT {
         var operation = operations.findById(f.operation()).orElseThrow();
 
         assertThat(operation.getStatus())
-                .isEqualTo(com.flavors.payment.enums.PayoutStatus.FAILED);
+                .isEqualTo(com.flavors.payment.api.PayoutStatus.FAILED);
         assertThat(operation.isRetryable()).isTrue();
 
         // Redispatch is permitted using the original idempotency key.
@@ -307,7 +307,7 @@ class EscrowPayoutIT {
         var operation = operations.findById(f.operation()).orElseThrow();
 
         assertThat(operation.getStatus())
-                .isEqualTo(com.flavors.payment.enums.PayoutStatus.UNKNOWN);
+                .isEqualTo(com.flavors.payment.api.PayoutStatus.UNKNOWN);
         assertThat(operation.isRetryable()).isFalse();
         assertThat(operation.getNeedsReviewAt()).isNotNull();
 
@@ -541,7 +541,7 @@ class EscrowPayoutIT {
         assertConfirmed(f);
         long creator = jdbc.queryForObject("SELECT creator_id FROM campaign WHERE id = ?", Long.class, f.campaign());
         var response = payments.getEscrowForCreator(creator, f.campaign());
-        assertThat(response.status()).isEqualTo(com.flavors.payment.enums.EscrowStatus.RELEASED);
+        assertThat(response.status()).isEqualTo(com.flavors.payment.api.EscrowStatus.RELEASED);
         assertThat(response.creatorNetCents()).isEqualTo(17003);
         assertThat(response.feeCents()).isEqualTo(3000);
         assertThat(response.simulated()).isTrue();

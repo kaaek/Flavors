@@ -6,21 +6,21 @@ import com.flavors.payment.provider.HostedPaymentSession;
 import com.flavors.payment.dto.PaymentAttempt;
 import com.flavors.payment.dto.PaymentResult;
 import com.flavors.payment.dto.PaymentStartResponse;
-import com.flavors.campaign.entity.Campaign;
+import com.flavors.campaign.api.CampaignFacade;
+import com.flavors.campaign.api.CampaignPaymentState;
+import com.flavors.campaign.api.PayableCampaign;
 import com.flavors.payment.entity.EscrowPayment;
 import com.flavors.entity.Notification;
 import com.flavors.payment.entity.PaymentTransaction;
-import com.flavors.campaign.enums.CampaignStatus;
-import com.flavors.payment.enums.EscrowStatus;
+import com.flavors.campaign.api.CampaignStatus;
+import com.flavors.payment.api.EscrowStatus;
 import com.flavors.payment.enums.PaymentTransactionStatus;
 import com.flavors.payment.enums.PaymentTransactionType;
 import com.flavors.payment.provider.ProviderPaymentStatus;
-import com.flavors.exception.CampaignNotFoundException;
 import com.flavors.exception.CampaignResponseStateException;
 import com.flavors.exception.PaymentAlreadyPaidException;
 import com.flavors.exception.PaymentNotFoundException;
 import com.flavors.exception.ValidationFailedException;
-import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.payment.repository.EscrowPaymentRepository;
 import com.flavors.repository.NotificationRepository;
 import com.flavors.payment.repository.PaymentTransactionRepository;
@@ -66,7 +66,7 @@ public class PaymentServiceImpl implements PaymentService {
     private static final int MAX_IDEMPOTENCY_KEY_LENGTH = 200;
     private static final int MAX_SETTLE_ROUNDS = 3;
 
-    private final CampaignRepository campaigns;
+    private final CampaignFacade campaigns;
     private final EscrowPaymentRepository escrows;
     private final PaymentTransactionRepository transactions;
     private final NotificationRepository notifications;
@@ -81,7 +81,7 @@ public class PaymentServiceImpl implements PaymentService {
     private final PayoutProvider payouts;
 
     @Autowired
-    public PaymentServiceImpl(CampaignRepository campaigns, EscrowPaymentRepository escrows,
+    public PaymentServiceImpl(CampaignFacade campaigns, EscrowPaymentRepository escrows,
                               PaymentTransactionRepository transactions, NotificationRepository notifications,
                               AuditLogger auditLogger, IdempotencyService idempotency, PaymentProvider provider,
                               TransactionOperations tx, @Value("${flavors.app.base-url}") String appBaseUrl,
@@ -90,7 +90,7 @@ public class PaymentServiceImpl implements PaymentService {
                 Clock.systemUTC(), releases, escrowMapper, payouts);
     }
 
-    PaymentServiceImpl(CampaignRepository campaigns, EscrowPaymentRepository escrows,
+    PaymentServiceImpl(CampaignFacade campaigns, EscrowPaymentRepository escrows,
                        PaymentTransactionRepository transactions, NotificationRepository notifications,
                        AuditLogger auditLogger, IdempotencyService idempotency, PaymentProvider provider,
                        TransactionOperations tx, String appBaseUrl, Clock clock,
@@ -197,11 +197,7 @@ public class PaymentServiceImpl implements PaymentService {
     /** A replayed key returns the attempt of its first call, so the live campaign and attempt are checked under the lock. */
     private void assertStillPayable(long campaignId, long transactionId) {
         tx.execute(s -> {
-            Campaign campaign = campaigns.findByIdForUpdate(campaignId).orElseThrow(CampaignNotFoundException::new);
-            if (campaign.getStatus() != CampaignStatus.AWAITING_PAYMENT
-                    || !campaign.isPaymentWindowOpen(clock.instant())) {
-                throw new CampaignResponseStateException("This can't be paid now: the payment window has closed.");
-            }
+            campaigns.assertPayableNow(campaignId, clock.instant());
             PaymentTransaction live = transactions.findById(transactionId).orElseThrow(PaymentNotFoundException::new);
             if (live.getStatus() != PaymentTransactionStatus.PENDING) {
                 throw new CampaignResponseStateException("This payment attempt already ended. Start a new payment.");
@@ -213,21 +209,12 @@ public class PaymentServiceImpl implements PaymentService {
     /** Runs inside the idempotency transaction: database work only. */
     private PaymentAttempt openAttempt(long brandId, long campaignId, String idempotencyKey, AtomicBoolean created) {
         Instant now = clock.instant();
-        Campaign campaign = campaigns.findByIdForUpdate(campaignId)
-                .filter(c -> Objects.equals(c.getBrandId(), brandId))
-                .orElseThrow(CampaignNotFoundException::new);
-        if (campaign.getStatus() != CampaignStatus.AWAITING_PAYMENT) {
-            throw new CampaignResponseStateException(
-                    "This can't be paid: the campaign is " + campaign.getStatus() + ", not AWAITING_PAYMENT.");
-        }
-        if (!campaign.isPaymentWindowOpen(now)) {
-            throw new CampaignResponseStateException("The time to pay for this campaign has passed.");
-        }
+        PayableCampaign campaign = campaigns.lockPayableCampaign(brandId, campaignId, now);
 
         EscrowPayment escrow = escrows.findByCampaignId(campaignId).orElse(null);
         if (escrow == null) {
             escrow = escrows.save(new EscrowPayment(campaignId,
-                    Objects.requireNonNull(campaign.getAgreedPriceCents()), provider.name(), now));
+                    Objects.requireNonNull(campaign.agreedPriceCents()), provider.name(), now));
         }
 
         // One open attempt at a time: a second Pay click (a second key) reuses the open attempt, so nobody is charged twice.
@@ -271,7 +258,7 @@ public class PaymentServiceImpl implements PaymentService {
         if (campaignId.isEmpty()) {
             return Optional.empty();
         }
-        Campaign campaign = campaigns.findByIdForUpdate(campaignId.get()).orElseThrow(CampaignNotFoundException::new);
+        CampaignPaymentState campaign = campaigns.lockForPaymentUpdate(campaignId.get());
         // Read after the lock: a concurrent answer that committed first is visible now.
         PaymentTransaction payment = transactions
         .findByProviderRefAndType(
@@ -279,45 +266,45 @@ public class PaymentServiceImpl implements PaymentService {
         .orElseThrow(PaymentNotFoundException::new);
 
         if (status == ProviderPaymentStatus.PENDING) {
-            return Optional.of(resultOf(campaign.getId(), payment));
+            return Optional.of(resultOf(campaign.id(), payment));
         }
         if (status == ProviderPaymentStatus.FAILED) {
             if (payment.getStatus() == PaymentTransactionStatus.PENDING) {
                 payment.fail();
-                auditLogger.record("PAYMENT_FAILED", "campaign", campaign.getId(),
+                auditLogger.record("PAYMENT_FAILED", "campaign", campaign.id(),
                         Map.of("transactionId", payment.getId()));
             }
-            return Optional.of(resultOf(campaign.getId(), payment));
+            return Optional.of(resultOf(campaign.id(), payment));
         }
 
         // PAID. A second PAID for a payment already recorded is the same payment (EX-F7.1.3): nothing more happens.
         if (payment.getStatus() == PaymentTransactionStatus.SUCCEEDED) {
-            return Optional.of(resultOf(campaign.getId(), payment));
+            return Optional.of(resultOf(campaign.id(), payment));
         }
         Instant now = clock.instant();
         EscrowPayment escrow = escrows.findById(payment.getEscrowId()).orElseThrow(PaymentNotFoundException::new);
         payment.succeed();
 
-        if (campaign.getStatus() == CampaignStatus.AWAITING_PAYMENT && campaign.isPaymentWindowOpen(now)
+        if (campaign.status() == CampaignStatus.AWAITING_PAYMENT && campaigns.isPaymentWindowOpen(campaign.id(), now)
                 && escrow.getStatus() == EscrowStatus.PENDING) {
             escrow.hold(now);
-            campaign.activate(now);
-            auditLogger.record("ESCROW_HELD", "campaign", campaign.getId(), Map.of("transactionId", payment.getId()));
-            auditLogger.record("CAMPAIGN_ACTIVATED", "campaign", campaign.getId());
-            String message = "The payment for campaign " + campaign.getName()
+            campaigns.activate(campaign.id(), now);
+            auditLogger.record("ESCROW_HELD", "campaign", campaign.id(), Map.of("transactionId", payment.getId()));
+            auditLogger.record("CAMPAIGN_ACTIVATED", "campaign", campaign.id());
+            String message = "The payment for campaign " + campaign.name()
                     + " is held in escrow, and the campaign is active.";
-            notify(campaign.getBrandId(), campaign, Notification.ESCROW_HELD, message);
-            notify(campaign.getCreatorId(), campaign, Notification.ESCROW_HELD, message);
+            notify(campaign.brandId(), campaign, Notification.ESCROW_HELD, message);
+            notify(campaign.creatorId(), campaign, Notification.ESCROW_HELD, message);
         } else {
             // The money arrived after Timer B (or for a campaign that is no longer waiting). Nothing is held
             // automatically: the record stays so that EEC-45 (refunds) can return it to the brand.
             LOGGER.warn("Payment {} was received for campaign {} in status {} after its payment window; not held.",
-                    payment.getId(), campaign.getId(), campaign.getStatus());
-            auditLogger.record("PAYMENT_NOT_HELD", "campaign", campaign.getId(), Map.of(
+                    payment.getId(), campaign.id(), campaign.status());
+            auditLogger.record("PAYMENT_NOT_HELD", "campaign", campaign.id(), Map.of(
                     "transactionId", payment.getId(),
-                    "campaignStatus", campaign.getStatus().name()));
+                    "campaignStatus", campaign.status().name()));
         }
-        return Optional.of(resultOf(campaign.getId(), payment));
+        return Optional.of(resultOf(campaign.id(), payment));
     }
 
     private Optional<PaymentResult> resultFor(String reference) {
@@ -354,65 +341,17 @@ public class PaymentServiceImpl implements PaymentService {
         return checked;
     }
 
-    /** Timer B. Each campaign is expired in its own transaction, so one failure cannot undo the others. */
-    @Override
-    public int expireOverduePayments() {
-        Instant now = clock.instant();
-        int expired = 0;
-        for (Long campaignId : campaigns.findOverduePaymentIds(CampaignStatus.AWAITING_PAYMENT, now)) {
-            try {
-                if (Boolean.TRUE.equals(tx.execute(s -> expireOnePayment(campaignId, now)))) {
-                    expired++;
-                }
-            } catch (RuntimeException e) {
-                LOGGER.warn("Could not expire the payment window of campaign {}; it will be tried again on the next run.",
-                        campaignId, e);
-            }
-        }
-        return expired;
-    }
-
-    private boolean expireOnePayment(Long campaignId, Instant now) {
-        Campaign campaign = campaigns.findByIdForUpdate(campaignId).orElse(null);
-        if (campaign == null || campaign.getStatus() != CampaignStatus.AWAITING_PAYMENT
-                || campaign.getPaymentDeadline() == null || campaign.getPaymentDeadline().isAfter(now)) {
-            return false;
-        }
-        EscrowPayment escrow = escrows.findByCampaignId(campaignId).orElse(null);
-        if (escrow != null && escrow.getStatus() != EscrowStatus.PENDING) {
-            return false;
-        }
-        if (escrow != null) {
-            // Unfinished attempts are closed, so a late answer for them is recorded as not held rather than reopening the campaign.
-            for (PaymentTransaction open : transactions.findByEscrowIdAndTypeAndStatusOrderByIdDesc(
-                    escrow.getId(), PaymentTransactionType.CHARGE, PaymentTransactionStatus.PENDING)) {
-                open.fail();
-            }
-        }
-        campaign.expirePayment(now);
-        auditLogger.record("PAYMENT_WINDOW_EXPIRED", "campaign", campaignId);
-
-        String message = "Campaign " + campaign.getName()
-                + " expired: the payment was not made within 3 days. Nothing was charged.";
-        notify(campaign.getBrandId(), campaign, Notification.CAMPAIGN_PAYMENT_EXPIRED, message);
-        notify(campaign.getCreatorId(), campaign, Notification.CAMPAIGN_PAYMENT_EXPIRED, message);
-        return true;
-    }
-
     @Override
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public EscrowResponse getEscrowForBrand(long brandId, long campaignId) {
-        campaigns.findByIdAndBrandId(campaignId, brandId).orElseThrow(CampaignNotFoundException::new);
+        campaigns.requireOwnedByBrand(brandId, campaignId);
         return escrowOf(campaignId);
     }
 
     @Override
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public EscrowResponse getEscrowForCreator(long creatorId, long campaignId) {
-        campaigns.findById(campaignId)
-                .filter(c -> Objects.equals(c.getCreatorId(), creatorId))
-                .filter(c -> c.getStatus() != CampaignStatus.DRAFT)
-                .orElseThrow(CampaignNotFoundException::new);
+        campaigns.requireReceivedByCreator(creatorId, campaignId);
         return escrowOf(campaignId);
     }
 
@@ -423,8 +362,8 @@ public class PaymentServiceImpl implements PaymentService {
                 payouts.available(), payouts.simulated());
     }
 
-    private void notify(Long userId, Campaign campaign, String type, String message) {
-        notifications.save(new Notification(userId, campaign.getId(), type, message));
+    private void notify(Long userId, CampaignPaymentState campaign, String type, String message) {
+        notifications.save(new Notification(userId, campaign.id(), type, message));
     }
 
     private static String stripTrailingSlash(String url) {

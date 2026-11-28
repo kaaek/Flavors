@@ -1,6 +1,6 @@
 package com.flavors.campaign.entity;
 
-import com.flavors.campaign.enums.CampaignStatus;
+import com.flavors.campaign.api.CampaignStatus;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
@@ -357,6 +357,14 @@ public class Campaign {
 
     public Instant getUpdatedAt() {
         return updatedAt;
+    }
+
+    /**
+     * The creator's campaign pages' rule (Architecture section 16): a draft that already names her is not hers to see
+     * until it is sent, so it answers 404 like someone else's campaign or an unknown id.
+     */
+    public boolean visibleToCreator(long creatorId) {
+        return status != CampaignStatus.DRAFT && this.creatorId != null && this.creatorId.equals(creatorId);
     }
 
     /** The first version is round 1; each accepted correction request opens one later round. */

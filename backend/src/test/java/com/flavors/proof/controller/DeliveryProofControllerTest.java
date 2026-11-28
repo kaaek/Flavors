@@ -18,7 +18,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.flavors.config.SecurityConfig;
 import com.flavors.dto.CurrentUser;
 import com.flavors.proof.dto.DeliveryProofResponse;
-import com.flavors.campaign.enums.CampaignStatus;
+import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.proof.enums.ProofSubmissionStatus;
 import com.flavors.enums.Role;
 import com.flavors.exception.DeliveryProofConflictException;

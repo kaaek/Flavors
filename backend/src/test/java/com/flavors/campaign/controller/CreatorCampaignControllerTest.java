@@ -12,7 +12,7 @@ import com.flavors.dto.BranchResponse;
 import com.flavors.config.SecurityConfig;
 import com.flavors.campaign.dto.CreatorCampaignSummaryResponse;
 import com.flavors.dto.CurrentUser;
-import com.flavors.campaign.enums.CampaignStatus;
+import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.enums.Role;
 import com.flavors.exception.GlobalExceptionHandler;
 import com.flavors.campaign.service.CampaignService;

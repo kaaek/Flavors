@@ -8,7 +8,7 @@ import com.flavors.TestcontainersConfiguration;
 import com.flavors.proof.dto.ProofDraftRequest;
 import com.flavors.campaign.dto.ProofReviewRequest;
 import com.flavors.campaign.dto.ProofReviewResponse;
-import com.flavors.campaign.enums.CampaignStatus;
+import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.campaign.enums.DeliverablePlatform;
 import com.flavors.campaign.enums.DeliverableType;
 import com.flavors.campaign.enums.ProofReviewDecision;

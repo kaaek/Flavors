@@ -45,7 +45,9 @@ docker-compose.yml  Local Postgres for development
 railway.json  Railway build and health-check settings
 ```
 
-See [Architecture.md](Architecture.md) for how the system is built and why.
+See [Architecture.md](Architecture.md) for how the system is built and why. The backend's `campaign`, `proof` and
+`payment` packages and the interfaces between them are in [package-boundaries.md](package-boundaries.md): read it before
+adding a payment or campaign feature.
 
 ## Styling pages (brand identity, EEC-86)
 

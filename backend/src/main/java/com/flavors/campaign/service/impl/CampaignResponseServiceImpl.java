@@ -7,7 +7,7 @@ import com.flavors.campaign.entity.Campaign;
 import com.flavors.campaign.entity.CampaignDeliverable;
 import com.flavors.campaign.entity.CounterOffer;
 import com.flavors.entity.Notification;
-import com.flavors.campaign.enums.CampaignStatus;
+import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.campaign.enums.DeliverablePlatform;
 import com.flavors.campaign.enums.DeliverableType;
 import com.flavors.enums.SocialAccountStatus;

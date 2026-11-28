@@ -19,7 +19,7 @@ import com.flavors.campaign.enums.DeliverableType;
 import com.flavors.campaign.entity.Campaign;
 import com.flavors.campaign.entity.ProofReview;
 import com.flavors.proof.entity.ProofSubmission;
-import com.flavors.campaign.enums.CampaignStatus;
+import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.campaign.enums.ProofReviewDecision;
 import com.flavors.campaign.enums.ProofReviewFollowUp;
 import com.flavors.enums.Role;
@@ -29,7 +29,12 @@ import com.flavors.exception.ValidationFailedException;
 import com.flavors.campaign.mapper.ProofReviewMapper;
 import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.campaign.repository.ProofReviewRepository;
+import com.flavors.payment.repository.EscrowPaymentRepository;
+import com.flavors.payment.repository.EscrowReleaseOperationRepository;
+import com.flavors.payment.repository.PaymentTransactionRepository;
+import com.flavors.payment.service.impl.PaymentFacadeImpl;
 import com.flavors.proof.repository.ProofSubmissionRepository;
+import com.flavors.proof.service.impl.ProofFacadeImpl;
 import com.flavors.service.AuditLogger;
 import com.flavors.payment.service.EscrowReleaseService;
 import java.time.Clock;
@@ -57,9 +62,11 @@ class ProofReviewServiceImplTest {
     private final ProofReviewRepository reviews = mock(ProofReviewRepository.class);
     private final AuditLogger audit = mock(AuditLogger.class);
     private final EscrowReleaseService releases = mock(EscrowReleaseService.class);
+    private final PaymentFacadeImpl paymentFacade = new PaymentFacadeImpl(mock(EscrowPaymentRepository.class),
+            mock(EscrowReleaseOperationRepository.class), mock(PaymentTransactionRepository.class), releases);
     private final List<ProofReview> saved = new ArrayList<>();
-    private final ProofReviewServiceImpl service = new ProofReviewServiceImpl(campaigns, submissions, reviews,
-            new ProofReviewMapper(), audit, releases, Clock.fixed(NOW, ZoneOffset.UTC));
+    private final ProofReviewServiceImpl service = new ProofReviewServiceImpl(campaigns, new ProofFacadeImpl(submissions), reviews,
+            new ProofReviewMapper(), audit, paymentFacade, Clock.fixed(NOW, ZoneOffset.UTC));
     private Campaign campaign;
     private ProofSubmission submission;
 
@@ -216,8 +223,8 @@ class ProofReviewServiceImplTest {
     @Test
     void decisionAndCampaignUpdateUsePostgresMicrosecondPrecision() {
         Clock preciseClock = Clock.fixed(Instant.parse("2026-11-07T08:00:00.123456789Z"), ZoneOffset.UTC);
-        var preciseService = new ProofReviewServiceImpl(campaigns, submissions, reviews,
-                new ProofReviewMapper(), audit, releases, preciseClock);
+        var preciseService = new ProofReviewServiceImpl(campaigns, new ProofFacadeImpl(submissions), reviews,
+                new ProofReviewMapper(), audit, paymentFacade, preciseClock);
 
         var result = preciseService.review(9, 42, 5, request(ProofReviewDecision.APPROVED, null));
 

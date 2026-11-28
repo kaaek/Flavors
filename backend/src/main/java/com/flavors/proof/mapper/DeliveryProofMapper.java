@@ -1,7 +1,7 @@
 package com.flavors.proof.mapper;
 
 import com.flavors.proof.dto.DeliveryProofResponse;
-import com.flavors.campaign.entity.Campaign;
+import com.flavors.campaign.api.ProofCampaign;
 import com.flavors.proof.entity.ProofFile;
 import com.flavors.proof.entity.ProofLink;
 import com.flavors.proof.entity.ProofSubmission;
@@ -16,9 +16,9 @@ import org.springframework.stereotype.Component;
 @Component
 public class DeliveryProofMapper {
 
-    public DeliveryProofResponse toResponse(Campaign campaign, List<DeliveryProofResponse.Submission> submissions) {
-        return new DeliveryProofResponse(campaign.getId(), campaign.getName(), campaign.getStatus(),
-                campaign.getProofReviewDeadline(), campaign.isScreenshotsRequired(), submissions);
+    public DeliveryProofResponse toResponse(ProofCampaign campaign, List<DeliveryProofResponse.Submission> submissions) {
+        return new DeliveryProofResponse(campaign.id(), campaign.name(), campaign.status(),
+                campaign.proofReviewDeadline(), campaign.screenshotsRequired(), submissions);
     }
 
     public DeliveryProofResponse.Submission toSubmission(ProofSubmission submission, List<ProofLink> links,

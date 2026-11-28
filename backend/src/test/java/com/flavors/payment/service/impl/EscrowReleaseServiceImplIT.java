@@ -6,7 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.flavors.TestcontainersConfiguration;
 import com.flavors.campaign.dto.ProofReviewRequest;
 import com.flavors.payment.entity.EscrowReleaseOperation;
-import com.flavors.payment.enums.PayoutStatus;
+import com.flavors.payment.api.PayoutStatus;
 import com.flavors.campaign.enums.ProofReviewDecision;
 import com.flavors.payment.enums.ReleaseAuthorizationSource;
 import com.flavors.exception.DeliveryProofConflictException;

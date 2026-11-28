@@ -30,16 +30,16 @@ public interface EscrowReleaseOperationRepository
     @Query("""
             select o.id from EscrowReleaseOperation o, EscrowPayment e, Campaign c
             where o.escrowId = e.id and e.campaignId = c.id
-              and e.status = com.flavors.payment.enums.EscrowStatus.HELD
-              and c.status = com.flavors.campaign.enums.CampaignStatus.PROOF_SUBMITTED
+              and e.status = com.flavors.payment.api.EscrowStatus.HELD
+              and c.status = com.flavors.campaign.api.CampaignStatus.PROOF_SUBMITTED
               and (
                   o.status in (
-                      com.flavors.payment.enums.PayoutStatus.AUTHORIZED,
-                      com.flavors.payment.enums.PayoutStatus.UNKNOWN,
-                      com.flavors.payment.enums.PayoutStatus.SUBMITTED
+                      com.flavors.payment.api.PayoutStatus.AUTHORIZED,
+                      com.flavors.payment.api.PayoutStatus.UNKNOWN,
+                      com.flavors.payment.api.PayoutStatus.SUBMITTED
                   )
                   or (
-                      o.status = com.flavors.payment.enums.PayoutStatus.FAILED
+                      o.status = com.flavors.payment.api.PayoutStatus.FAILED
                       and o.retryable = true
                   )
               )

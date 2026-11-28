@@ -1,7 +1,7 @@
 package com.flavors.campaign.repository;
 
 import com.flavors.campaign.entity.Campaign;
-import com.flavors.campaign.enums.CampaignStatus;
+import com.flavors.campaign.api.CampaignStatus;
 import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.Collection;
@@ -60,10 +60,10 @@ public interface CampaignRepository extends JpaRepository<Campaign, Long> {
      */
     @Query("""
             select c.id from Campaign c
-            where c.status = com.flavors.campaign.enums.CampaignStatus.PROOF_SUBMITTED
+            where c.status = com.flavors.campaign.api.CampaignStatus.PROOF_SUBMITTED
               and c.proofReviewDeadline <= :now
               and exists (select e.id from EscrowPayment e where e.campaignId = c.id
-                          and e.status = com.flavors.payment.enums.EscrowStatus.HELD
+                          and e.status = com.flavors.payment.api.EscrowStatus.HELD
                           and e.amountCents = c.agreedPriceCents
                           and not exists (select o.id from EscrowReleaseOperation o where o.escrowId = e.id))
               and not exists (select r.id from ProofReview r, ProofSubmission rejected

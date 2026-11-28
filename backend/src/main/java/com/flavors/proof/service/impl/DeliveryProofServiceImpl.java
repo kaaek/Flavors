@@ -2,18 +2,18 @@ package com.flavors.proof.service.impl;
 
 import com.flavors.proof.dto.DeliveryProofResponse;
 import com.flavors.proof.dto.ProofDraftRequest;
-import com.flavors.campaign.entity.Campaign;
+import com.flavors.campaign.api.CampaignFacade;
+import com.flavors.campaign.api.ProofCampaign;
 import com.flavors.proof.entity.ProofFile;
 import com.flavors.proof.entity.ProofLink;
 import com.flavors.proof.entity.ProofSubmission;
-import com.flavors.campaign.enums.CampaignStatus;
+import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.proof.enums.ProofSubmissionStatus;
 import com.flavors.enums.Role;
 import com.flavors.exception.DeliveryProofConflictException;
 import com.flavors.exception.DeliveryProofNotFoundException;
 import com.flavors.exception.InvalidDeliveryProofException;
 import com.flavors.proof.mapper.DeliveryProofMapper;
-import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.proof.repository.ProofFileRepository;
 import com.flavors.proof.repository.ProofLinkRepository;
 import com.flavors.proof.repository.ProofSubmissionRepository;
@@ -50,7 +50,7 @@ public class DeliveryProofServiceImpl implements DeliveryProofService {
     private static final int MAX_URL_LENGTH = 2048;
     private static final Duration REVIEW_PERIOD = Duration.ofDays(5);
 
-    private final CampaignRepository campaigns;
+    private final CampaignFacade campaigns;
     private final ProofSubmissionRepository submissions;
     private final ProofLinkRepository links;
     private final ProofFileRepository files;
@@ -60,13 +60,13 @@ public class DeliveryProofServiceImpl implements DeliveryProofService {
     private final Clock clock;
 
     @Autowired
-    public DeliveryProofServiceImpl(CampaignRepository campaigns, ProofSubmissionRepository submissions,
+    public DeliveryProofServiceImpl(CampaignFacade campaigns, ProofSubmissionRepository submissions,
                                     ProofLinkRepository links, ProofFileRepository files,
                                     ProofFileStorage storage, DeliveryProofMapper mapper, AuditLogger auditLogger) {
         this(campaigns, submissions, links, files, storage, mapper, auditLogger, Clock.systemUTC());
     }
 
-    DeliveryProofServiceImpl(CampaignRepository campaigns, ProofSubmissionRepository submissions,
+    DeliveryProofServiceImpl(CampaignFacade campaigns, ProofSubmissionRepository submissions,
                              ProofLinkRepository links, ProofFileRepository files,
                              ProofFileStorage storage, DeliveryProofMapper mapper, AuditLogger auditLogger,
                              Clock clock) {
@@ -83,7 +83,7 @@ public class DeliveryProofServiceImpl implements DeliveryProofService {
     @Override
     @Transactional(readOnly = true)
     public DeliveryProofResponse getForCreator(long creatorId, long campaignId) {
-        Campaign campaign = creatorCampaign(creatorId, campaignId, false);
+        ProofCampaign campaign = creatorCampaign(creatorId, campaignId, false);
         return response(campaign, true);
     }
 
@@ -91,12 +91,12 @@ public class DeliveryProofServiceImpl implements DeliveryProofService {
     @Transactional
     public DeliveryProofResponse saveDraft(long creatorId, long campaignId, ProofDraftRequest request,
                                            List<ProofUpload> newFiles) {
-        Campaign campaign = creatorCampaign(creatorId, campaignId, true);
+        ProofCampaign campaign = creatorCampaign(creatorId, campaignId, true);
         requireEditable(campaign);
         StorageChanges storageChanges = registerStorageChanges();
         ProofSubmission draft = updateDraft(campaign, request, safeUploads(newFiles), storageChanges);
         auditLogger.record("PROOF_DRAFT_SAVED", "proof_submission", draft.getId(), Map.of(
-                "campaignId", campaign.getId(), "round", draft.getRound()));
+                "campaignId", campaign.id(), "round", draft.getRound()));
         return response(campaign, true);
     }
 
@@ -104,7 +104,7 @@ public class DeliveryProofServiceImpl implements DeliveryProofService {
     @Transactional
     public DeliveryProofResponse submit(long creatorId, long campaignId, ProofDraftRequest request,
                                         List<ProofUpload> newFiles) {
-        Campaign campaign = creatorCampaign(creatorId, campaignId, true);
+        ProofCampaign campaign = creatorCampaign(creatorId, campaignId, true);
         requireEditable(campaign);
         StorageChanges storageChanges = registerStorageChanges();
         ProofSubmission draft = updateDraft(campaign, request, safeUploads(newFiles), storageChanges);
@@ -114,16 +114,18 @@ public class DeliveryProofServiceImpl implements DeliveryProofService {
         // The agreement decides whether screenshots are required (FR-F5.1). When present, updateDraft already
         // checked their count, size, declared type, signature and that they decode as complete images.
         int finalFiles = files.findBySubmissionIdOrderById(draft.getId()).size();
-        if (campaign.isScreenshotsRequired() && finalFiles == 0) {
+        if (campaign.screenshotsRequired() && finalFiles == 0) {
             throw new InvalidDeliveryProofException(
                     "This campaign asks for at least one screenshot. Add one before sending the proof.");
         }
         Instant submittedAt = clock.instant();
         draft.submit(submittedAt);
-        campaign.markProofSubmitted(submittedAt, submittedAt.plus(REVIEW_PERIOD));
+        campaigns.markProofSubmitted(campaign.id(), submittedAt, submittedAt.plus(REVIEW_PERIOD));
+        // The campaign changed (status, review deadline): the response is built from its new state.
+        campaign = campaigns.proofCampaign(campaign.id());
 
         auditLogger.record("PROOF_SUBMITTED", "proof_submission", draft.getId(), Map.of(
-                "campaignId", campaign.getId(),
+                "campaignId", campaign.id(),
                 "round", draft.getRound(),
                 "links", finalLinks.size(),
                 "files", finalFiles));
@@ -133,17 +135,14 @@ public class DeliveryProofServiceImpl implements DeliveryProofService {
     @Override
     @Transactional(readOnly = true)
     public DeliveryProofResponse getForBrand(long brandId, long campaignId) {
-        Campaign campaign = campaigns.findById(campaignId)
-                .filter(found -> found.getBrandId().equals(brandId))
-                .orElseThrow(DeliveryProofNotFoundException::new);
+        ProofCampaign campaign = campaigns.proofCampaignForBrand(brandId, campaignId);
         return response(campaign, false);
     }
 
     @Override
     @Transactional(readOnly = true)
     public DeliveryProofResponse getForAdmin(long campaignId) {
-        Campaign campaign = campaigns.findById(campaignId)
-                .orElseThrow(DeliveryProofNotFoundException::new);
+        ProofCampaign campaign = campaigns.proofCampaign(campaignId);
         return response(campaign, false);
     }
 
@@ -153,11 +152,10 @@ public class DeliveryProofServiceImpl implements DeliveryProofService {
         ProofFile file = files.findById(fileId).orElseThrow(DeliveryProofNotFoundException::new);
         ProofSubmission submission = submissions.findById(file.getSubmissionId())
                 .orElseThrow(DeliveryProofNotFoundException::new);
-        Campaign campaign = campaigns.findById(submission.getCampaignId())
-                .orElseThrow(DeliveryProofNotFoundException::new);
+        ProofCampaign campaign = campaigns.proofCampaign(submission.getCampaignId());
 
-        boolean creatorOwns = role == Role.CREATOR && visibleToCreator(campaign, userId);
-        boolean brandOwns = role == Role.BRAND && campaign.getBrandId().equals(userId);
+        boolean creatorOwns = role == Role.CREATOR && campaign.visibleToCreator(userId);
+        boolean brandOwns = role == Role.BRAND && campaign.brandId().equals(userId);
         boolean admin = role == Role.ADMIN;
         boolean maySeeSubmitted = submission.getStatus() == ProofSubmissionStatus.SUBMITTED
                 && (creatorOwns || brandOwns || admin);
@@ -168,37 +166,23 @@ public class DeliveryProofServiceImpl implements DeliveryProofService {
         return storage.read(file.getStorageKey(), file.getContentType());
     }
 
-    private Campaign creatorCampaign(long creatorId, long campaignId, boolean lock) {
-        Campaign campaign = (lock ? campaigns.findByIdForUpdate(campaignId) : campaigns.findById(campaignId))
-                .orElseThrow(DeliveryProofNotFoundException::new);
-        if (!visibleToCreator(campaign, creatorId)) {
-            throw new DeliveryProofNotFoundException();
-        }
-        return campaign;
+    private ProofCampaign creatorCampaign(long creatorId, long campaignId, boolean lock) {
+        return campaigns.proofCampaignForCreator(creatorId, campaignId, lock);
     }
 
-    /**
-     * The creator's campaign pages' rule (Architecture section 16): a draft that already names her is not hers to see
-     * until it is sent, so it answers 404 like someone else's campaign or an unknown id.
-     */
-    public static boolean visibleToCreator(Campaign campaign, long creatorId) {
-        return campaign.getStatus() != CampaignStatus.DRAFT && campaign.getCreatorId() != null
-                && campaign.getCreatorId().equals(creatorId);
-    }
-
-    private static void requireEditable(Campaign campaign) {
-        if (campaign.getStatus() != CampaignStatus.ACTIVE
-                && campaign.getStatus() != CampaignStatus.CORRECTIONS_REQUESTED) {
+    private static void requireEditable(ProofCampaign campaign) {
+        if (campaign.status() != CampaignStatus.ACTIVE
+                && campaign.status() != CampaignStatus.CORRECTIONS_REQUESTED) {
             throw new DeliveryProofConflictException(
                     "Proof can be edited only for an active campaign or after corrections are requested.");
         }
     }
 
-    private ProofSubmission updateDraft(Campaign campaign, ProofDraftRequest request, List<ProofUpload> uploads,
+    private ProofSubmission updateDraft(ProofCampaign campaign, ProofDraftRequest request, List<ProofUpload> uploads,
                                         StorageChanges storageChanges) {
         int round = campaign.currentProofRound();
-        ProofSubmission draft = submissions.findByCampaignIdAndStatus(campaign.getId(), ProofSubmissionStatus.DRAFT)
-                .orElseGet(() -> submissions.saveAndFlush(new ProofSubmission(campaign.getId(), round)));
+        ProofSubmission draft = submissions.findByCampaignIdAndStatus(campaign.id(), ProofSubmissionStatus.DRAFT)
+                .orElseGet(() -> submissions.saveAndFlush(new ProofSubmission(campaign.id(), round)));
         if (draft.getRound() != round) {
             throw new DeliveryProofConflictException("The saved draft belongs to an earlier proof round.");
         }
@@ -225,7 +209,7 @@ public class DeliveryProofServiceImpl implements DeliveryProofService {
         files.deleteAll(removed);
         storageChanges.deleteAfterCommit.addAll(removed.stream().map(ProofFile::getStorageKey).toList());
         for (ProofImageValidator.ValidatedImage image : validated) {
-            String key = "proof/" + campaign.getId() + "/" + draft.getId() + "/"
+            String key = "proof/" + campaign.id() + "/" + draft.getId() + "/"
                     + UUID.randomUUID() + "." + image.extension();
             byte[] bytes = image.bytes();
             storage.store(key, bytes, image.contentType());
@@ -291,8 +275,8 @@ public class DeliveryProofServiceImpl implements DeliveryProofService {
         }
     }
 
-    private DeliveryProofResponse response(Campaign campaign, boolean includeDraft) {
-        List<DeliveryProofResponse.Submission> visible = submissions.findByCampaignIdOrderByRoundAsc(campaign.getId())
+    private DeliveryProofResponse response(ProofCampaign campaign, boolean includeDraft) {
+        List<DeliveryProofResponse.Submission> visible = submissions.findByCampaignIdOrderByRoundAsc(campaign.id())
                 .stream()
                 .filter(submission -> includeDraft || submission.getStatus() == ProofSubmissionStatus.SUBMITTED)
                 .map(submission -> mapper.toSubmission(submission,

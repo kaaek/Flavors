@@ -3,7 +3,7 @@ package com.flavors.payment.entity;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.flavors.payment.enums.EscrowStatus;
+import com.flavors.payment.api.EscrowStatus;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;

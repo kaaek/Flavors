@@ -6,7 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.flavors.TestcontainersConfiguration;
-import com.flavors.payment.enums.PayoutStatus;
+import com.flavors.payment.api.PayoutStatus;
 import com.flavors.payment.enums.ReleaseAuthorizationSource;
 import com.flavors.payment.repository.EscrowReleaseOperationRepository;
 import java.time.Instant;

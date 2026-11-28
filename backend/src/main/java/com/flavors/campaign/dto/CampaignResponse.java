@@ -3,8 +3,8 @@ package com.flavors.campaign.dto;
 
 import com.flavors.dto.BranchResponse;
 
-import com.flavors.campaign.enums.CampaignStatus;
-import com.flavors.payment.enums.EscrowStatus;
+import com.flavors.campaign.api.CampaignStatus;
+import com.flavors.payment.api.EscrowStatus;
 import com.flavors.campaign.enums.DeliverablePlatform;
 import com.flavors.campaign.enums.DeliverableType;
 import java.time.Instant;

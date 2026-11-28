@@ -3,7 +3,7 @@ package com.flavors.payment.entity;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.flavors.payment.enums.PayoutStatus;
+import com.flavors.payment.api.PayoutStatus;
 import com.flavors.payment.enums.ReleaseAuthorizationSource;
 import java.time.Instant;
 import java.util.UUID;

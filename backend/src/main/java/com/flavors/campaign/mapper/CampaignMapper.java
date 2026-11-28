@@ -6,7 +6,7 @@ import com.flavors.campaign.dto.CampaignSummaryResponse;
 import com.flavors.entity.Branch;
 import com.flavors.campaign.entity.Campaign;
 import com.flavors.entity.CreatorProfile;
-import com.flavors.payment.enums.EscrowStatus;
+import com.flavors.payment.api.EscrowStatus;
 import java.util.Comparator;
 import java.util.List;
 import org.springframework.stereotype.Component;

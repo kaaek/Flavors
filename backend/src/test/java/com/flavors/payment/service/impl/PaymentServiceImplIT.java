@@ -14,7 +14,7 @@ import com.flavors.payment.dto.PaymentResult;
 import com.flavors.payment.dto.PaymentStartResponse;
 import com.flavors.entity.AppUser;
 import com.flavors.entity.CreatorProfile;
-import com.flavors.payment.enums.EscrowStatus;
+import com.flavors.payment.api.EscrowStatus;
 import com.flavors.payment.provider.ProviderPaymentStatus;
 import com.flavors.enums.Role;
 import com.flavors.exception.CampaignNotFoundException;
@@ -23,6 +23,7 @@ import com.flavors.exception.PaymentNotFoundException;
 import com.flavors.repository.AppUserRepository;
 import com.flavors.repository.CreatorProfileRepository;
 import com.flavors.campaign.service.CampaignService;
+import com.flavors.campaign.service.PaymentWindowService;
 import com.flavors.payment.service.PaymentService;
 import java.time.Duration;
 import java.util.List;
@@ -51,6 +52,7 @@ class PaymentServiceImplIT {
     private static final long AGREED = 65_000L;
 
     @Autowired PaymentService payments;
+    @Autowired PaymentWindowService paymentWindows;
     @Autowired CampaignService campaigns;
     @Autowired SimulatedPaymentProvider simulated;
     @Autowired AppUserRepository users;
@@ -251,7 +253,7 @@ class PaymentServiceImplIT {
         pay(brand, campaign);
         makeOverdue(campaign);
 
-        payments.expireOverduePayments();
+        paymentWindows.expireOverduePayments();
 
         assertThat(statusOf(campaign)).isEqualTo("EXPIRED");
         assertThat(escrowStatusOf(campaign)).isEqualTo("PENDING");
@@ -273,7 +275,7 @@ class PaymentServiceImplIT {
         payments.reconcile(latestReference(campaign));
         makeOverdue(campaign);
 
-        payments.expireOverduePayments();
+        paymentWindows.expireOverduePayments();
 
         assertThat(statusOf(campaign)).isEqualTo("ACTIVE");
         assertThat(escrowStatusOf(campaign)).isEqualTo("HELD");
@@ -288,7 +290,7 @@ class PaymentServiceImplIT {
         pay(brand, campaign);
         String reference = latestReference(campaign);
         makeOverdue(campaign);
-        payments.expireOverduePayments();
+        paymentWindows.expireOverduePayments();
 
         simulated.setOutcome(reference, ProviderPaymentStatus.PAID);
         PaymentResult result = payments.reconcile(reference).orElseThrow();
@@ -309,7 +311,7 @@ class PaymentServiceImplIT {
         String key = UUID.randomUUID().toString();
         payments.startPayment(brand, campaign, key);
         makeOverdue(campaign);
-        payments.expireOverduePayments();
+        paymentWindows.expireOverduePayments();
 
         assertThatThrownBy(() -> payments.startPayment(brand, campaign, key))
                 .isInstanceOf(CampaignResponseStateException.class);
@@ -391,7 +393,7 @@ class PaymentServiceImplIT {
         try {
             Future<?> expiry = pool.submit(() -> {
                 go.await();
-                return payments.expireOverduePayments();
+                return paymentWindows.expireOverduePayments();
             });
             Future<?> confirmation = pool.submit(() -> {
                 go.await();

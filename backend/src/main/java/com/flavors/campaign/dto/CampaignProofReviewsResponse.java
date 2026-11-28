@@ -1,6 +1,6 @@
 package com.flavors.campaign.dto;
 
-import com.flavors.campaign.enums.CampaignStatus;
+import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.campaign.enums.ProofReviewDecision;
 import java.time.Instant;
 import java.util.List;

@@ -1,6 +1,6 @@
 package com.flavors.campaign.service.impl;
 
-import com.flavors.payment.service.PaymentService;
+import com.flavors.campaign.service.PaymentWindowService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -12,17 +12,17 @@ public class PaymentDeadlineExpirationJob {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(PaymentDeadlineExpirationJob.class);
 
-    private final PaymentService paymentService;
+    private final PaymentWindowService paymentWindows;
 
-    public PaymentDeadlineExpirationJob(PaymentService paymentService) {
-        this.paymentService = paymentService;
+    public PaymentDeadlineExpirationJob(PaymentWindowService paymentWindows) {
+        this.paymentWindows = paymentWindows;
     }
 
     @Scheduled(
             cron = "${flavors.payment.deadline-expiration-cron:0 * * * * *}",
             zone = "${flavors.payment.deadline-expiration-zone:Asia/Beirut}")
     public void expireOverduePayments() {
-        int expired = paymentService.expireOverduePayments();
+        int expired = paymentWindows.expireOverduePayments();
         if (expired > 0) {
             LOGGER.info("Payment deadline expiration completed: {} campaigns expired.", expired);
         }

@@ -19,7 +19,7 @@ import com.flavors.campaign.dto.CampaignRequest;
 import com.flavors.campaign.dto.CampaignResponse;
 import com.flavors.campaign.dto.CampaignSummaryResponse;
 import com.flavors.dto.CurrentUser;
-import com.flavors.campaign.enums.CampaignStatus;
+import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.campaign.enums.DeliverablePlatform;
 import com.flavors.campaign.enums.DeliverableType;
 import com.flavors.enums.Role;

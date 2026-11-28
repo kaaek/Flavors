@@ -3,10 +3,8 @@ package com.flavors.campaign.controller;
 
 import com.flavors.campaign.dto.CampaignResponse;
 import com.flavors.campaign.dto.CreatorCampaignSummaryResponse;
-import com.flavors.payment.dto.EscrowResponse;
 import com.flavors.dto.CurrentUser;
 import com.flavors.campaign.service.CampaignService;
-import com.flavors.payment.service.PaymentService;
 import java.util.List;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -19,19 +17,9 @@ import org.springframework.web.bind.annotation.RestController;
 public class CreatorCampaignController {
 
     private final CampaignService campaigns;
-    private final PaymentService payments;
 
-    public CreatorCampaignController(CampaignService campaigns, PaymentService payments) {
+    public CreatorCampaignController(CampaignService campaigns) {
         this.campaigns = campaigns;
-        this.payments = payments;
-    }
-
-    /** The escrow status of a campaign she received (FR-F7.7). */
-    @GetMapping("/{campaignId}/escrow")
-    public EscrowResponse escrow(
-            @AuthenticationPrincipal CurrentUser user,
-            @PathVariable long campaignId) {
-        return payments.getEscrowForCreator(user.getId(), campaignId);
     }
 
     @GetMapping
