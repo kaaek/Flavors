@@ -95,6 +95,13 @@ campaign consumer, saga design S2) is P2b. Until then, with the captain's decisi
 
 Nothing in the monolith writes `proof_submission`, `proof_link` or `proof_file`.
 
+## Database credentials (Phase 1)
+
+The proof service connects as the monolith's database owner (`PGUSER=monolith`), like identity and brand: the brief's
+Phase 1 rule is one shared database. That is broader than it needs to be (it could read every table). A dedicated role
+limited to `proof_submission`, `proof_link` and `proof_file` (plus the read of `campaign` for the auditor and the audit
+insert) is part of P3a, per-service roles and grants, together with the schema split.
+
 ## Configuration
 
 | Variable | Used by | Meaning |
