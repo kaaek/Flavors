@@ -14,12 +14,12 @@ flowchart LR
         APP["Spring Boot app<br/>serves the SPA + /api/**"]
         DB[("PostgreSQL 17")]
     end
-    SPA -- "same origin: HTTPS, session cookie" --> APP
+    SPA -- "same origin: HTTPS, JWT cookies" --> APP
     APP -- JDBC --> DB
 ```
 
 - **One deployable.** The Spring Boot jar serves the built React files *and* the JSON API from the
-  same origin. So there is no CORS, the browser sends the session cookie on its own, and each
+  same origin. So there is no CORS, the browser sends the login cookies on its own, and each
   environment is one service plus one database.
 - **Monorepo:** `backend/` (Maven), `frontend/` (Vite), `docs/`, with one `Dockerfile` at the root
   that builds both.
@@ -729,7 +729,7 @@ Non-party and unknown ids answer 404 (NF-1). A campaign that can't be paid now (
 A logged-in **BRAND** opens `/brand/creators/:creatorId/portfolio` from the creator search results.
 `App.tsx` guards this route using `RequireRole` and `AppShell`. The read-only React page
 `brand/CreatorPortfolioPage.tsx` loads `GET /api/brand/creators/{creatorId}/portfolio` through
-`apiFetch`/`useFetch` (same-origin session cookie). The backend `CreatorPortfolioController` delegates
+`apiFetch`/`useFetch` (same-origin login cookies). The backend `CreatorPortfolioController` delegates
 to `PortfolioViewService` / `PortfolioViewServiceImpl`, which assembles a
 `CreatorPortfolioResponse` DTO from the approved creator, connected social accounts, featured
 campaigns, tracked redemptions, and reviews. The browser never receives JPA entities.
@@ -1132,7 +1132,7 @@ audit rows (`AuditLogger`), uses `IdempotencyService` and the outbox from `libs/
 | `POST /api/public/auth/login` | email + password; sets the cookies below. An admin gets `{mfaRequired, enrolled}` and a challenge cookie instead |
 | `POST /api/public/auth/mfa/{enroll/start, enroll/confirm, verify, recovery}` | admin second factor (EEC-75); success starts the real login with `mfa=true` |
 | `POST /api/auth/refresh` | new access token + new refresh token (the old refresh token is spent) |
-| `POST /api/auth/logout` | audits, revokes this login's refresh tokens, clears the cookies |
+| `POST /api/auth/logout` | works without a valid access token (it is permitted, CSRF-protected): revokes the login's refresh-token family named by the refresh cookie, audits, clears the cookies |
 | `GET /api/me` | who is logged in, from the token's claims (no database read) |
 | `POST /api/public/auth/password-reset/{request, confirm}` | one-use tokens; a reset ends every login of the user |
 | `GET /.well-known/jwks.json` | the public keys every service validates tokens with |
@@ -1180,7 +1180,7 @@ browser                      gateway                identity                    
   counter (`admin_mfa_attempt`) stays the real brake on guessing.
 - **Registration:** the brand and creator registration flows (still in the monolith) no longer write `app_user`.
   They call `POST /internal/users` (status `PENDING_PROFILE`), write the profile in one local transaction,
-  call `activate` as the last step, and call `DELETE .../pending` if anything fails. A sweeper in identity deletes
+  call `activate` only after that transaction has committed, and call `DELETE .../pending` if anything fails before. A sweeper in identity deletes
   pending users nobody finished. A `PENDING_PROFILE` user cannot log in.
 
 **The monolith** is now a JWT resource server: `SecurityConfig` builds the platform's rules (`libs/platform`)
