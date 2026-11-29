@@ -88,7 +88,9 @@ it('lists the accounts with role and status and suspends one with a reason', asy
     method: 'POST',
     body: { reason: 'Repeated policy violations' },
   })
-  expect(await screen.findByRole('status')).toHaveTextContent('lara@example.com has been suspended.')
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'lara@example.com has been suspended.',
+  )
   expect(screen.queryByRole('form', { name: 'Suspend account' })).not.toBeInTheDocument()
   // The list loads again and shows the new status.
   await waitFor(() => expect(within(row(lara.email)).getByText('Suspended')).toBeInTheDocument())

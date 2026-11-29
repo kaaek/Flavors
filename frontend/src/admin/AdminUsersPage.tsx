@@ -102,7 +102,10 @@ export function AdminUsersPage() {
       <header className="fl-pagehead">
         <div>
           <h1>Manage users</h1>
-          <p>Every account with its role and status. Suspend a creator or brand that breaks the rules.</p>
+          <p>
+            Every account with its role and status. Suspend a creator or brand that breaks the
+            rules.
+          </p>
         </div>
         <Link className="fl-btn fl-btn--outline" to="/admin">
           Back to admin console
