@@ -38,12 +38,30 @@ public class OutboxWriter {
     public UUID write(String type, int version, String aggregateType, String aggregateId, Long stateVersion,
                       Object payload) {
         UUID messageId = UUID.randomUUID();
-        jdbc.update("""
+        insert(messageId, type, version, aggregateType, aggregateId, stateVersion, payload);
+        return messageId;
+    }
+
+    /**
+     * Writes a message with a deterministic id (a command: {@code MessageIds.commandId}). Writing the same id again is a
+     * no-op, so a retried request or a replayed review cannot produce a second command.
+     *
+     * @return true if a new row was written, false if the id was already in the outbox
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean writeOnce(UUID messageId, String type, int version, String aggregateType, String aggregateId,
+                             Long stateVersion, Object payload) {
+        return insert(messageId, type, version, aggregateType, aggregateId, stateVersion, payload) == 1;
+    }
+
+    private int insert(UUID messageId, String type, int version, String aggregateType, String aggregateId,
+                       Long stateVersion, Object payload) {
+        return jdbc.update("""
                 INSERT INTO outbox (message_id, type, version, correlation_id, aggregate_type, aggregate_id,
                                     state_version, occurred_at, payload)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)
+                ON CONFLICT (message_id) DO NOTHING
                 """, messageId, type, version, CorrelationContext.current(), aggregateType, aggregateId,
                 stateVersion, java.sql.Timestamp.from(clock.instant()), json.writeValueAsString(payload));
-        return messageId;
     }
 }

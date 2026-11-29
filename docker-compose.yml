@@ -17,5 +17,24 @@ services:
       timeout: 3s
       retries: 10
 
+  # Message broker for the money flow between campaign, proof and payment (EEC-95). The monolith's dev profile connects
+  # with the defaults of Spring Boot's RabbitMQ settings (localhost:5672, flavors / flavors-dev-pw below).
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: flavors
+      RABBITMQ_DEFAULT_PASS: flavors-dev-pw
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - flavors-rabbitmq:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
 volumes:
   flavors-db:
+  flavors-rabbitmq:

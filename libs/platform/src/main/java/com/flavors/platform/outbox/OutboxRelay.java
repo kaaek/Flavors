@@ -1,6 +1,7 @@
 package com.flavors.platform.outbox;
 
 import com.flavors.contracts.EventEnvelope;
+import com.flavors.contracts.Exchanges;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -101,16 +102,24 @@ public class OutboxRelay {
         props.setMessageId(row.messageId().toString());
         props.setType(row.type());
         props.setCorrelationId(row.correlationId());
+        if (row.correlationId() != null) {
+            props.setHeader("x-correlation-id", row.correlationId());
+        }
         props.setDeliveryMode(MessageDeliveryMode.PERSISTENT);
         props.setHeader("version", row.version());
         props.setHeader("aggregateType", row.aggregateType());
         props.setHeader("aggregateId", row.aggregateId());
         Message message = MessageBuilder.withBody(body).andProperties(props).build();
         rabbit.invoke(operations -> {
-            operations.send(properties.exchange(), row.type(), message);
+            operations.send(exchangeFor(row.type()), row.type(), message);
             operations.waitForConfirmsOrDie(properties.confirmTimeout().toMillis());
             return null;
         });
+    }
+
+    /** Commands ({@code payment.cmd.*}) go to the commands exchange, every other type to the events exchange. */
+    private String exchangeFor(String type) {
+        return type.contains(Exchanges.COMMAND_MARKER) ? Exchanges.COMMANDS : properties.exchange();
     }
 
     private static String truncate(String text) {
