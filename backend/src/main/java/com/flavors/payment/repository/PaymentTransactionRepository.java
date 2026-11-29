@@ -16,6 +16,7 @@ public interface PaymentTransactionRepository extends JpaRepository<PaymentTrans
     Optional<PaymentTransaction> findByProviderRefAndType(
         String providerRef,
         PaymentTransactionType type);
+    List<PaymentTransaction> findByEscrowIdOrderByIdDesc(Long escrowId);
 
     List<PaymentTransaction> findByEscrowIdAndTypeAndStatusOrderByIdDesc(Long escrowId, PaymentTransactionType type,
                                                                          PaymentTransactionStatus status);
