@@ -8,10 +8,8 @@ metadata:
     app.kubernetes.io/name: offer
     app.kubernetes.io/part-of: flavors
     flavors.io/tier: service
-  annotations:
-    flavors.io/placeholder: "true"   # image not built yet (Phase 1); replicas stay 0 until it is
 spec:
-  replicas: 0
+  replicas: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: offer
@@ -24,7 +22,7 @@ spec:
     spec:
       containers:
         - name: offer
-          image: flavors/offer:placeholder-not-built
+          image: flavors/offer:dev
           ports:
             - name: http
               containerPort: 8080
@@ -32,13 +30,21 @@ spec:
             - configMapRef:
                 name: flavors-config
           env:
-            - name: SPRING_DATASOURCE_URL
-              value: jdbc:postgresql://offer-db:5432/offer
-            - name: SPRING_DATASOURCE_USERNAME
-              value: offer
-            - name: SPRING_DATASOURCE_PASSWORD
+            # Phase 1 uses the backend's shared schema. The reserved offer-db below is unused.
+            - name: PGHOST
+              value: monolith-db
+            - name: PGPORT
+              value: "5432"
+            - name: PGDATABASE
+              value: monolith
+            - name: PGUSER
+              value: monolith
+            - name: PGPASSWORD
               valueFrom:
-                secretKeyRef: { name: flavors-secrets, key: offer-db-password }
+                secretKeyRef: { name: flavors-secrets, key: monolith-db-password }
+            - name: FLAVORS_INTERNAL_KEY
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: internal-api-key }
             - name: SPRING_RABBITMQ_USERNAME
               valueFrom:
                 secretKeyRef: { name: flavors-secrets, key: rabbitmq-username }
@@ -71,9 +77,8 @@ metadata:
     app.kubernetes.io/part-of: flavors
     flavors.io/tier: service
 spec:
-  # STRANGLER: points at the monolith until offer ships. At cutover change this selector to `offer` and set replicas on the Deployment.
   selector:
-    app.kubernetes.io/name: backend
+    app.kubernetes.io/name: offer
   ports:
     - name: http
       port: 8080

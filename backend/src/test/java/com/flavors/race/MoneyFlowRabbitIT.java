@@ -2,7 +2,6 @@ package com.flavors.race;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.flavors.FakeIdentityConfiguration;
 import com.flavors.campaign.dto.ProofReviewRequest;
 import com.flavors.campaign.enums.ProofReviewDecision;
 import com.flavors.campaign.service.ProofReviewService;
@@ -56,7 +55,7 @@ import org.testcontainers.utility.DockerImageName;
 class MoneyFlowRabbitIT {
 
     @TestConfiguration(proxyBeanMethods = false)
-    @Import({FakeIdentityConfiguration.class, FakeProofConfiguration.class})
+    @Import(FakeProofConfiguration.class)
     static class RealInfrastructure {
 
         @Bean

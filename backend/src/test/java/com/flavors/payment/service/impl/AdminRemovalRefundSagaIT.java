@@ -6,15 +6,9 @@ import com.flavors.TestcontainersConfiguration;
 import com.flavors.campaign.service.AdminCampaignService;
 import com.flavors.contracts.commands.v1.RefundEscrowV1;
 import com.flavors.contracts.events.v1.PaymentEscrowRefundedV1;
-import com.flavors.dto.OfferRequest;
-import com.flavors.dto.StorefrontResponse.LiveOffer;
-import com.flavors.enums.OfferState;
 import com.flavors.platform.messaging.testing.InProcessBus;
 import com.flavors.platform.outbox.OutboxWriter;
-import com.flavors.service.OfferService;
-import com.flavors.service.impl.StorefrontService;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,12 +32,6 @@ class AdminRemovalRefundSagaIT {
     InProcessBus bus;
 
     @Autowired
-    OfferService offers;
-
-    @Autowired
-    StorefrontService storefronts;
-
-    @Autowired
     OutboxWriter outbox;
 
     @Autowired
@@ -56,12 +44,10 @@ class AdminRemovalRefundSagaIT {
     }
 
     @Test
-    void adminRemovalRefundsEscrowConfirmsCampaignOutcomeAndEndsTheLiveOffer() {
+    void adminRemovalRefundsEscrowAndConfirmsCampaignOutcome() {
         long brand = user("BRAND");
         long creator = user("CREATOR");
         long admin = user("ADMIN");
-        String storefrontSlug = "removal-" + creator;
-
         jdbc.update("""
                 INSERT INTO brand
                     (user_id, business_name, contact_person, phone)
@@ -71,26 +57,19 @@ class AdminRemovalRefundSagaIT {
         jdbc.update("""
                 INSERT INTO creator_profile
                     (user_id, display_name, food_category,
-                     location, price_min_cents, price_max_cents, verification_status, storefront_slug)
-                VALUES (?, 'Creator', 'Food', 'Beirut', 0, 0, 'APPROVED', ?)
-                """, creator, storefrontSlug);
+                     location, price_min_cents, price_max_cents, verification_status)
+                VALUES (?, 'Creator', 'Food', 'Beirut', 0, 0, 'APPROVED')
+                """, creator);
 
         long campaign = jdbc.queryForObject("""
                 INSERT INTO campaign
                     (brand_id, creator_id, name, status,
                      price_offered_cents, agreed_price_cents,
                      start_date, last_posting_date)
-                VALUES (?, ?, 'Removal refund', 'AWAITING_PAYMENT',
+                VALUES (?, ?, 'Removal refund', 'ACTIVE',
                         20000, 20000, current_date, current_date)
                 RETURNING id
                 """, Long.class, brand, creator);
-
-        long offer = offers.save(brand, campaign, new OfferRequest(
-                20, LocalDate.now().plusDays(7), null, null, null, true, null, null, null, null)).id();
-        jdbc.update("UPDATE campaign SET status = 'ACTIVE' WHERE id = ?", campaign);
-        assertThat(offers.get(brand, campaign).orElseThrow().state()).isEqualTo(OfferState.LIVE);
-        assertThat(storefronts.publicStorefront(storefrontSlug).offers()).extracting(LiveOffer::id)
-                .containsExactly(offer);
 
         long escrow = jdbc.queryForObject("""
                 INSERT INTO escrow_payment
@@ -124,6 +103,15 @@ class AdminRemovalRefundSagaIT {
 
         assertThat(campaignStatus(campaign))
                 .isEqualTo("REMOVED");
+        assertThat(jdbc.queryForMap("""
+                SELECT details->>'adminId' AS admin_id, details->>'reason' AS reason,
+                       details->>'previousStatus' AS previous_status
+                FROM audit_log
+                WHERE action = 'CAMPAIGN_REMOVED' AND entity_type = 'campaign' AND entity_id = ?
+                """, campaign))
+                .containsEntry("admin_id", Long.toString(admin))
+                .containsEntry("reason", "Rules violation")
+                .containsEntry("previous_status", "ACTIVE");
 
         assertThat(escrowStatus(escrow))
                 .isEqualTo("HELD");
@@ -138,9 +126,6 @@ class AdminRemovalRefundSagaIT {
 
         assertThat(escrowStatus(escrow))
                 .isEqualTo("REFUNDED");
-
-        assertThat(offers.get(brand, campaign).orElseThrow().state()).isEqualTo(OfferState.ENDED);
-        assertThat(storefronts.publicStorefront(storefrontSlug).offers()).isEmpty();
 
         assertThat(jdbc.queryForObject("""
                 SELECT refunded_cents

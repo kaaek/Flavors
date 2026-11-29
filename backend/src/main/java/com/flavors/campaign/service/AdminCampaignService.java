@@ -6,10 +6,13 @@ import com.flavors.campaign.messaging.CampaignOutbox;
 import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.service.AuditLogger;
 
+import java.time.Clock;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,14 +27,22 @@ public class AdminCampaignService {
     private final CampaignRepository campaigns;
     private final CampaignOutbox outbox;
     private final AuditLogger audit;
+    private final Clock clock;
 
-    public AdminCampaignService(
+    @Autowired
+    public AdminCampaignService(CampaignRepository campaigns, CampaignOutbox outbox, AuditLogger audit) {
+        this(campaigns, outbox, audit, Clock.systemUTC());
+    }
+
+    AdminCampaignService(
             CampaignRepository campaigns,
             CampaignOutbox outbox,
-            AuditLogger audit) {
+            AuditLogger audit,
+            Clock clock) {
         this.campaigns = campaigns;
         this.outbox = outbox;
         this.audit = audit;
+        this.clock = clock;
     }
 
     public record CampaignView(
@@ -90,7 +101,7 @@ public class AdminCampaignService {
                 ));
 
         CampaignStatus previousStatus = campaign.getStatus();
-        Instant now = Instant.now();
+        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
 
         try {
             campaign.remove(reason, now);

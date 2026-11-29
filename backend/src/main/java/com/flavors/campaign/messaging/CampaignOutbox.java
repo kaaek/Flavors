@@ -103,5 +103,4 @@ public class CampaignOutbox {
         outbox.writeOnce(id, type, version, "campaign", String.valueOf(campaign.getId()), campaign.getStateVersion(),
                 payload);
     }
-
 }

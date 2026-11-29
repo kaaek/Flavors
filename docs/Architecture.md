@@ -963,6 +963,7 @@ The brand sets up the discount the creator's followers get at the restaurant (EE
 | `PUT /api/brand/campaigns/{id}/offer` | Sets up the offer, or replaces all its conditions (the same call does both) |
 
 Both are under `/api/brand/**` (BRAND only, CSRF on the PUT). Another brand's campaign is 404, as in section 15.
+The gateway and Kubernetes Service route these paths to `services/offer` (EEC-102).
 
 - **Body** (`OfferRequest`): `discountPercent`, `expiresOn` (the last day it works, `"2030-02-01"`), `validDays` (`["MONDAY", ...]`),
   `validFrom` and `validTo` (`"14:30"`), `allBranches`, `branchIds`, `minPurchaseCents`, `maxRedemptions`, `perPersonLimit`.
@@ -1009,6 +1010,37 @@ Both are under `/api/brand/**` (BRAND only, CSRF on the PUT). Another brand's ca
   `BrandOfferControllerTest` (roles, CSRF, JSON, raw `100.9` reaching the checks uncut, 204, error bodies); frontend
   `OfferPage.test.tsx` (including moving between two campaigns' offers, the fields locked while saving, no creator yet, and the
   status refreshed on an open page).
+
+### EEC-102 · Offer service extraction
+
+The offer service owns `offer`, `offer_branch`, `offer_claim`, `redemption` and `scan_failure`. It uses the monolith's
+Postgres database with Flyway off. The existing V4 migration owns the schema, including its existing foreign keys.
+This extraction adds neither a migration nor a foreign key.
+
+- The brand's offer GET and PUT moved to the offer service with their tests. Identity issues the JWTs the service
+  validates. The claim, public offer and scan prefixes route to the service so those stories can add their handlers
+  there. On this base, there were no handlers to move for these prefixes.
+- Until EEC-101 moves the storefront to the creator service, the monolith checks whether it can be shown and reads offers through
+  `GET /internal/offers/v1/storefront/{creatorId}` (`InternalOffersV1`, for Khalil's review). The endpoint requires
+  the shared internal key and is reachable only directly from the internal network. The gateway does not forward it.
+  The storefront response fields stay the same. At the EEC-101 cutover, keep creator's storefront and remove the
+  monolith storefront and its temporary client together.
+- Brand offer reads and storefront listings now use the same state rule for campaign status, expiry and the redemption
+  cap. As before, the storefront shows valid days and hours as restrictions. EEC-42 and EEC-49 must enforce the
+  schedule when a diner attempts to claim or redeem.
+
+| Temporary cross-domain access | Purpose |
+|---|---|
+| Offer service reads `campaign.id`, `brand_id`, `creator_id`, `status` | Scope the brand's request, link the offer to the creator, and determine availability. A save locks the owned campaign row in the same transaction to serialize against activation and concurrent saves. It never updates the campaign. |
+| Offer service reads `branch.id`, `brand_id`, `name`, `location` | Validate selected branches and show public locations in the storefront. |
+| Offer service reads `brand.user_id`, `business_name` | Display the restaurant name in the storefront. |
+| Offer service appends to the shared `audit_log` | Keep the existing offer audit events in the offer transaction. Audit identifies the caller from the JWT. |
+| Monolith reads `redemption.campaign_id`, `bill_cents`, `discount_cents` | Keep portfolio redemption counts and ROI using read-only SQL until the creator service owns that view. |
+
+Start the Compose stack with `docker compose -f deploy/compose/docker-compose.yml up -d --build`. It starts the offer
+service by default. The [Minikube setup](../deploy/k8s/README.md) lists the app images to build.
+Outside Compose and Minikube, set `FLAVORS_OFFER_URL` on the monolith and supply the same `FLAVORS_INTERNAL_KEY`
+to it and the offer service. A deployment of the monolith alone cannot serve the extracted offer API or load storefront offers.
 
 ## 20. Escrow release and creator payout (UC-F7.2, EEC-45) — simulation built, real payouts blocked
 
@@ -1174,7 +1206,7 @@ Errors preserve last-known data with a stale-data warning. The UI never equates 
 
 - `GET /api/public/storefronts/{slug}` is anonymous and only serves approved, active creator accounts with an issued storefront slug. Missing, suspended, or unapproved profiles return 404.
 - `GET /api/creator/storefront` gives an authenticated creator their own shareable link information; non-approved creators cannot publish a storefront.
-- Offers are read directly from EEC-41: campaign **ACTIVE**, offer not expired (restaurant-local end-of-expiry day), and successful redemption count strictly below `maxRedemptions` when set. Valid days/hours are visible restrictions, not a reason to hide an otherwise live offer during closed hours. No data is cached, so each request reflects expiry and caps.
+- The storefront gets offers from the offer service: campaign **ACTIVE**, offer not expired (restaurant-local end-of-expiry day), and successful redemption count strictly below `maxRedemptions` when set. Valid days and hours remain visible restrictions. No data is cached, so each request reflects expiry and caps.
 - The public DTO includes only creator display information, restaurant name, branch names/locations, and offer conditions. It never exposes diner identifiers, private campaign budgets, internal IDs for users, or redemption details.
 - `/s/:slug` is the public SPA route; creators copy the link from `/creator/storefront`. QR claiming and redemption belong to EEC-42/EEC-11, and are not implemented by this story. No Flyway migration is required.
 
@@ -1329,6 +1361,39 @@ on a private service address. It uses the monolith's PostgreSQL schema with Flyw
 HTTP contract for the ownership check. Public payment, checkout and admin routes, payout and reconciliation jobs, and
 the P2b payment consumers continue to run in `backend` pending the coordinated cutover.
 [Payment service setup and cutover](Microservices-Payment.md)
+
+## Creator service (EEC-101)
+
+`services/creator` owns creator registration and status, admin creator review, creator discovery and
+portfolios, social accounts, and both storefront endpoints. It writes `creator_profile`, `social_account`,
+`social_post_metric` and `portfolio_feature` in the shared PostgreSQL database. Backend Flyway continues to
+manage the schema and creator's runtime Flyway is disabled. Backend campaign code retains read-only profile
+and account mappings for creator display, approval checks, and connected-account eligibility.
+
+### Temporary shared-database reads
+
+| Source tables | Caller | Read and purpose |
+| --- | --- | --- |
+| `app_user` | `RegistrationActivation` | `IdentityRegistrationReadRepository.statusOf` checks whether identity activated the user after two unsuccessful activation responses. User creation, activation and pending-user deletion use identity's internal API. |
+| `app_user` | `CreatorReviewServiceImpl` | `IdentityReviewReadRepository.findEmail` looks up the email shown with creator-review details. |
+| `app_user`, `saved_creator` | `CreatorSearchServiceImpl.search` | `CreatorSearchRepository.search` filters for active accounts and checks the requesting brand's saved flag. Both joins also apply to pagination totals. |
+| `app_user` | `CreatorSearchServiceImpl.facets` | `CreatorSearchRepository.facets` filters for active accounts before selecting distinct, ordered categories and locations. |
+| `campaign` | `PortfolioServiceImpl.featureCampaign` | `PortfolioReadRepository.findCompletedCampaign` checks that the completed campaign belongs to the creator and reads its name. |
+| `campaign` | `PortfolioServiceImpl` portfolio reads and updates | `PortfolioReadRepository.completedCampaignsForCreator` lists eligible completed campaigns in descending ID order. |
+| `campaign` | `PortfolioViewServiceImpl` | `PortfolioReadRepository.completedCampaignsById` loads completed featured campaigns with agreed prices in descending ID order. |
+| `redemption` | `PortfolioViewServiceImpl` | `PortfolioReadRepository.totalsByCampaign` groups redemption counts, pre-discount bill totals, and discount totals by featured campaign for verified results and ROI. |
+| `review`, `campaign` | `PortfolioViewServiceImpl` | `PortfolioReadRepository.reviewsForCreator` returns reviews of the creator's campaigns newest first, including reviews of unfeatured campaigns. |
+| `app_user` | `StorefrontService` | `IdentityRegistrationReadRepository.statusOf` checks the account is active before serving a storefront. |
+Creator no longer reads `offer`, `offer_branch`, `redemption`, `campaign`, `branch`,
+or `brand` for storefront eligibility or display. Instead, `StorefrontOfferClient`
+calls the approved EEC-102 `InternalOffersV1` API using the shared internal key;
+the offer service alone applies live-offer rules. The profile and account-status
+checks remain in creator, and the public storefront JSON is unchanged. Creator
+returns 503 if offer is unavailable. Merge/cutover depends on EEC-102 being live.
+
+
+Backend's development OpenAPI document lists backend endpoints only after extraction. Creator currently
+provides neither its own OpenAPI document nor an aggregated document.
 
 ## 23. Cancel a campaign (UC-F9.1, EEC-55) — built; refund execution pending
 

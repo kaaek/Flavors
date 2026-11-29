@@ -14,14 +14,12 @@ import static org.mockito.Mockito.verify;
 import com.flavors.TestcontainersConfiguration;
 import com.flavors.payment.dto.PaymentStartResponse;
 import com.flavors.entity.AppUser;
-import com.flavors.entity.CreatorProfile;
 import com.flavors.payment.provider.ProviderPaymentStatus;
 import com.flavors.enums.Role;
 import com.flavors.exception.CampaignResponseStateException;
 import com.flavors.exception.PaymentAlreadyPaidException;
 import com.flavors.exception.PaymentProviderException;
 import com.flavors.repository.AppUserRepository;
-import com.flavors.repository.CreatorProfileRepository;
 import com.flavors.payment.service.PaymentService;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -46,12 +44,15 @@ class PaymentRestartIT {
     @Autowired PaymentService payments;
     @MockitoSpyBean SimulatedPaymentProvider simulated;
     @Autowired AppUserRepository users;
-    @Autowired CreatorProfileRepository profiles;
     @Autowired JdbcTemplate jdbc;
 
     private long newCreator() {
         long id = users.save(new AppUser(UUID.randomUUID() + "@test.local", "{noop}not-a-real-hash", Role.CREATOR)).getId();
-        profiles.save(new CreatorProfile(id, "Lara", "Burgers", "Beirut", 1000, 5000));
+        jdbc.update("""
+                INSERT INTO creator_profile
+                    (user_id, display_name, food_category, location, price_min_cents, price_max_cents)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """, id, "Lara", "Burgers", "Beirut", 1000L, 5000L);
         return id;
     }
 

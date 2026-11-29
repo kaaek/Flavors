@@ -13,7 +13,6 @@ import com.flavors.payment.dto.EscrowResponse;
 import com.flavors.payment.dto.PaymentResult;
 import com.flavors.payment.dto.PaymentStartResponse;
 import com.flavors.entity.AppUser;
-import com.flavors.entity.CreatorProfile;
 import com.flavors.payment.api.EscrowStatus;
 import com.flavors.payment.provider.ProviderPaymentStatus;
 import com.flavors.enums.Role;
@@ -21,7 +20,6 @@ import com.flavors.exception.CampaignNotFoundException;
 import com.flavors.exception.CampaignResponseStateException;
 import com.flavors.exception.PaymentNotFoundException;
 import com.flavors.repository.AppUserRepository;
-import com.flavors.repository.CreatorProfileRepository;
 import com.flavors.campaign.service.CampaignService;
 import com.flavors.campaign.service.PaymentWindowService;
 import com.flavors.payment.service.PaymentService;
@@ -58,13 +56,16 @@ class PaymentServiceImplIT {
     @Autowired CampaignService campaigns;
     @Autowired SimulatedPaymentProvider simulated;
     @Autowired AppUserRepository users;
-    @Autowired CreatorProfileRepository profiles;
     @Autowired JdbcTemplate jdbc;
     @Autowired PaymentTransactionRepository transactions;
 
     private long newCreator() {
         long id = users.save(new AppUser(UUID.randomUUID() + "@test.local", "{noop}not-a-real-hash", Role.CREATOR)).getId();
-        profiles.save(new CreatorProfile(id, "Lara", "Burgers", "Beirut", 1000, 5000));
+        jdbc.update("""
+                INSERT INTO creator_profile
+                    (user_id, display_name, food_category, location, price_min_cents, price_max_cents)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """, id, "Lara", "Burgers", "Beirut", 1000L, 5000L);
         return id;
     }
 

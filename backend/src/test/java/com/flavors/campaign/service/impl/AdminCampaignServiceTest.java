@@ -6,7 +6,9 @@ import com.flavors.campaign.messaging.CampaignOutbox;
 import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.service.AuditLogger;
 
+import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.List;
 
@@ -35,7 +37,8 @@ class AdminCampaignServiceTest {
             mock(AuditLogger.class);
 
     private final AdminCampaignService service =
-            new AdminCampaignService(campaigns, outbox, audit);
+            new AdminCampaignService(campaigns, outbox, audit,
+                    Clock.fixed(Instant.parse("2026-06-01T09:00:00.123456789Z"), ZoneOffset.UTC));
 
     private Campaign campaign;
 
@@ -76,7 +79,8 @@ class AdminCampaignServiceTest {
                         details.get("adminId").equals(99L)
                         && details.get("reason")
                                 .equals("Inappropriate content")
-                        && details.containsKey("removedAt")));
+                        && details.get("removedAt").equals("2026-06-01T09:00:00.123456Z")
+                        && details.get("previousStatus").equals("ACTIVE")));
     }
 
     // TC-F22.1.2
