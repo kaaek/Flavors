@@ -351,9 +351,7 @@ function CampaignDetail({ campaignId }: { campaignId: number }) {
           refreshKey={`${campaign.status}:${campaign.updatedAt}`}
         />
       )}
-      {campaign.status === 'COMPLETED' && (
-        <CampaignReviewForm key={campaign.id} campaignId={campaign.id} />
-      )}
+      {campaign.reviewEligible && <CampaignReviewForm key={campaign.id} campaignId={campaign.id} />}
       <section className="fl-card fl-section" aria-label="Campaign details">
         <dl className="fl-kv">
           <dt>Creator</dt>

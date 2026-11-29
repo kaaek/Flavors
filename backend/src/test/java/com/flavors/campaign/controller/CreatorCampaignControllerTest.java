@@ -92,7 +92,8 @@ void aCreatorCanViewTheirCampaignDetails() throws Exception {
                     null,
                     null,
                     null,
-                    null));
+                    null,
+                    false));
 
     mvc.perform(get("/api/creator/campaigns/42")
                     .with(user(new CurrentUser(7, "lara@example.com", Role.CREATOR, "x", true))))

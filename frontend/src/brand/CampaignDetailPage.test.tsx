@@ -35,6 +35,7 @@ const campaign: Campaign = {
   paymentDeadline: '2030-01-05T10:00:00Z',
   acceptedAt: '2030-01-02T10:00:00Z',
   escrowStatus: null,
+  reviewEligible: false,
   createdAt: '2030-01-01T09:00:00Z',
   updatedAt: '2030-01-02T10:00:00Z',
 }
@@ -96,6 +97,7 @@ it('offers reviews for completed campaigns', async () => {
   apiFetchMock.mockResolvedValue({
     ...campaign,
     status: 'COMPLETED',
+    reviewEligible: true,
   })
 
   renderPage()
@@ -105,3 +107,97 @@ it('offers reviews for completed campaigns', async () => {
 vi.mock('./BrandProofSection', () => ({
   BrandProofSection: () => <div data-testid="brand-proof-section" />,
 }))
+
+// TC-F1.4.4
+it('does not offer reviews while a dispute is open', async () => {
+  apiFetchMock.mockResolvedValue({
+    ...campaign,
+    status: 'DISPUTED',
+    escrowStatus: 'FROZEN',
+    reviewEligible: false,
+  })
+
+  renderPage()
+
+  expect(await screen.findByText('Summer menu launch')).toBeInTheDocument()
+  expect(screen.queryByTestId('campaign-review-form')).not.toBeInTheDocument()
+})
+
+// TC-F1.4.5
+it.each(['CANCELLED', 'REMOVED'] as const)(
+  'offers reviews for a refunded %s campaign',
+  async (status) => {
+    apiFetchMock.mockResolvedValue({
+      ...campaign,
+      status,
+      escrowStatus: 'REFUNDED',
+      reviewEligible: true,
+    })
+
+    renderPage()
+
+    expect(await screen.findByTestId('campaign-review-form')).toHaveTextContent('42')
+  },
+)
+
+// TC-F1.4.6
+it.each(['RELEASED', 'REFUNDED'] as const)(
+  'offers reviews after a dispute is settled with escrow %s',
+  async (escrowStatus) => {
+    apiFetchMock.mockResolvedValue({
+      ...campaign,
+      status: 'COMPLETED',
+      escrowStatus,
+      reviewEligible: true,
+    })
+
+    renderPage()
+
+    expect(await screen.findByTestId('campaign-review-form')).toHaveTextContent('42')
+  },
+)
+
+it.each(['CANCELLED', 'REMOVED'] as const)(
+  'does not offer reviews for a %s campaign with a pending refund',
+  async (status) => {
+    apiFetchMock.mockResolvedValue({
+      ...campaign,
+      status,
+      escrowStatus: 'HELD',
+      reviewEligible: false,
+    })
+
+    renderPage()
+
+    expect(await screen.findByText('Summer menu launch')).toBeInTheDocument()
+    expect(screen.queryByTestId('campaign-review-form')).not.toBeInTheDocument()
+  },
+)
+
+it('does not offer reviews for an unpaid cancellation', async () => {
+  apiFetchMock.mockResolvedValue({
+    ...campaign,
+    status: 'CANCELLED',
+    escrowStatus: null,
+    reviewEligible: false,
+  })
+
+  renderPage()
+
+  expect(await screen.findByText('Summer menu launch')).toBeInTheDocument()
+  expect(screen.queryByTestId('campaign-review-form')).not.toBeInTheDocument()
+})
+
+it('does not offer reviews while dispute settlement is pending', async () => {
+  apiFetchMock.mockResolvedValue({
+    ...campaign,
+    status: 'DISPUTED',
+    escrowStatus: 'FROZEN',
+    reviewEligible: false,
+  })
+
+  renderPage()
+
+  expect(await screen.findByText('Summer menu launch')).toBeInTheDocument()
+  expect(screen.queryByTestId('campaign-review-form')).not.toBeInTheDocument()
+})

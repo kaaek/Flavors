@@ -42,7 +42,8 @@ public class CampaignMapper {
                 campaign.getAcceptedAt(),
                 campaign.getCreatedAt(),
                 campaign.getUpdatedAt(),
-                escrowStatus);
+                escrowStatus,
+                campaign.isReviewEligible());
     }
 
     /** @param creator null while the draft has no creator */

@@ -12,6 +12,10 @@ import com.flavors.campaign.repository.ReviewRepository;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import java.time.Instant;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -33,7 +37,7 @@ class CampaignReviewServiceImplTest {
     @Test
     void completedCampaignCanBeReviewed() {
         Campaign campaign = mock(Campaign.class);
-        when(campaign.getStatus()).thenReturn(CampaignStatus.COMPLETED);
+        when(campaign.isReviewEligible()).thenReturn(true);
         when(campaigns.findByIdAndBrandIdForUpdate(10L, 1L))
                 .thenReturn(Optional.of(campaign));
         when(reviews.saveAndFlush(any(Review.class)))
@@ -51,7 +55,7 @@ class CampaignReviewServiceImplTest {
     @Test
     void activeCampaignCannotBeReviewed() {
         Campaign campaign = mock(Campaign.class);
-        when(campaign.getStatus()).thenReturn(CampaignStatus.ACTIVE);
+        when(campaign.isReviewEligible()).thenReturn(false);
         when(campaigns.findByIdAndBrandIdForUpdate(10L, 1L))
                 .thenReturn(Optional.of(campaign));
 
@@ -65,7 +69,7 @@ class CampaignReviewServiceImplTest {
     @Test
     void duplicateReviewIsRejected() {
         Campaign campaign = mock(Campaign.class);
-        when(campaign.getStatus()).thenReturn(CampaignStatus.COMPLETED);
+        when(campaign.isReviewEligible()).thenReturn(true);
         when(campaigns.findByIdAndBrandIdForUpdate(10L, 1L))
                 .thenReturn(Optional.of(campaign));
         when(reviews.existsByCampaignId(10L)).thenReturn(true);
@@ -92,7 +96,7 @@ class CampaignReviewServiceImplTest {
     @Test
     void ratingBelowOneIsRejected() {
         Campaign campaign = mock(Campaign.class);
-        when(campaign.getStatus()).thenReturn(CampaignStatus.COMPLETED);
+        when(campaign.isReviewEligible()).thenReturn(true);
         when(campaigns.findByIdAndBrandIdForUpdate(10L, 1L))
                 .thenReturn(Optional.of(campaign));
 
@@ -106,7 +110,7 @@ class CampaignReviewServiceImplTest {
     @Test
     void ratingAboveFiveIsRejected() {
         Campaign campaign = mock(Campaign.class);
-        when(campaign.getStatus()).thenReturn(CampaignStatus.COMPLETED);
+        when(campaign.isReviewEligible()).thenReturn(true);
         when(campaigns.findByIdAndBrandIdForUpdate(10L, 1L))
                 .thenReturn(Optional.of(campaign));
 
@@ -120,7 +124,7 @@ class CampaignReviewServiceImplTest {
     @Test
     void reviewTextCannotExceedLimit() {
         Campaign campaign = mock(Campaign.class);
-        when(campaign.getStatus()).thenReturn(CampaignStatus.COMPLETED);
+        when(campaign.isReviewEligible()).thenReturn(true);
         when(campaigns.findByIdAndBrandIdForUpdate(10L, 1L))
                 .thenReturn(Optional.of(campaign));
 
@@ -130,4 +134,63 @@ class CampaignReviewServiceImplTest {
 
         verify(reviews, never()).saveAndFlush(any());
     }
+    @ParameterizedTest
+        @CsvSource(value = {
+                "COMPLETED, RELEASED, true",
+                "COMPLETED, SPLIT, true",
+                "COMPLETED, REFUNDED, true",
+                "COMPLETED, NULL, true",
+                "CANCELLED, REFUNDED, true",
+                "REMOVED, REFUNDED, true",
+                "CANCELLED, NULL, false",
+                "REMOVED, NULL, false",
+                "DISPUTED, NULL, false",
+                "ACTIVE, NULL, false",
+                "AWAITING_PAYMENT, NULL, false",
+                "DRAFT, NULL, false",
+                "REJECTED, NULL, false",
+                "DECLINED, NULL, false",
+                "EXPIRED, NULL, false",
+                "PROOF_SUBMITTED, NULL, false",
+                "CORRECTIONS_REQUESTED, NULL, false"
+        }, nullValues = "NULL")
+        void reviewEligibilityFollowsCampaignOutcome(
+                CampaignStatus status,
+                Campaign.MoneyOutcome outcome,
+                boolean eligible) {
+
+        Campaign campaign = new Campaign(
+                1L, "Test campaign", Instant.now());
+
+        ReflectionTestUtils.setField(campaign, "id", 10L);
+        ReflectionTestUtils.setField(campaign, "status", status);
+        ReflectionTestUtils.setField(campaign, "moneyOutcome", outcome);
+
+        when(campaigns.findByIdAndBrandIdForUpdate(10L, 1L))
+                .thenReturn(Optional.of(campaign));
+
+        assertThat(campaign.isReviewEligible())
+                .isEqualTo(eligible);
+
+        if (eligible) {
+                when(reviews.saveAndFlush(any(Review.class)))
+                        .thenAnswer(invocation ->
+                                invocation.getArgument(0));
+
+                Review result = service.submit(
+                        1L, 10L, (short) 5, "Great work");
+
+                assertThat(result.getCampaignId()).isEqualTo(10L);
+
+                verify(reviews).saveAndFlush(any(Review.class));
+
+        } else {
+                assertThatThrownBy(() ->
+                        service.submit(1L, 10L, (short) 5, "Great work"))
+                        .isInstanceOf(ReviewNotAllowedException.class)
+                        .hasMessage("Campaign is not completed");
+
+                verify(reviews, never()).saveAndFlush(any());
+        }
+        }
 }

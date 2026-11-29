@@ -197,7 +197,7 @@ class BrandCampaignControllerTest {
                 null, null, null,
                 Instant.parse("2030-01-01T09:00:00Z"),
                 Instant.parse("2030-01-01T10:00:00Z"),
-                null);
+                null,false);
     }
 
     private static CurrentUser brand() {

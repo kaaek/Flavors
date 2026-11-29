@@ -34,6 +34,7 @@ const waiting: Campaign = {
   paymentDeadline: null,
   acceptedAt: null,
   escrowStatus: null,
+  reviewEligible: false,
   createdAt: '2030-01-01T09:00:00Z',
   updatedAt: '2030-01-01T10:00:00Z',
 }

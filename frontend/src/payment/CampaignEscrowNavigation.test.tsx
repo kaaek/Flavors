@@ -32,6 +32,7 @@ const campaign = (id: number): Campaign => ({
   paymentDeadline: null,
   acceptedAt: null,
   escrowStatus: 'HELD',
+  reviewEligible: false,
   createdAt: '2026-11-17T12:00:00Z',
   updatedAt: '2026-11-17T12:00:00Z',
 })
