@@ -49,6 +49,15 @@ class CreatorApplicationIT {
         }
     }
 
+    @Test
+    void anonymousRequestForAnUnknownStorefrontIsNotFoundNotUnauthorized() throws Exception {
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            HttpResponse<String> response = get(client, "/api/public/storefronts/no-such-creator");
+            assertThat(response.statusCode()).isEqualTo(404);
+            assertThat(get(client, "/api/public/storefronts/Not%20A%20Slug").statusCode()).isEqualTo(404);
+        }
+    }
+
     private void assertHealthy(HttpClient client, String path) throws Exception {
         HttpResponse<String> response = get(client, path);
         assertThat(response.statusCode()).isEqualTo(200);

@@ -88,9 +88,13 @@ creator's refresh job off in Phase 4A.
   replica on cutover, or provide shared session storage or session affinity before
   scaling. An in-flight OAuth flow whose state is still in the monolith's session
   must finish there or restart after cutover.
-- Creator's refresh job defaults to disabled. Before setting
-  `FLAVORS_SOCIAL_REFRESH_ENABLED=true`, verify that no deployed monolith
-  still runs the job.
+- **Cutover step (required):** creator's refresh job is off unless
+  `FLAVORS_SOCIAL_REFRESH_ENABLED=true`, and it is off when the property is absent.
+  The monolith no longer has the job, so set it to `true` on creator (k8s:
+  `deploy/k8s/base/creator.yaml`, compose: `deploy/compose/docker-compose.yml`) in
+  the same release that ships the creator extraction. Skipping this leaves zero
+  schedulers: tokens expire and metrics go stale silently. Before enabling, verify
+  that no older monolith build that still runs the job is deployed.
   Preserve any `FLAVORS_SOCIAL_REFRESH_CRON` and `FLAVORS_SOCIAL_REFRESH_ZONE`
   overrides. The defaults remain 03:00 daily in Asia/Beirut and the advisory lock
   key is shared with the monolith.

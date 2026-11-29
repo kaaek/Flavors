@@ -387,7 +387,7 @@ the app or moves the account; then the next daily pull shows "Needs reconnection
 
 ### Daily social refresh (EEC-37)
 
-Every connected account is pulled once a day. A failed
+Every connected account is pulled once a day by the **creator service** (the monolith no longer has this job). A failed
 pull keeps the last figures and shows "Needs reconnection". The job does nothing where the Instagram settings or
 `FLAVORS_TOKEN_ENCRYPTION_KEY` are missing, so a half-configured environment never flags anyone.
 
@@ -395,7 +395,11 @@ pull keeps the last figures and shows "Needs reconnection". The job does nothing
 |---|---|---|
 | `FLAVORS_SOCIAL_REFRESH_CRON` | When the job runs (Spring cron: seconds first) | `0 0 3 * * *` (03:00) |
 | `FLAVORS_SOCIAL_REFRESH_ZONE` | Time zone of the cron | `Asia/Beirut` |
-| `FLAVORS_SOCIAL_REFRESH_ENABLED` | `false` turns the job off | `true` |
+| `FLAVORS_SOCIAL_REFRESH_ENABLED` | `true` turns the job on (creator only). Off when unset | `false` |
+
+**Cutover runbook:** set `FLAVORS_SOCIAL_REFRESH_ENABLED=true` on `creator` in the same release that ships the
+creator extraction (see [services/creator/README.md](../services/creator/README.md)). Until then no refresh runs
+anywhere, so tokens expire and metrics go stale silently.
 
 To try it locally, set the cron to every minute: `FLAVORS_SOCIAL_REFRESH_CRON="0 * * * * *"`.
 

@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import com.flavors.exception.StorefrontNotFoundException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -84,10 +85,8 @@ class StorefrontServiceIT {
     }
 
     private static void assertMissing(Runnable read) {
-        assertThatThrownBy(read::run).isInstanceOfSatisfying(ResponseStatusException.class, error -> {
-            assertThat(error.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
-            assertThat(error.getReason()).isEqualTo("Storefront not found");
-        });
+        assertThatThrownBy(read::run).isInstanceOf(StorefrontNotFoundException.class)
+                .hasMessage("Storefront not found");
     }
 
     private long creator() {

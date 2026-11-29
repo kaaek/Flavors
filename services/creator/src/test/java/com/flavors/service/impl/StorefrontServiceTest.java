@@ -16,14 +16,16 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import com.flavors.exception.StorefrontNotFoundException;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.web.server.ResponseStatusException;
 
 class StorefrontServiceTest {
     private final CreatorProfileRepository creators = mock(CreatorProfileRepository.class);
     private final IdentityRegistrationReadRepository users = mock(IdentityRegistrationReadRepository.class);
     private final StorefrontOfferClient offers = mock(StorefrontOfferClient.class);
-    private final StorefrontService service = new StorefrontService(creators, users, offers);
+    private final StorefrontService service = new StorefrontService(creators, users, offers, mock(PlatformTransactionManager.class));
     private CreatorProfile profile;
 
     @BeforeEach
@@ -57,12 +59,10 @@ class StorefrontServiceTest {
     @Test
     void unknownSlugAndInactiveCreatorDoNotCallOfferService() {
         assertThatThrownBy(() -> service.publicStorefront("unknown"))
-                .isInstanceOfSatisfying(ResponseStatusException.class,
-                        e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
+                .isInstanceOf(StorefrontNotFoundException.class);
         when(users.statusOf(7L)).thenReturn(Optional.of("SUSPENDED"));
         assertThatThrownBy(() -> service.publicStorefront("lara-eats"))
-                .isInstanceOfSatisfying(ResponseStatusException.class,
-                        e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
+                .isInstanceOf(StorefrontNotFoundException.class);
         verifyNoInteractions(offers);
     }
 

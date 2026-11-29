@@ -8,17 +8,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.flavors.dto.StorefrontResponse;
+import com.flavors.exception.StorefrontNotFoundException;
 import com.flavors.service.impl.StorefrontService;
 import com.flavors.support.RegistrationWebSliceConfig;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.ContextConfiguration;
-import org.springframework.web.server.ResponseStatusException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -62,7 +61,7 @@ class StorefrontControllerTest {
     @Test
     void unpublishedStorefrontReturnsNotFound() throws Exception {
         when(service.publicStorefront("missing"))
-                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Storefront not found"));
+                .thenThrow(new StorefrontNotFoundException());
         mvc.perform(get("/api/public/storefronts/missing")).andExpect(status().isNotFound());
     }
 

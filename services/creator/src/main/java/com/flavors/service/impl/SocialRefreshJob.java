@@ -23,10 +23,11 @@ import org.springframework.stereotype.Component;
  * ('Needs reconnection', last figures kept), lives in {@link SocialAccountService#refresh(long)}.
  *
  * <p>The time is {@code FLAVORS_SOCIAL_REFRESH_CRON} (default 03:00) in {@code FLAVORS_SOCIAL_REFRESH_ZONE}
- * (default Asia/Beirut); {@code FLAVORS_SOCIAL_REFRESH_ENABLED=false} turns the job off.
+ * (default Asia/Beirut); the job is OFF unless {@code FLAVORS_SOCIAL_REFRESH_ENABLED=true} (also when the
+ * property is absent). It is enabled on creator in the cutover release, the one that ships without the monolith job.
  */
 @Component
-@ConditionalOnProperty(name = "flavors.social.refresh-enabled", havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(name = "flavors.social.refresh-enabled", havingValue = "true", matchIfMissing = false)
 public class SocialRefreshJob {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SocialRefreshJob.class);

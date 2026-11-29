@@ -7,6 +7,7 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.server.ResponseStatusException;
 
 @RestControllerAdvice
 public class CreatorExceptionHandler {
@@ -31,6 +32,20 @@ public class CreatorExceptionHandler {
     @ExceptionHandler(CreatorNotFoundException.class)
     ProblemDetail creatorNotFound(CreatorNotFoundException exception) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, exception.getMessage());
+    }
+
+    @ExceptionHandler(StorefrontNotFoundException.class)
+    ProblemDetail storefrontNotFound(StorefrontNotFoundException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, exception.getMessage());
+    }
+
+    /**
+     * Without this, a {@code ResponseStatusException} (e.g. the 503 from the offer client) is forwarded to {@code /error},
+     * which the security chain does not permit, so an anonymous caller of a public endpoint would see 401.
+     */
+    @ExceptionHandler(ResponseStatusException.class)
+    ProblemDetail responseStatus(ResponseStatusException exception) {
+        return ProblemDetail.forStatusAndDetail(exception.getStatusCode(), exception.getReason());
     }
 
     @ExceptionHandler(ReviewNotAllowedException.class)
