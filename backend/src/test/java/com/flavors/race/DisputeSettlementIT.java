@@ -8,8 +8,12 @@ import com.flavors.campaign.dto.CancelCampaignResponse;
 import com.flavors.campaign.dto.DisputeEvidenceRequest;
 import com.flavors.campaign.dto.DisputeResponse;
 import com.flavors.campaign.dto.ProofReviewRequest;
+import com.flavors.campaign.entity.Campaign.MoneyOutcome;
+import com.flavors.campaign.enums.DisputeStatus;
 import com.flavors.campaign.enums.ProofReviewDecision;
 import com.flavors.campaign.service.AdminCampaignService;
+import com.flavors.campaign.service.AdminPaymentMonitoringService;
+import com.flavors.campaign.service.AdminPaymentMonitoringService.Status;
 import com.flavors.campaign.service.CampaignCancellationService;
 import com.flavors.campaign.service.CampaignCancellationService.Side;
 import com.flavors.campaign.service.DisputeService;
@@ -23,6 +27,7 @@ import com.flavors.exception.DisputeNotFoundException;
 import com.flavors.exception.ValidationFailedException;
 import com.flavors.payment.service.EscrowPayoutService;
 import com.flavors.payment.service.EscrowSettlementService;
+import com.flavors.payment.api.PayoutStatus;
 import com.flavors.platform.messaging.testing.InProcessBus;
 import com.flavors.platform.outbox.OutboxWriter;
 import com.flavors.proof.TestProofSubmitter;
@@ -77,6 +82,7 @@ class DisputeSettlementIT {
     @Autowired OutboxWriter outbox;
     @Autowired JdbcTemplate jdbc;
     @Autowired TransactionTemplate tx;
+    @Autowired AdminPaymentMonitoringService monitoring;
 
     @BeforeEach
     void settle() {
@@ -96,6 +102,9 @@ class DisputeSettlementIT {
         assertThat(campaignStatus(f)).isEqualTo("DISPUTED");
         assertThat(escrowStatus(f)).isEqualTo("FROZEN");
         assertThat(jdbc.queryForObject("SELECT status FROM dispute WHERE id = ?", String.class, dispute)).isEqualTo("OPEN");
+        var openPayment = monitoring.get(f.campaign(), 0, 20).payment();
+        assertThat(openPayment.disputeStatus()).isEqualTo(DisputeStatus.OPEN);
+        assertThat(openPayment.paymentStatus()).isEqualTo(Status.FROZEN); // TC-F23.1.3, through the real freeze
 
         // FR-F8.3: both sides add evidence (text and links).
         disputes.addEvidence(DisputeService.Side.BRAND, f.brand(), f.campaign(),
@@ -117,6 +126,11 @@ class DisputeSettlementIT {
         assertThat(decided.settlement()).isEqualTo(new DisputeResponse.Settlement(12_000, 1_800, 10_200, 8_000));
         assertThat(escrowStatus(f)).isEqualTo("FROZEN");
         assertThat(campaignStatus(f)).isEqualTo("DISPUTED");
+        var decidedPayment = monitoring.get(f.campaign(), 0, 20).payment();
+        assertThat(decidedPayment.disputeStatus()).isEqualTo(DisputeStatus.DECIDED);
+        assertThat(decidedPayment.paymentStatus()).isEqualTo(Status.SETTLEMENT_PENDING);
+        assertThat(decidedPayment.moneyOutcome()).isNull();
+        assertThat(decidedPayment.escrow().settlement()).isNull();
 
         // Payment executes: one release operation of the share, one refund of the rest. Still frozen: no money yet.
         bus.drain();
@@ -130,6 +144,10 @@ class DisputeSettlementIT {
                 + "WHERE escrow_id = ?", f.escrow())).containsEntry("amount_cents", 8_000L)
                 .containsEntry("reason", "DISPUTE_REMAINDER").containsEntry("status", "AUTHORIZED");
         assertThat(escrowStatus(f)).isEqualTo("FROZEN");
+        var authorizedPayment = monitoring.get(f.campaign(), 0, 20).payment();
+        assertThat(authorizedPayment.escrow().payoutStatus()).isEqualTo(PayoutStatus.AUTHORIZED);
+        assertThat(authorizedPayment.escrow().refunds().authorizedCents()).isEqualTo(8_000);
+        assertThat(authorizedPayment.escrow().settlement().settledAt()).isNull();
 
         // The creator's share goes out (the pre-dispatch check asks campaign, which says DISPUTE_DECISION, 60%).
         assertThat(payout(f)).isTrue();
@@ -137,6 +155,10 @@ class DisputeSettlementIT {
         bus.drain();
         assertThat(campaignStatus(f)).as("campaign completes only when the whole decision is executed")
                 .isEqualTo("DISPUTED");
+        var partialPayment = monitoring.get(f.campaign(), 0, 20).payment();
+        assertThat(partialPayment.settlementPending()).isTrue();
+        assertThat(partialPayment.escrow().paidOutCents()).isEqualTo(10_200);
+        assertThat(partialPayment.escrow().refundedCents()).isZero();
 
         // The remainder goes back to the brand; the last half to confirm settles the escrow, once.
         assertThat(refund(f)).isTrue();
@@ -149,6 +171,14 @@ class DisputeSettlementIT {
         assertThat(campaignStatus(f)).isEqualTo("COMPLETED");
         assertThat(jdbc.queryForObject("SELECT money_outcome FROM campaign WHERE id = ?", String.class, f.campaign()))
                 .isEqualTo("SPLIT");
+        var splitPayment = monitoring.get(f.campaign(), 0, 20).payment();
+        assertThat(splitPayment.paymentStatus()).isEqualTo(Status.SPLIT);
+        assertThat(splitPayment.moneyOutcome()).isEqualTo(MoneyOutcome.SPLIT);
+        assertThat(splitPayment.settlementPending()).isFalse();
+        assertThat(splitPayment.escrow().amountCents()).isEqualTo(ESCROW_CENTS);
+        assertThat(splitPayment.escrow().paidOutCents()).isEqualTo(10_200);
+        assertThat(splitPayment.escrow().refundedCents()).isEqualTo(8_000);
+        assertThat(splitPayment.escrow().refunds().confirmedCount()).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT settled_at IS NOT NULL FROM dispute WHERE id = ?", Boolean.class, dispute))
                 .isTrue();
         assertThat(audits("DISPUTE_OPENED", dispute)).isEqualTo(1);
@@ -321,6 +351,7 @@ class DisputeSettlementIT {
         assertThat(campaignStatus(f)).isEqualTo("COMPLETED");
         assertThat(jdbc.queryForObject("SELECT money_outcome FROM campaign WHERE id = ?", String.class, f.campaign()))
                 .isEqualTo("REFUNDED");
+        assertThat(monitoring.get(f.campaign(), 0, 20).payment().paymentStatus()).isEqualTo(Status.REFUNDED);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM payment_transaction WHERE escrow_id = ? AND type = 'REFUND' "
                 + "AND status = 'SUCCEEDED' AND amount_cents = 20000", Integer.class, f.escrow())).isEqualTo(1);
     }

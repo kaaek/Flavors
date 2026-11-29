@@ -7,6 +7,8 @@ import com.flavors.TestcontainersConfiguration;
 import com.flavors.campaign.dto.CancelCampaignResponse;
 import com.flavors.campaign.dto.CancellationOptionsResponse;
 import com.flavors.campaign.dto.PostingExtensionResponse;
+import com.flavors.campaign.entity.Campaign.MoneyOutcome;
+import com.flavors.campaign.service.AdminPaymentMonitoringService;
 import com.flavors.campaign.service.CampaignCancellationService;
 import com.flavors.campaign.service.CampaignCancellationService.Side;
 import com.flavors.contracts.commands.v1.RefundEscrowV1;
@@ -45,6 +47,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 class CampaignCancellationServiceIT {
 
     @Autowired CampaignCancellationService cancellations;
+    @Autowired AdminPaymentMonitoringService monitoring;
     @Autowired JdbcTemplate jdbc;
     @Autowired TransactionTemplate tx;
     @Autowired OutboxWriter outbox;
@@ -148,8 +151,16 @@ class CampaignCancellationServiceIT {
         assertThat(notifications("CAMPAIGN_CANCELLED", f)).isEqualTo(2);
         // The refund has not been confirmed yet: the outcome is not final.
         assertThat(moneyOutcome(f)).isNull();
+        var pendingPayment = monitoring.get(f.campaign(), 0, 20).payment();
+        assertThat(pendingPayment.paymentStatus()).isEqualTo(AdminPaymentMonitoringService.Status.REFUND_PENDING);
+        assertThat(pendingPayment.moneyOutcome()).isNull();
+        assertThat(pendingPayment.escrow().refunds().authorizedCount()).isZero();
 
         assertRefundAndReplay(f, "CANCELLED_BEFORE_WORK");
+        var confirmedPayment = monitoring.get(f.campaign(), 0, 20).payment();
+        assertThat(confirmedPayment.moneyOutcome()).isEqualTo(MoneyOutcome.REFUNDED);
+        assertThat(confirmedPayment.paymentStatus()).isEqualTo(AdminPaymentMonitoringService.Status.REFUNDED);
+        assertThat(confirmedPayment.refundPending()).isFalse();
     }
 
     @Test

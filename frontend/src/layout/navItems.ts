@@ -35,6 +35,7 @@ export const navItems: Record<Role, NavItem[]> = {
     { label: 'Approvals', to: '/admin/creators', badge: 'pendingCreators' },
     { label: 'Disputes', to: '/admin/disputes' },
     { label: 'Campaigns', to: '/admin/campaigns' },
+    { label: 'Payments', to: '/admin/payments' },
   ],
 }
 

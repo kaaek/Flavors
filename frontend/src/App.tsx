@@ -17,6 +17,7 @@ import { CampaignDetailPage } from './brand/CampaignDetailPage'
 import { CampaignFormPage } from './brand/CampaignFormPage'
 import { CampaignListPage } from './brand/CampaignListPage'
 import { CreatorSearchPage } from './brand/CreatorSearchPage'
+import { AdminPaymentMonitoringPage } from './admin/AdminPaymentMonitoringPage'
 import { CreatorPortfolioPage } from './brand/CreatorPortfolioPage'
 import { OfferPage } from './brand/OfferPage'
 import { BrandSearchPage } from './creator/BrandSearchPage'
@@ -97,6 +98,7 @@ export function AppRoutes() {
         <Route path="/admin/disputes/:id" element={<DisputeReviewPage />} />
         <Route path="/admin/campaigns" element={<AdminCampaignPage />} />
         <Route path="/admin/*" element={<NotFoundPage />} />
+        <Route path="/admin/payments" element={<AdminPaymentMonitoringPage />} />
       </Route>
 
       <Route

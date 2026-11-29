@@ -97,12 +97,36 @@ transaction. Everything that changes money travels as a message (§2.4).
 | Method | Used by |
 |---|---|
 | `escrowStatus(campaignId)` | campaign responses (the escrow chip) |
-| `payoutStatus(campaignId)` | not used yet; reserved for EEC-53 / EEC-58 |
+| `payoutStatus(campaignId)` | single-campaign payout lookup, while EEC-58 uses the batched `PaymentMonitoring` interface |
 
 The commands it used to carry (`closePaymentWindow`, `authorizeApprovedRelease`, `authorizeOverdueRelease`,
 `freezeEscrowForRejection`, `recoverApprovedReleases`) are gone: they are `ClosePaymentWindow`, `AuthorizeRelease` and
 `FreezeEscrow` in `libs/contracts` (§2.4). The one-time recovery of legacy approvals became SQL in migration V15 and the replay
 of an approval (see `ProofReviewServiceImpl`).
+
+#### `payment.api.PaymentMonitoring` (EEC-58)
+
+The admin controller and list composition live in `campaign` and require `ROLE_ADMIN_MFA`. Campaign owns the campaign
+status, agreed price, confirmed money outcome, and the cancellation and dispute decisions. Payment owns escrow, charge
+attempts, payout and refund operations, dispute settlement execution, and transaction history. Campaign reads these
+through `PaymentMonitoring`. Its implementation queries payment tables only. Campaign may use the existing
+`BrandRepository` and the read-only `CreatorProfileRepository` to resolve the displayed names by user ID in two batched
+`findAllById` calls.
+
+For list and detail, a campaign qualifies when it has an escrow record or is in `AWAITING_PAYMENT`. The list takes the
+union of the two ID sources in descending order, merging keyset windows of up to 100 IDs and removing overlaps.
+Unfiltered totals use the payment escrow count plus awaiting-payment campaigns that have no escrow. Only the selected
+unfiltered page is hydrated with payment and campaign facts. Filtered requests compare the relevant facts in bounded
+windows across the candidate set before applying the page offset. Filters such as `HELD` and `PAYOUT_PENDING` match
+their own lifecycle fields, so one row can match both. Exact totals for these filters require scanning the candidate
+projections, while results and memory stay bounded. Names are loaded only for the returned rows. Transaction
+history is queried only for a selected escrow, with independent pagination ordered by transaction ID descending.
+
+The backend route uses a single read-only, repeatable-read transaction for the campaign and payment reads
+in the backend. It takes no write locks. Payment reads use scalar projections and aggregate refund operations in the
+database to retain multiple refunds for one escrow. The route sends no commands and executes no payments. Once the
+payment data is served exclusively by the extracted payment service, the money-flow design calls for a payment-owned
+campaign replica to make cross-domain filters local to that read model.
 
 ### 2.2 `campaign.api.CampaignFacade` (used by payment and proof)
 
@@ -214,7 +238,7 @@ P3. `RestProofFacade` is the only class that talks to the proof service.
 | Story | Package | Notes |
 |---|---|---|
 | EEC-53 track payments | `payment` | read side on `PaymentService` / a new controller; `PaymentFacade.payoutStatus` is there for the campaign side |
-| EEC-58 monitor payments | `payment` | admin views over `payment` tables; keep reads inside the package |
+| EEC-58 monitor payments | `campaign` + `payment.api.PaymentMonitoring` | campaign composes the admin view from batched domain reads, and payment serves payment facts and history |
 | EEC-100 Whish replacement (the demo gateway is already in `payment/provider`) | `payment/provider` | implement `PaymentProvider`; select it in `payment/config/PaymentConfig` or by a `flavors.whish.mode` condition |
 | EEC-54 disputes | `campaign` | the dispute and its decision live in campaign; the money effect is the `SettleDispute` command (record in `libs/contracts`, section 3.2 of the design), executed by `EscrowCommandService`, which today answers it with `payment.command-rejected`. A rejection already freezes the escrow with `FreezeEscrow`, whose `disputeId` is null until disputes exist |
 | EEC-55 cancellation | `campaign` | the cancel decision in campaign, under its lock, then the `RefundEscrow` command (contract record exists, design S6); campaign must also refuse the transition from an authorized release (`Campaign.isReleaseAuthorized`) |
@@ -255,7 +279,6 @@ allow-list without a reason that also goes in this page.
 - `docs/Architecture.md` still names classes by their old paths (`service/impl/PaymentServiceImpl`, `entity/Campaign`,
   and so on). A sweep to the new packages was left out on purpose.
 - `PaymentFacade.recoverApprovedReleases` has no caller (it had none before either); decide in P2 whether it stays.
-- `PaymentFacade.payoutStatus` is unused until EEC-53 / EEC-58.
 - Proof review (`campaign`) and the review-to-release step still share one transaction across the `PaymentFacade` call.
   That is deliberate until the outbox exists (P2b).
 - **Interim partial saga (P2a):** the proof service's final submit commits `SUBMITTED` and then calls campaign
