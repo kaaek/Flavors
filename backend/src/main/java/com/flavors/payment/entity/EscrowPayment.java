@@ -56,6 +56,10 @@ public class EscrowPayment {
 
     private Instant releasedAt;
 
+    /** The highest campaign version whose command was applied (V15); older or equal commands are stale (design section 2). */
+    @Column(nullable = false)
+    private long lastCampaignVersion;
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -121,6 +125,25 @@ public class EscrowPayment {
         feeCents = fee;
         creatorNetCents = net;
         status = EscrowStatus.RELEASED;
+    }
+
+    /**
+     * Commands are level-triggered and versioned: one is applied only when its campaign version is higher than the last
+     * applied. Returns false for a stale one (the caller acks and drops it).
+     */
+    public boolean isStale(long campaignVersion) {
+        return campaignVersion <= lastCampaignVersion;
+    }
+
+    /** Remembers the version of a command that was applied or deliberately rejected. */
+    public void acceptCampaignVersion(long campaignVersion) {
+        if (campaignVersion > lastCampaignVersion) {
+            lastCampaignVersion = campaignVersion;
+        }
+    }
+
+    public long getLastCampaignVersion() {
+        return lastCampaignVersion;
     }
 
     public Long getId() {

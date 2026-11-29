@@ -5,7 +5,7 @@ import com.flavors.campaign.entity.Campaign;
 import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.campaign.service.PaymentWindowService;
 import com.flavors.entity.Notification;
-import com.flavors.payment.api.PaymentFacade;
+import com.flavors.campaign.messaging.CampaignOutbox;
 import com.flavors.repository.NotificationRepository;
 import com.flavors.service.AuditLogger;
 import java.time.Clock;
@@ -22,24 +22,24 @@ public class PaymentWindowServiceImpl implements PaymentWindowService {
     private static final Logger LOGGER = LoggerFactory.getLogger(PaymentWindowServiceImpl.class);
 
     private final CampaignRepository campaigns;
-    private final PaymentFacade payments;
+    private final CampaignOutbox outbox;
     private final NotificationRepository notifications;
     private final AuditLogger auditLogger;
     private final TransactionOperations tx;
     private final Clock clock;
 
     @Autowired
-    public PaymentWindowServiceImpl(CampaignRepository campaigns, PaymentFacade payments,
+    public PaymentWindowServiceImpl(CampaignRepository campaigns, CampaignOutbox outbox,
                                     NotificationRepository notifications, AuditLogger auditLogger,
                                     TransactionOperations tx) {
-        this(campaigns, payments, notifications, auditLogger, tx, Clock.systemUTC());
+        this(campaigns, outbox, notifications, auditLogger, tx, Clock.systemUTC());
     }
 
-    PaymentWindowServiceImpl(CampaignRepository campaigns, PaymentFacade payments,
+    PaymentWindowServiceImpl(CampaignRepository campaigns, CampaignOutbox outbox,
                              NotificationRepository notifications, AuditLogger auditLogger,
                              TransactionOperations tx, Clock clock) {
         this.campaigns = campaigns;
-        this.payments = payments;
+        this.outbox = outbox;
         this.notifications = notifications;
         this.auditLogger = auditLogger;
         this.tx = tx;
@@ -70,12 +70,11 @@ public class PaymentWindowServiceImpl implements PaymentWindowService {
                 || campaign.getPaymentDeadline() == null || campaign.getPaymentDeadline().isAfter(now)) {
             return false;
         }
-        // Payment closes its unfinished attempts, unless money is already held or on its way out: then nothing expires.
-        if (!payments.closePaymentWindow(campaignId)) {
-            return false;
-        }
+        // Campaign decides under its lock (saga S1b): a charge that is paid after this is refused at activation, so exactly
+        // one of {activation, expiry} wins. Payment is told to close its unfinished attempts.
         campaign.expirePayment(now);
         auditLogger.record("PAYMENT_WINDOW_EXPIRED", "campaign", campaignId);
+        outbox.closePaymentWindow(campaign, "TIMER_B");
 
         String message = "Campaign " + campaign.getName()
                 + " expired: the payment was not made within 3 days. Nothing was charged.";

@@ -28,10 +28,9 @@ public interface EscrowReleaseOperationRepository
      * regardless of how many queries have already been attempted.
      */
     @Query("""
-            select o.id from EscrowReleaseOperation o, EscrowPayment e, Campaign c
-            where o.escrowId = e.id and e.campaignId = c.id
+            select o.id from EscrowReleaseOperation o, EscrowPayment e
+            where o.escrowId = e.id
               and e.status = com.flavors.payment.api.EscrowStatus.HELD
-              and c.status = com.flavors.campaign.api.CampaignStatus.PROOF_SUBMITTED
               and (
                   o.status in (
                       com.flavors.payment.api.PayoutStatus.AUTHORIZED,
@@ -52,8 +51,8 @@ public interface EscrowReleaseOperationRepository
             Pageable pageable);
 
     /**
-     * Lock the operation after locking its campaign.
-     * Shared lock order: campaign -> operation.
+     * Lock the operation after locking its escrow.
+     * Payment's lock order: escrow, then operation, then payment transaction (EEC-95 P2b).
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""

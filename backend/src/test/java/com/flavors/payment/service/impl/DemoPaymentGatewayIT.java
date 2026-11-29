@@ -24,6 +24,7 @@ import java.net.URI;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
+import com.flavors.platform.messaging.testing.InProcessBus;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -41,6 +42,7 @@ import org.springframework.test.web.servlet.MockMvc;
 class DemoPaymentGatewayIT {
 
     @Autowired PaymentService payments;
+    @Autowired InProcessBus bus;
     @Autowired PaymentWindowService paymentWindows;
     @Autowired DemoPaymentProvider provider;
     @Autowired ProofReviewService reviews;
@@ -66,10 +68,12 @@ class DemoPaymentGatewayIT {
                 """, Long.class, campaign.id());
         reviews.review(campaign.brand(), campaign.id(), submission,
                 new ProofReviewRequest(ProofReviewDecision.APPROVED, null));
+        bus.drain(); // payment executes campaign's AuthorizeRelease command
         var escrow = escrows.findByCampaignId(campaign.id()).orElseThrow();
         long operation = releases.findByEscrowId(escrow.getId()).orElseThrow().getId();
 
         assertThat(payouts.processOperation(operation)).isTrue();
+        bus.drain(); // payment.payout-confirmed completes the campaign
         assertThat(escrows.findByCampaignId(campaign.id()).orElseThrow().getStatus()).isEqualTo(EscrowStatus.RELEASED);
         assertThat(campaignStatus(campaign)).isEqualTo("COMPLETED");
     }

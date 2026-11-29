@@ -227,6 +227,29 @@ class MessagingIT {
         await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertThat(probe.pings).contains("later"));
     }
 
+    @Test // T28 (a shortened outage): the outbox backlog drains in order after the broker is back, with no loss
+    void anOutageOfTheBrokerLeavesTheBacklogInTheOutboxAndItDrainsInOrderAfterwards() {
+        var docker = RABBIT.getDockerClient();
+        docker.pauseContainerCmd(RABBIT.getContainerId()).exec();
+        try {
+            for (int i = 0; i < 5; i++) {
+                ping("outage-" + i, null);
+            }
+            org.awaitility.Awaitility.await().pollDelay(Duration.ofSeconds(3)).atMost(Duration.ofSeconds(10)).untilAsserted(
+                    () -> assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox WHERE published_at IS NULL "
+                            + "AND payload->>'note' LIKE 'outage-%'", Integer.class)).isEqualTo(5));
+            assertThat(probe.pings).noneMatch(note -> note.startsWith("outage-"));
+        } finally {
+            docker.unpauseContainerCmd(RABBIT.getContainerId()).exec();
+        }
+
+        await().atMost(Duration.ofSeconds(60)).untilAsserted(() -> assertThat(probe.pings.stream()
+                .filter(note -> note.startsWith("outage-")).toList())
+                .containsExactly("outage-0", "outage-1", "outage-2", "outage-3", "outage-4"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox WHERE published_at IS NULL "
+                + "AND payload->>'note' LIKE 'outage-%'", Integer.class)).isZero();
+    }
+
     @Test
     void aMessageThatKeepsFailingEndsInTheDeadLetterQueue() {
         probe.failuresLeft.set(Integer.MAX_VALUE);

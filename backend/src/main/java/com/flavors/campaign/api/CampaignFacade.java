@@ -7,46 +7,49 @@ import java.time.Instant;
  * (entities, repositories, services) is internal and must not be used from outside the package; the architecture test
  * enforces that.
  *
- * <p>The methods are shaped like the calls the payment and proof services will make over the network after the split
- * (docs/package-boundaries.md): small requests, answers as plain records, no entity ever crosses the line. Until then
- * they run in the caller's transaction, so a method that "locks" holds the campaign row lock until that transaction ends,
- * exactly as the direct repository call did.
+ * <p>The methods are shaped like the calls the payment and proof services make over the network after the split
+ * (docs/package-boundaries.md): small requests, answers as plain records, no entity ever crosses the line. Since
+ * EEC-95 P2b none of them takes a lock for its caller: the money flow between campaign and payment is commands and events
+ * (docs/EEC-95-money-flow-design.md), and these are only the synchronous reads and the activation decision.
  */
 public interface CampaignFacade {
 
     // ---- payment: paying for a campaign (UC-F7.1) -------------------------------------------------------------
+    // Since EEC-95 P2b no call here holds a campaign lock for the caller: payment and campaign no longer share a
+    // transaction. Reads are plain reads, and the one write, activation, is decided by campaign in its own transaction.
+    // Over the network these become InternalCampaignsV1 (payability, activation, release-authorization).
 
     /**
-     * Locks the campaign row of this brand and checks it can be paid now: AWAITING_PAYMENT and inside the payment
-     * window. Starting a payment attempt.
+     * May this brand pay for the campaign now? A plain read; the answer can be stale by the time the charge is paid.
      *
-     * @throws com.flavors.exception.CampaignNotFoundException      if the campaign is not this brand's
-     * @throws com.flavors.exception.CampaignResponseStateException if it can't be paid now
+     * @throws com.flavors.exception.CampaignNotFoundException if the campaign is not this brand's
      */
-    PayableCampaign lockPayableCampaign(long brandId, long campaignId, Instant now);
+    CampaignPayability payability(long brandId, long campaignId, Instant now);
 
     /**
-     * Locks the campaign row and checks it is still AWAITING_PAYMENT inside the payment window. A replayed
-     * Idempotency-Key returns an old attempt, so this is checked again before the checkout opens.
-     *
-     * @throws com.flavors.exception.CampaignNotFoundException      if there is no such campaign
-     * @throws com.flavors.exception.CampaignResponseStateException if the window has closed
-     */
-    void assertPayableNow(long campaignId, Instant now);
-
-    /**
-     * Locks the campaign row and reads it: applying the provider's answer. The lock is what makes a late payment and
-     * Timer B take turns.
+     * The campaign's name, parties and status, for the notifications and results payment writes when it applies the
+     * provider's answer. A plain read.
      *
      * @throws com.flavors.exception.CampaignNotFoundException if there is no such campaign
      */
-    CampaignPaymentState lockForPaymentUpdate(long campaignId);
+    CampaignPaymentState paymentState(long campaignId);
 
-    /** True while the brand may still pay: Timer B has not run out. Call it after {@link #lockForPaymentUpdate}. */
-    boolean isPaymentWindowOpen(long campaignId, Instant now);
+    /**
+     * Saga S1, the decision point: this charge was paid. In its own transaction, under the campaign row lock, campaign
+     * decides: ACTIVATED (AWAITING_PAYMENT inside the window, the agreed amount, no other charge activated it), a repeat
+     * for the same charge (ALREADY_ACTIVATED), or REFUSED. Exactly one of {activation, Timer B} wins, decided at the moment
+     * it is applied. Idempotent per charge.
+     *
+     * @throws com.flavors.exception.CampaignNotFoundException if there is no such campaign
+     */
+    ActivationResult activate(long campaignId, long chargeTransactionId, long amountCents);
 
-    /** The provider confirmed the payment in time: AWAITING_PAYMENT becomes ACTIVE (FR-F7.4). Under the lock. */
-    void activate(long campaignId, Instant now);
+    /**
+     * Payment's last check before it dispatches a payout (saga S4): did campaign authorize this release? A plain read.
+     *
+     * @throws com.flavors.exception.CampaignNotFoundException if there is no such campaign
+     */
+    ReleaseAuthorizationState releaseAuthorization(long campaignId);
 
     /**
      * The campaign must be this brand's; reading its escrow.

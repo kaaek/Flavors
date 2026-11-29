@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.flavors.TestcontainersConfiguration;
 import com.flavors.contracts.events.v1.CampaignProofSubmissionAcceptedV1;
 import com.flavors.contracts.events.v1.CampaignProofSubmissionRefusedV1;
+import com.flavors.contracts.events.v1.PaymentCommandRejectedV1;
+import com.flavors.contracts.events.v1.PaymentPayoutConfirmedV1;
 import com.flavors.contracts.events.v1.ProofSubmissionSubmittedV1;
 import com.flavors.platform.messaging.testing.InProcessBus;
 import com.flavors.platform.outbox.OutboxWriter;
@@ -138,6 +140,67 @@ class CampaignEventHandlersIT {
         assertThat(events(f, CampaignProofSubmissionAcceptedV1.TYPE)).isEqualTo(1);
         assertThat(events(f, CampaignProofSubmissionRefusedV1.TYPE)).isZero();
         assertThat(bus.deadLetters()).isEmpty();
+    }
+
+    // ---- saga S4: payment.payout-confirmed completes the campaign, once (T16) --------------------------------------------
+
+    @Test
+    void aConfirmedPayoutCompletesAnAuthorizedCampaignOnceEvenWhenDeliveredTwiceOrAgainLater() {
+        Fixture f = campaign("PROOF_SUBMITTED", 0);
+        jdbc.update("UPDATE campaign SET release_authorized_at = now(), release_source = 'TIMER_C', "
+                + "release_submission_id = ?, current_submission_id = ?, current_submission_round = 1 WHERE id = ?",
+                f.submissionId(), f.submissionId(), f.campaignId());
+        long version = version(f);
+
+        confirmed(f, 11);
+        bus.drain();
+        confirmed(f, 11); // the same fact again under another message id (a second event for the same operation)
+        String firstId = jdbc.queryForObject("SELECT message_id::text FROM outbox WHERE type = ? AND "
+                + "payload->>'campaignId' = ? ORDER BY seq LIMIT 1", String.class, PaymentPayoutConfirmedV1.TYPE,
+                String.valueOf(f.campaignId()));
+        bus.redeliver(firstId); // and a redelivery of the first
+        bus.drain();
+
+        assertThat(status(f)).isEqualTo("COMPLETED");
+        assertThat(jdbc.queryForObject("SELECT money_outcome FROM campaign WHERE id = ?", String.class, f.campaignId()))
+                .isEqualTo("RELEASED");
+        assertThat(version(f)).isEqualTo(version + 1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_log WHERE action = 'CAMPAIGN_COMPLETED' "
+                + "AND entity_id = ?", Integer.class, f.campaignId())).isEqualTo(1);
+        assertThat(bus.deadLetters()).isEmpty();
+    }
+
+    @Test
+    void aConfirmedPayoutThatCampaignCannotApplyIsParkedWithAnAlertAndChangesNothing() {
+        Fixture noAuthorization = campaign("PROOF_SUBMITTED", 0);
+        Fixture cancelled = campaign("CANCELLED", 0);
+
+        confirmed(noAuthorization, 11);
+        confirmed(cancelled, 12);
+        bus.drain();
+
+        assertThat(status(noAuthorization)).isEqualTo("PROOF_SUBMITTED");
+        assertThat(status(cancelled)).isEqualTo("CANCELLED");
+        // Retried with backoff, then in the dead-letter queue where operations are alerted; the money is never undone.
+        assertThat(bus.deadLetters()).hasSize(2);
+    }
+
+    @Test
+    void aRejectedCommandIsAuditedForOperationsAndNothingIsUndone() {
+        Fixture f = campaign("PROOF_SUBMITTED", 0);
+        tx.executeWithoutResult(s -> outbox.write(PaymentCommandRejectedV1.TYPE, 1, "campaign",
+                String.valueOf(f.campaignId()), null, new PaymentCommandRejectedV1(f.campaignId(), UUID.randomUUID().toString(),
+                        "payment.cmd.authorize-release", "ESCROW_NOT_HELD:FROZEN")));
+        bus.drain();
+
+        assertThat(status(f)).isEqualTo("PROOF_SUBMITTED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_log WHERE action = 'PAYMENT_COMMAND_REJECTED' "
+                + "AND entity_id = ?", Integer.class, f.campaignId())).isEqualTo(1);
+    }
+
+    private void confirmed(Fixture f, long operationId) {
+        tx.executeWithoutResult(s -> outbox.write(PaymentPayoutConfirmedV1.TYPE, 1, "escrow_payment", "1", null,
+                new PaymentPayoutConfirmedV1(f.campaignId(), 1, operationId, "FULL_RELEASE", 3000, 17000, Instant.now())));
     }
 
     private void send(Fixture f, int round) {

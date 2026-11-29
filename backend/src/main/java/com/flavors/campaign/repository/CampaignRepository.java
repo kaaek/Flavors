@@ -55,25 +55,18 @@ public interface CampaignRepository extends JpaRepository<Campaign, Long> {
                                       @Param("now") Instant now);
 
     /**
-     * Timer C: campaigns whose latest proof is still unanswered after its deadline, oldest first. Only genuinely
-     * unanswered current submissions qualify; a correction request stops the old timer.
+     * Timer C: campaigns whose accepted proof is still unanswered after its deadline, oldest first. Campaign-local: the
+     * accepted submission is {@code current_submission_id} (saga S2), and a release authorization or any review clears the
+     * deadline, so only an unanswered proof qualifies. A snapshot only; the service re-checks everything under the lock.
      */
     @Query("""
             select c.id from Campaign c
             where c.status = com.flavors.campaign.api.CampaignStatus.PROOF_SUBMITTED
               and c.proofReviewDeadline <= :now
-              and exists (select e.id from EscrowPayment e where e.campaignId = c.id
-                          and e.status = com.flavors.payment.api.EscrowStatus.HELD
-                          and e.amountCents = c.agreedPriceCents
-                          and not exists (select o.id from EscrowReleaseOperation o where o.escrowId = e.id))
-              and not exists (select r.id from ProofReview r, ProofSubmission rejected
-                              where r.submissionId = rejected.id and rejected.campaignId = c.id
-                                and r.decision = com.flavors.campaign.enums.ProofReviewDecision.REJECTED)
-              and exists (select s.id from ProofSubmission s
-                          where s.campaignId = c.id
-                            and s.status = com.flavors.proof.enums.ProofSubmissionStatus.SUBMITTED
-                            and s.round = c.correctionRoundsUsed + 1
-                            and not exists (select r.id from ProofReview r where r.submissionId = s.id))
+              and c.releaseAuthorizedAt is null
+              and c.currentSubmissionId is not null
+              and c.currentSubmissionRound = c.correctionRoundsUsed + 1
+              and not exists (select r.id from ProofReview r where r.submissionId = c.currentSubmissionId)
             order by c.proofReviewDeadline asc, c.id asc
             """)
     List<Long> findOverdueProofCampaignIds(@Param("now") Instant now, Pageable pageable);

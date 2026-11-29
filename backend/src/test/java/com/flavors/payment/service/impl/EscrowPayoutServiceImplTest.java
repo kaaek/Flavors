@@ -24,10 +24,9 @@ class EscrowPayoutServiceImplTest {
     private static final Instant NOW = Instant.parse("2026-11-17T12:00:00Z");
     private final EscrowReleaseOperationRepository operations = mock(EscrowReleaseOperationRepository.class);
     private final PayoutProvider provider = mock(PayoutProvider.class);
-    private final EscrowPayoutServiceImpl service = spy(new EscrowPayoutServiceImpl(mock(CampaignRepository.class),
+    private final EscrowPayoutServiceImpl service = spy(new EscrowPayoutServiceImpl(mock(com.flavors.campaign.api.CampaignFacade.class),
             mock(EscrowPaymentRepository.class), operations, mock(PaymentTransactionRepository.class),
-            mock(ProofSubmissionRepository.class), mock(ProofReviewRepository.class), mock(AuditLogger.class),
-            provider, mock(TransactionOperations.class), Clock.fixed(NOW, ZoneOffset.UTC)));
+            mock(AuditLogger.class), mock(com.flavors.platform.outbox.OutboxWriter.class), provider, mock(TransactionOperations.class), Clock.fixed(NOW, ZoneOffset.UTC)));
 
     @Test
     void unavailableProviderDoesNotClaimOrModifyAuthorizations() {

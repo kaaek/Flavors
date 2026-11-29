@@ -3,7 +3,9 @@ package com.flavors.campaign.service.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -29,14 +31,15 @@ import com.flavors.exception.ValidationFailedException;
 import com.flavors.campaign.mapper.ProofReviewMapper;
 import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.campaign.repository.ProofReviewRepository;
-import com.flavors.payment.repository.EscrowPaymentRepository;
-import com.flavors.payment.repository.EscrowReleaseOperationRepository;
 import com.flavors.payment.repository.PaymentTransactionRepository;
 import com.flavors.payment.service.impl.PaymentFacadeImpl;
 import com.flavors.proof.repository.ProofSubmissionRepository;
 import com.flavors.proof.DbProofFacade;
 import com.flavors.service.AuditLogger;
-import com.flavors.payment.service.EscrowReleaseService;
+import com.flavors.campaign.messaging.CampaignOutbox;
+import com.flavors.contracts.commands.v1.AuthorizeReleaseV1;
+import com.flavors.contracts.commands.v1.FreezeEscrowV1;
+import com.flavors.platform.outbox.OutboxWriter;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -61,12 +64,11 @@ class ProofReviewServiceImplTest {
     private final ProofSubmissionRepository submissions = mock(ProofSubmissionRepository.class);
     private final ProofReviewRepository reviews = mock(ProofReviewRepository.class);
     private final AuditLogger audit = mock(AuditLogger.class);
-    private final EscrowReleaseService releases = mock(EscrowReleaseService.class);
-    private final PaymentFacadeImpl paymentFacade = new PaymentFacadeImpl(mock(EscrowPaymentRepository.class),
-            mock(EscrowReleaseOperationRepository.class), mock(PaymentTransactionRepository.class), releases);
+    private final OutboxWriter writer = mock(OutboxWriter.class);
+    private final CampaignOutbox outbox = new CampaignOutbox(writer);
     private final List<ProofReview> saved = new ArrayList<>();
     private final ProofReviewServiceImpl service = new ProofReviewServiceImpl(campaigns, new DbProofFacade(submissions), reviews,
-            new ProofReviewMapper(), audit, paymentFacade, Clock.fixed(NOW, ZoneOffset.UTC));
+            new ProofReviewMapper(), audit, outbox, Clock.fixed(NOW, ZoneOffset.UTC));
     private Campaign campaign;
     private ProofSubmission submission;
 
@@ -79,6 +81,7 @@ class ProofReviewServiceImplTest {
         field(campaign, "status", CampaignStatus.PROOF_SUBMITTED);
         field(campaign, "proofReviewDeadline", NOW.plusSeconds(60));
         submission = submitted(5, 42, 1);
+        field(campaign, "agreedPriceCents", 0L);
         when(campaigns.findByIdAndBrandIdForUpdate(42L, 9L)).thenReturn(Optional.of(campaign));
         when(campaigns.findById(42L)).thenReturn(Optional.of(campaign));
         when(submissions.findById(5L)).thenReturn(Optional.of(submission));
@@ -107,7 +110,12 @@ class ProofReviewServiceImplTest {
         assertThat(campaign.getProofReviewDeadline()).isNull();
         verify(audit).record("PROOF_APPROVED", "proof_review", 100L,
                 java.util.Map.of("campaignId", 42L, "submissionId", 5L, "round", 1));
-        verify(releases).authorizeApproved(42, 5, 100);
+        // Campaign decided: the release is authorized (irrevocably) and payment is commanded, in this transaction.
+        assertThat(campaign.isReleaseAuthorized()).isTrue();
+        assertThat(campaign.getReleaseReviewId()).isEqualTo(100L);
+        assertThat(campaign.getReleaseSubmissionId()).isEqualTo(5L);
+        verify(writer).writeOnce(any(), eq(AuthorizeReleaseV1.TYPE), eq(1), eq("campaign"), eq("42"), eq(1L),
+                eq(new AuthorizeReleaseV1(42L, 5L, 100L, "APPROVAL", 0, NOW, 1)));
     }
 
     @Test
@@ -176,7 +184,9 @@ class ProofReviewServiceImplTest {
         assertThat(result.requiredFollowUp()).isEqualTo(ProofReviewFollowUp.FREEZE_PAYMENT_AND_OPEN_DISPUTE);
         assertThat(campaign.getStatus()).isEqualTo(CampaignStatus.PROOF_SUBMITTED);
         assertThat(campaign.getProofReviewDeadline()).isNull();
-        verify(releases).freezeForRejection(42, 5, 100);
+        assertThat(campaign.isReleaseAuthorized()).isFalse();
+        verify(writer).writeOnce(any(), eq(FreezeEscrowV1.TYPE), eq(1), eq("campaign"), eq("42"), eq(1L),
+                eq(new FreezeEscrowV1(42L, "REJECTION", null, 100L, 1)));
     }
 
     @ParameterizedTest
@@ -190,12 +200,11 @@ class ProofReviewServiceImplTest {
         assertThat(campaign.getCorrectionRoundsUsed())
                 .isEqualTo(decision == ProofReviewDecision.CORRECTIONS_REQUESTED ? 1 : 0);
         verify(reviews, times(1)).saveAndFlush(any());
-        verify(audit, times(1)).record(any(), any(), any(), any());
-        if (decision == ProofReviewDecision.REJECTED) {
-            verify(releases, times(2)).freezeForRejection(42, 5, 100);
-        } else {
-            verify(releases, never()).freezeForRejection(anyLong(), anyLong(), anyLong());
-        }
+        // The decision's audit row, plus one for the release authorization of an approval; the retry adds none.
+        verify(audit, times(decision == ProofReviewDecision.APPROVED ? 2 : 1)).record(any(), any(), any(), any());
+        // A retry writes no second command: the first one was written in the decision's own transaction.
+        verify(writer, times(decision == ProofReviewDecision.APPROVED || decision == ProofReviewDecision.REJECTED ? 1 : 0))
+                .writeOnce(any(), any(), anyInt(), any(), any(), any(), any());
     }
 
     @Test
@@ -224,7 +233,7 @@ class ProofReviewServiceImplTest {
     void decisionAndCampaignUpdateUsePostgresMicrosecondPrecision() {
         Clock preciseClock = Clock.fixed(Instant.parse("2026-11-07T08:00:00.123456789Z"), ZoneOffset.UTC);
         var preciseService = new ProofReviewServiceImpl(campaigns, new DbProofFacade(submissions), reviews,
-                new ProofReviewMapper(), audit, paymentFacade, preciseClock);
+                new ProofReviewMapper(), audit, outbox, preciseClock);
 
         var result = preciseService.review(9, 42, 5, request(ProofReviewDecision.APPROVED, null));
 
@@ -365,6 +374,92 @@ class ProofReviewServiceImplTest {
 
         assertThat(campaign.getProofReviewDeadline()).isEqualTo(resubmitted.plus(Duration.ofDays(5)));
         assertThat(campaign.getStatus()).isEqualTo(CampaignStatus.PROOF_SUBMITTED);
+    }
+
+    // ---- Timer C (saga S3, trigger B): campaign decides alone, under its lock ----------------------------------------------
+
+    private void overdue() {
+        field(campaign, "currentSubmissionId", 5L);
+        field(campaign, "currentSubmissionRound", (short) 1);
+        field(campaign, "proofReviewDeadline", NOW);          // the deadline is this very instant
+        when(campaigns.findByIdForUpdate(42L)).thenReturn(Optional.of(campaign));
+    }
+
+    @Test
+    void exactDeadlineAuthorizesTheReleaseOnceWithoutABrandReviewAndCommandsPayment() {
+        overdue();
+
+        assertThat(service.authorizeOverdue(42L)).isTrue();
+
+        assertThat(saved).isEmpty(); // Timer C writes no review row
+        assertThat(campaign.getProofReviewDeadline()).isNull();
+        assertThat(campaign.isReleaseAuthorized()).isTrue();
+        assertThat(campaign.getReleaseSource()).isEqualTo(Campaign.ReleaseSource.TIMER_C);
+        assertThat(campaign.getReleaseReviewId()).isNull();
+        verify(writer).writeOnce(any(), eq(AuthorizeReleaseV1.TYPE), eq(1), eq("campaign"), eq("42"), eq(1L),
+                eq(new AuthorizeReleaseV1(42L, 5L, null, "TIMER_C", 0, NOW, 1)));
+        verify(audit).record(eq("ESCROW_RELEASE_AUTHORIZATION_REQUESTED"), eq("campaign"), eq(42L), any());
+        assertThat(service.authorizeOverdue(42L)).isFalse(); // authorized already: a second run changes nothing
+    }
+
+    @Test
+    void aMissingFutureOrClearedDeadlineCannotAuthorize() {
+        overdue();
+        field(campaign, "proofReviewDeadline", NOW.plusMillis(1));
+        assertThat(service.authorizeOverdue(42L)).isFalse();
+        field(campaign, "proofReviewDeadline", null);
+        assertThat(service.authorizeOverdue(42L)).isFalse();
+        assertThat(campaign.isReleaseAuthorized()).isFalse();
+        verifyNoInteractions(writer);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = CampaignStatus.class, names = {"ACTIVE", "CORRECTIONS_REQUESTED", "DISPUTED", "COMPLETED",
+            "CANCELLED", "REMOVED"})
+    void onlyACampaignAwaitingProofReviewCanAuthorizeAtTheDeadline(CampaignStatus status) {
+        overdue();
+        field(campaign, "status", status);
+
+        assertThat(service.authorizeOverdue(42L)).isFalse();
+        verifyNoInteractions(writer);
+    }
+
+    @ParameterizedTest
+    @EnumSource(ProofReviewDecision.class)
+    void anyBrandDecisionOnTheCurrentProofPreventsAutomaticAuthorization(ProofReviewDecision decision) {
+        overdue();
+        saved.add(new ProofReview(5L, decision, decision == ProofReviewDecision.REJECTED ? "No" : null, 9L, NOW));
+
+        assertThat(service.authorizeOverdue(42L)).isFalse();
+        verifyNoInteractions(writer);
+    }
+
+    @Test
+    void aHistoricalRejectionAnOldRoundOrNoAcceptedProofCannotAuthorize() {
+        overdue();
+        saved.add(new ProofReview(4L, ProofReviewDecision.REJECTED, "Old", 9L, NOW.minusSeconds(60)));
+        assertThat(service.authorizeOverdue(42L)).isFalse();
+        saved.clear();
+
+        field(campaign, "currentSubmissionRound", (short) 2); // not the open round
+        assertThat(service.authorizeOverdue(42L)).isFalse();
+        field(campaign, "currentSubmissionRound", (short) 1);
+
+        field(campaign, "currentSubmissionId", null);        // campaign never accepted a proof
+        assertThat(service.authorizeOverdue(42L)).isFalse();
+        verifyNoInteractions(writer);
+    }
+
+    @Test
+    void aPriorCorrectionDoesNotBlockAFreshUnansweredExpiredRound() {
+        overdue();
+        field(campaign, "correctionRoundsUsed", (short) 1);
+        field(campaign, "currentSubmissionId", 6L);
+        field(campaign, "currentSubmissionRound", (short) 2);
+        saved.add(new ProofReview(5L, ProofReviewDecision.CORRECTIONS_REQUESTED, "Fix", 9L, NOW.minusSeconds(60)));
+
+        assertThat(service.authorizeOverdue(42L)).isTrue();
+        assertThat(campaign.getReleaseSubmissionId()).isEqualTo(6L);
     }
 
     private void round(int round) {

@@ -61,8 +61,9 @@ public final class InternalCampaignsV1 {
      * @param source      {@code APPROVAL} or {@code TIMER_C} (null when not authorized)
      * @param submissionId the proof submission the release is for
      * @param reviewId    the approving review (null for TIMER_C)
+     * @param creatorId   who the money is paid to (payment derives the payout destination from it)
      */
     public record ReleaseAuthorization(boolean authorized, String source, Long submissionId, Long reviewId,
-                                       long agreedPriceCents, long campaignVersion) {
+                                       Long creatorId, long agreedPriceCents, long campaignVersion) {
     }
 }

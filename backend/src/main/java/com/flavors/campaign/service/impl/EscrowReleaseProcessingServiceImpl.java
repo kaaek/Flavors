@@ -1,7 +1,6 @@
 package com.flavors.campaign.service.impl;
 
 import com.flavors.campaign.service.EscrowReleaseProcessingService;
-import com.flavors.payment.api.PaymentFacade;
 import com.flavors.campaign.service.ProofReviewService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -13,11 +12,9 @@ import org.springframework.transaction.annotation.Transactional;
 public class EscrowReleaseProcessingServiceImpl implements EscrowReleaseProcessingService {
     private static final Logger LOGGER = LoggerFactory.getLogger(EscrowReleaseProcessingServiceImpl.class);
     private final ProofReviewService reviews;
-    private final PaymentFacade releases;
 
-    public EscrowReleaseProcessingServiceImpl(ProofReviewService reviews, PaymentFacade releases) {
+    public EscrowReleaseProcessingServiceImpl(ProofReviewService reviews) {
         this.reviews = reviews;
-        this.releases = releases;
     }
 
     @Override
@@ -27,7 +24,7 @@ public class EscrowReleaseProcessingServiceImpl implements EscrowReleaseProcessi
         for (long campaignId : reviews.findOverdueCampaignIds()) {
             try {
                 // Separate proxied service: commit/rollback (including audit) completes before continuing.
-                if (releases.authorizeOverdueRelease(campaignId)) {
+                if (reviews.authorizeOverdue(campaignId)) {
                     authorized++;
                 }
             } catch (RuntimeException e) {

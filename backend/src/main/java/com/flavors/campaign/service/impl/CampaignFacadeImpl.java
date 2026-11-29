@@ -1,69 +1,119 @@
 package com.flavors.campaign.service.impl;
 
+import com.flavors.campaign.api.ActivationResult;
+import com.flavors.campaign.api.ActivationResult.Outcome;
 import com.flavors.campaign.api.CampaignFacade;
+import com.flavors.campaign.api.CampaignPayability;
 import com.flavors.campaign.api.CampaignPaymentState;
 import com.flavors.campaign.api.CampaignStatus;
-import com.flavors.campaign.api.PayableCampaign;
 import com.flavors.campaign.api.ProofCampaign;
+import com.flavors.campaign.api.ReleaseAuthorizationState;
 import com.flavors.campaign.entity.Campaign;
+import com.flavors.campaign.messaging.CampaignOutbox;
 import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.exception.CampaignNotFoundException;
-import com.flavors.exception.CampaignResponseStateException;
 import com.flavors.exception.DeliveryProofNotFoundException;
+import com.flavors.service.AuditLogger;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Map;
 import java.util.Objects;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
- * The campaign's published interface for payment and proof. Joins the caller's transaction; owns none of its own.
+ * The campaign's published interface for payment and proof. Reads take no lock. The one write, {@link #activate}, runs in
+ * its own transaction under the campaign row lock: that is where campaign decides whether a paid charge is wanted.
  */
 @Service
 public class CampaignFacadeImpl implements CampaignFacade {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(CampaignFacadeImpl.class);
+
     private final CampaignRepository campaigns;
+    private final CampaignOutbox outbox;
+    private final AuditLogger audit;
+    private final Clock clock;
 
-    public CampaignFacadeImpl(CampaignRepository campaigns) {
+    @Autowired
+    public CampaignFacadeImpl(CampaignRepository campaigns, CampaignOutbox outbox, AuditLogger audit) {
+        this(campaigns, outbox, audit, Clock.systemUTC());
+    }
+
+    CampaignFacadeImpl(CampaignRepository campaigns, CampaignOutbox outbox, AuditLogger audit, Clock clock) {
         this.campaigns = campaigns;
+        this.outbox = outbox;
+        this.audit = audit;
+        this.clock = clock;
     }
 
     @Override
-    public PayableCampaign lockPayableCampaign(long brandId, long campaignId, Instant now) {
-        Campaign campaign = campaigns.findByIdForUpdate(campaignId)
-                .filter(c -> Objects.equals(c.getBrandId(), brandId))
-                .orElseThrow(CampaignNotFoundException::new);
-        if (campaign.getStatus() != CampaignStatus.AWAITING_PAYMENT) {
-            throw new CampaignResponseStateException(
-                    "This can't be paid: the campaign is " + campaign.getStatus() + ", not AWAITING_PAYMENT.");
-        }
-        if (!campaign.isPaymentWindowOpen(now)) {
-            throw new CampaignResponseStateException("The time to pay for this campaign has passed.");
-        }
-        return new PayableCampaign(campaign.getId(), campaign.getAgreedPriceCents());
+    @Transactional(readOnly = true)
+    public CampaignPayability payability(long brandId, long campaignId, Instant now) {
+        Campaign campaign = campaigns.findByIdAndBrandId(campaignId, brandId).orElseThrow(CampaignNotFoundException::new);
+        boolean payable = campaign.getStatus() == CampaignStatus.AWAITING_PAYMENT && campaign.isPaymentWindowOpen(now);
+        return new CampaignPayability(payable, campaign.getStatus(), campaign.getAgreedPriceCents(),
+                campaign.getPaymentDeadline(), campaign.getBrandId(), campaign.getCreatorId(), campaign.getName(),
+                campaign.getStateVersion());
     }
 
     @Override
-    public void assertPayableNow(long campaignId, Instant now) {
-        Campaign campaign = campaigns.findByIdForUpdate(campaignId).orElseThrow(CampaignNotFoundException::new);
-        if (campaign.getStatus() != CampaignStatus.AWAITING_PAYMENT || !campaign.isPaymentWindowOpen(now)) {
-            throw new CampaignResponseStateException("This can't be paid now: the payment window has closed.");
-        }
-    }
-
-    @Override
-    public CampaignPaymentState lockForPaymentUpdate(long campaignId) {
-        Campaign campaign = campaigns.findByIdForUpdate(campaignId).orElseThrow(CampaignNotFoundException::new);
+    @Transactional(readOnly = true)
+    public CampaignPaymentState paymentState(long campaignId) {
+        Campaign campaign = campaigns.findById(campaignId).orElseThrow(CampaignNotFoundException::new);
         return new CampaignPaymentState(campaign.getId(), campaign.getName(), campaign.getBrandId(),
                 campaign.getCreatorId(), campaign.getStatus());
     }
 
     @Override
-    public boolean isPaymentWindowOpen(long campaignId, Instant now) {
-        return campaigns.findById(campaignId).orElseThrow(CampaignNotFoundException::new).isPaymentWindowOpen(now);
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public ActivationResult activate(long campaignId, long chargeTransactionId, long amountCents) {
+        Campaign campaign = campaigns.findByIdForUpdate(campaignId).orElseThrow(CampaignNotFoundException::new);
+        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        if (campaign.getActivatedChargeTxnId() != null) {
+            // Activated already: by this charge it is a repeat, by another charge this one is money nobody wants.
+            return campaign.getActivatedChargeTxnId() == chargeTransactionId
+                    ? result(Outcome.ALREADY_ACTIVATED, null, campaign)
+                    : refuse(campaign, chargeTransactionId, "OTHER_CHARGE_ACTIVATED");
+        }
+        if (campaign.getStatus() != CampaignStatus.AWAITING_PAYMENT) {
+            return refuse(campaign, chargeTransactionId, "NOT_AWAITING_PAYMENT");
+        }
+        if (!campaign.isPaymentWindowOpen(now)) {
+            return refuse(campaign, chargeTransactionId, "WINDOW_CLOSED");
+        }
+        if (!Objects.equals(campaign.getAgreedPriceCents(), amountCents)) {
+            return refuse(campaign, chargeTransactionId, "AMOUNT_MISMATCH");
+        }
+        campaign.activate(now, chargeTransactionId);
+        audit.record("CAMPAIGN_ACTIVATED", "campaign", campaignId, Map.of("chargeTransactionId", chargeTransactionId));
+        outbox.activated(campaign, chargeTransactionId, now);
+        return result(Outcome.ACTIVATED, null, campaign);
+    }
+
+    private ActivationResult refuse(Campaign campaign, long chargeTransactionId, String reason) {
+        LOGGER.warn("Campaign {} refuses charge {}: {} (campaign is {}).", campaign.getId(), chargeTransactionId, reason,
+                campaign.getStatus());
+        return result(Outcome.REFUSED, reason, campaign);
+    }
+
+    private static ActivationResult result(Outcome outcome, String reason, Campaign campaign) {
+        return new ActivationResult(outcome, reason, campaign.getStatus(), campaign.getStateVersion());
     }
 
     @Override
-    public void activate(long campaignId, Instant now) {
-        campaigns.findById(campaignId).orElseThrow(CampaignNotFoundException::new).activate(now);
+    @Transactional(readOnly = true)
+    public ReleaseAuthorizationState releaseAuthorization(long campaignId) {
+        Campaign campaign = campaigns.findById(campaignId).orElseThrow(CampaignNotFoundException::new);
+        boolean authorized = campaign.isReleaseAuthorized();
+        return new ReleaseAuthorizationState(authorized, authorized ? campaign.getReleaseSource().name() : null,
+                campaign.getReleaseSubmissionId(), campaign.getReleaseReviewId(), campaign.getCreatorId(),
+                campaign.getAgreedPriceCents() == null ? 0 : campaign.getAgreedPriceCents(), campaign.getStateVersion());
     }
 
     @Override

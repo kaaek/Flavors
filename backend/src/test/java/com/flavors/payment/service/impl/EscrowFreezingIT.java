@@ -14,7 +14,7 @@ import com.flavors.exception.DeliveryProofConflictException;
 import com.flavors.exception.DeliveryProofNotFoundException;
 import com.flavors.payment.repository.EscrowReleaseOperationRepository;
 import com.flavors.payment.repository.EscrowPaymentRepository;
-import com.flavors.payment.service.EscrowReleaseService;
+import com.flavors.platform.messaging.testing.InProcessBus;
 import com.flavors.campaign.service.ProofReviewService;
 import java.time.Instant;
 import java.util.List;
@@ -23,6 +23,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -30,7 +31,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @Import(TestcontainersConfiguration.class)
@@ -38,19 +38,27 @@ import org.springframework.transaction.support.TransactionTemplate;
 class EscrowFreezingIT {
     @Autowired ProofReviewService reviews;
     @Autowired TestProofSubmitter proofs;
-    @Autowired EscrowReleaseService releases;
+    @Autowired InProcessBus bus;
     @Autowired EscrowReleaseOperationRepository operations;
     @Autowired EscrowPaymentRepository escrows;
     @Autowired JdbcTemplate jdbc;
     @Autowired TransactionTemplate tx;
 
+    @BeforeEach
+    void settle() {
+        bus.reset();
+        bus.drain(); // messages left behind by other tests must not leak into this one
+    }
+
     @Test
-    void rejectionCommitsFreezeAndBothAuditsAndRemainsVisibleWithoutADispute() {
+    void rejectionCommandsTheFreezeAndPaymentFreezesOnceAndTheRejectionRemainsVisibleWithoutADispute() {
         Fixture f = fixture();
         var rejected = reject(f);
         assertThat(reject(f)).isEqualTo(rejected);
-        Boolean frozenAgain = tx.execute(s -> releases.freezeForRejection(f.campaign(), f.submission(), rejected.id()));
-        assertThat(frozenAgain).isFalse();
+        // Campaign decided and wrote the command in the review's transaction; payment has not frozen anything yet.
+        assertThat(status(f)).isEqualTo("HELD");
+        assertThat(commands(f)).isEqualTo(1);
+        bus.drain();
         assertFrozen(f);
         assertThat(audits(f, "ESCROW_FROZEN")).isEqualTo(1);
         assertThat(audits(f, "PROOF_REJECTED")).isEqualTo(1);
@@ -68,46 +76,85 @@ class EscrowFreezingIT {
         }
         assertThat(jdbc.queryForObject("SELECT count(*) FROM dispute WHERE campaign_id = ?",
                 Integer.class, f.campaign())).isZero();
-        assertThat(releases.authorizeOverdue(f.campaign())).isFalse();
-        assertThatThrownBy(() -> releases.authorizeApproved(f.campaign(), f.submission(), rejected.id()))
+        assertThat(reviews.authorizeOverdue(f.campaign())).isFalse();
+        assertThatThrownBy(() -> reviews.review(f.brand(), f.campaign(), f.submission(),
+                new ProofReviewRequest(ProofReviewDecision.APPROVED, null)))
                 .isInstanceOf(DeliveryProofConflictException.class);
+        assertThat(commands(f)).isEqualTo(1);
     }
 
     @Test
-    void callerRollbackRestoresReviewEscrowDeadlineAndAuditsTogether() {
+    void identicalFreezeCommandDeliveredAgainOrALaterOneAtTheSameVersionChangesNothing() {
+        Fixture f = fixture();
+        reject(f);
+        bus.drain();
+        String commandId = jdbc.queryForObject("SELECT message_id::text FROM outbox WHERE type = "
+                + "'payment.cmd.freeze-escrow' AND payload->>'campaignId' = ?", String.class, Long.toString(f.campaign()));
+
+        bus.redeliver(commandId);
+
+        assertFrozen(f);
+        assertThat(audits(f, "ESCROW_FROZEN")).isEqualTo(1);
+        assertThat(bus.deadLetters()).isEmpty();
+    }
+
+    @Test
+    void callerRollbackRestoresReviewCommandDeadlineAndAuditsTogether() {
         Fixture f = fixture();
         tx.executeWithoutResult(s -> {
             reject(f);
-            escrows.flush(); // JDBC reads the database, so flush JPA's pending update before asserting.
-            assertThat(status(f)).isEqualTo("FROZEN");
+            assertThat(commands(f)).isEqualTo(1);
             s.setRollbackOnly();
         });
         assertUnchanged(f);
         reject(f);
+        bus.drain();
         assertFrozen(f);
     }
 
-    @ParameterizedTest
-    @EnumSource(value = Failure.class)
-    void databaseFailureDuringFreezeOrAuditRollsBackTheWholeRejection(Failure failure) {
+    @Test
+    void anAuditFailureOnCampaignsSideRollsBackTheWholeRejection() {
         Fixture f = fixture();
-        String table = failure == Failure.AUDIT ? "audit_log" : "escrow_payment";
-        String predicate = failure == Failure.AUDIT
-                ? "NEW.action = 'ESCROW_FROZEN' AND NEW.details->>'campaignId' = '" + f.campaign() + "'"
-                : "NEW.id = " + f.escrow() + " AND NEW.status = 'FROZEN'";
         jdbc.execute("CREATE FUNCTION step5_fail_freeze() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF "
-                + predicate + " THEN RAISE EXCEPTION 'test interruption'; END IF; RETURN NEW; END $$");
-        jdbc.execute("CREATE TRIGGER step5_fail_freeze BEFORE " + (failure == Failure.AUDIT ? "INSERT" : "UPDATE")
-                + " ON " + table + " FOR EACH ROW EXECUTE FUNCTION step5_fail_freeze()");
+                + "NEW.action = 'PROOF_REJECTED' AND NEW.details->>'campaignId' = '" + f.campaign()
+                + "' THEN RAISE EXCEPTION 'test interruption'; END IF; RETURN NEW; END $$");
+        jdbc.execute("CREATE TRIGGER step5_fail_freeze BEFORE INSERT ON audit_log "
+                + "FOR EACH ROW EXECUTE FUNCTION step5_fail_freeze()");
         try {
             assertThatThrownBy(() -> reject(f)).isInstanceOf(RuntimeException.class);
             assertUnchanged(f);
+            assertThat(commands(f)).isZero();
         } finally {
-            jdbc.execute("DROP TRIGGER step5_fail_freeze ON " + table);
+            jdbc.execute("DROP TRIGGER step5_fail_freeze ON audit_log");
             jdbc.execute("DROP FUNCTION step5_fail_freeze()");
         }
         reject(f);
+        bus.drain();
         assertFrozen(f);
+    }
+
+    @Test
+    void aFailureWhilePaymentFreezesRollsBackOnlyPaymentsStepAndTheCommandIsRetried() {
+        Fixture f = fixture();
+        jdbc.execute("CREATE FUNCTION step5_fail_freeze() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF "
+                + "NEW.id = " + f.escrow() + " AND NEW.status = 'FROZEN' THEN RAISE EXCEPTION 'test interruption'; "
+                + "END IF; RETURN NEW; END $$");
+        jdbc.execute("CREATE TRIGGER step5_fail_freeze BEFORE UPDATE ON escrow_payment "
+                + "FOR EACH ROW EXECUTE FUNCTION step5_fail_freeze()");
+        try {
+            reject(f); // campaign's decision stands: the review is stored and the command is written
+            bus.deliverOutbox();
+            assertThat(status(f)).isEqualTo("HELD");
+            assertThat(audits(f, "ESCROW_FROZEN")).isZero();
+            assertThat(bus.parked()).hasSize(1);
+        } finally {
+            jdbc.execute("DROP TRIGGER step5_fail_freeze ON escrow_payment");
+            jdbc.execute("DROP FUNCTION step5_fail_freeze()");
+        }
+        bus.drain();
+        assertFrozen(f);
+        assertThat(audits(f, "ESCROW_FROZEN")).isEqualTo(1);
+        assertThat(audits(f, "PROOF_REJECTED")).isEqualTo(1);
     }
 
     @Test
@@ -118,6 +165,8 @@ class EscrowFreezingIT {
         var b = async(start, () -> reject(f));
         start.countDown();
         assertThat(a.get(20, TimeUnit.SECONDS)).isEqualTo(b.get(20, TimeUnit.SECONDS));
+        assertThat(commands(f)).isEqualTo(1);
+        bus.drain();
         assertFrozen(f);
         assertThat(audits(f, "ESCROW_FROZEN")).isEqualTo(1);
         assertThat(audits(f, "PROOF_REJECTED")).isEqualTo(1);
@@ -136,14 +185,15 @@ class EscrowFreezingIT {
         await(rejected);
         var timer = CompletableFuture.supplyAsync(() -> {
             timerStarted.countDown();
-            return releases.authorizeOverdue(f.campaign());
+            return reviews.authorizeOverdue(f.campaign());
         });
         rejection.get(20, TimeUnit.SECONDS);
         assertThat(timer.get(20, TimeUnit.SECONDS)).isFalse();
+        bus.drain();
         assertFrozen(f);
         // Even stale data/candidate selection cannot override the persisted rejection or frozen escrow.
         jdbc.update("UPDATE campaign SET proof_review_deadline = now() - interval '1 second' WHERE id = ?", f.campaign());
-        assertThat(releases.authorizeOverdue(f.campaign())).isFalse();
+        assertThat(reviews.authorizeOverdue(f.campaign())).isFalse();
         assertThat(reviews.findOverdueCampaignIds()).doesNotContain(f.campaign());
         assertThat(operations.findByEscrowId(f.escrow())).isEmpty();
     }
@@ -153,7 +203,7 @@ class EscrowFreezingIT {
         Fixture f = fixture();
         jdbc.update("UPDATE campaign SET proof_review_deadline = now() - interval '1 second' WHERE id = ?", f.campaign());
         CountDownLatch start = new CountDownLatch(1);
-        var timer = async(start, () -> releases.authorizeOverdue(f.campaign()));
+        var timer = async(start, () -> reviews.authorizeOverdue(f.campaign()));
         var rejection = async(start, () -> {
             try { reject(f); return true; }
             catch (DeliveryProofConflictException expected) { return false; }
@@ -161,8 +211,10 @@ class EscrowFreezingIT {
         start.countDown();
         assertThat(timer.get(20, TimeUnit.SECONDS)).isTrue();
         assertThat(rejection.get(20, TimeUnit.SECONDS)).isFalse();
+        bus.drain();
         assertThat(status(f)).isEqualTo("HELD");
         assertThat(operationCount(f)).isEqualTo(1);
+        assertThat(commands(f)).isZero();
         assertThat(audits(f, "ESCROW_FROZEN")).isZero();
         assertThat(audits(f, "PROOF_REJECTED")).isZero();
     }
@@ -182,41 +234,66 @@ class EscrowFreezingIT {
     void approvalAndCorrectionsKeepEscrowHeld(ProofReviewDecision decision) {
         Fixture f = fixture();
         reviews.review(f.brand(), f.campaign(), f.submission(), new ProofReviewRequest(decision, null));
+        bus.drain();
         assertThat(status(f)).isEqualTo("HELD");
+        assertThat(commands(f)).isZero();
         assertThat(audits(f, "ESCROW_FROZEN")).isZero();
     }
 
     @Test
-    void existingReleaseOperationPreventsAConflictingRejection() {
+    void anAuthorizedReleaseIsIrrevocableSoCampaignRefusesAConflictingRejection() {
         Fixture f = fixture();
-        operations.saveAndFlush(new EscrowReleaseOperation(f.escrow(), f.submission(), null,
-                ReleaseAuthorizationSource.TIMER_C, 20000, Instant.now()));
+        // Campaign authorized the release (Timer C): from then on it refuses everything except COMPLETED.
+        jdbc.update("UPDATE campaign SET release_authorized_at = now(), release_source = 'TIMER_C', "
+                + "release_submission_id = ? WHERE id = ?", f.submission(), f.campaign());
         assertThatThrownBy(() -> reject(f)).isInstanceOf(DeliveryProofConflictException.class);
+        bus.drain();
         assertThat(status(f)).isEqualTo("HELD");
         assertThat(audits(f, "PROOF_REJECTED")).isZero();
         assertThat(audits(f, "ESCROW_FROZEN")).isZero();
+        assertThat(commands(f)).isZero();
+    }
+
+    @Test
+    void paymentRefusesToFreezeAnEscrowThatAlreadyHasAReleaseOperation() {
+        Fixture f = fixture();
+        // A contract violation (campaign's irrevocability makes it impossible): payment never freezes over a release.
+        operations.saveAndFlush(new EscrowReleaseOperation(f.escrow(), f.submission(), null,
+                ReleaseAuthorizationSource.TIMER_C, 20000, Instant.now()));
+        reject(f);
+        bus.drain();
+        assertThat(status(f)).isEqualTo("HELD");
+        assertThat(audits(f, "ESCROW_FROZEN")).isZero();
         assertThat(operationCount(f)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox WHERE type = 'payment.command-rejected' "
+                + "AND payload->>'campaignId' = ? AND payload->>'reason' = 'RELEASE_ALREADY_AUTHORIZED'",
+                Integer.class, Long.toString(f.campaign()))).isEqualTo(1);
     }
 
     @Test
-    void identicalRetryRepairsALegacyRejectionAndPreservesItsHistory() {
+    void anIdenticalRetryOfARejectionWritesNoSecondCommandOrAudit() {
         Fixture f = fixture();
-        long reviewId = jdbc.queryForObject("INSERT INTO proof_review (submission_id, decision, reason, decided_by) "
-                + "VALUES (?, 'REJECTED', 'Missing delivery', ?) RETURNING id", Long.class, f.submission(), f.brand());
-        jdbc.update("UPDATE campaign SET proof_review_deadline = null WHERE id = ?", f.campaign());
+        long reviewId = reject(f).id();
         assertThat(reject(f).id()).isEqualTo(reviewId);
         assertThat(reject(f).id()).isEqualTo(reviewId);
+        bus.drain();
         assertFrozen(f);
+        assertThat(commands(f)).isEqualTo(1);
         assertThat(audits(f, "ESCROW_FROZEN")).isEqualTo(1);
-        assertThat(audits(f, "PROOF_REJECTED")).isZero(); // Repair does not invent the old review's audit.
+        assertThat(audits(f, "PROOF_REJECTED")).isEqualTo(1);
     }
 
     @Test
-    void freezeCannotRunOutsideTheBusinessTransaction() {
+    void aFreezeThatArrivesBeforeTheHoldIsRetriedNotRejected() {
         Fixture f = fixture();
-        assertThatThrownBy(() -> releases.freezeForRejection(f.campaign(), f.submission(), 1L))
-                .isInstanceOf(IllegalTransactionStateException.class);
-        assertUnchanged(f);
+        jdbc.update("UPDATE escrow_payment SET status = 'PENDING', held_at = NULL WHERE id = ?", f.escrow());
+        reject(f);
+        bus.deliverOutbox();
+        assertThat(bus.parked()).hasSize(1);
+        assertThat(status(f)).isEqualTo("PENDING");
+        jdbc.update("UPDATE escrow_payment SET status = 'HELD', held_at = now() WHERE id = ?", f.escrow());
+        bus.drain();
+        assertFrozen(f);
     }
 
     private com.flavors.campaign.dto.ProofReviewResponse reject(Fixture f) {
@@ -243,6 +320,11 @@ class EscrowFreezingIT {
         assertThat(audits(f, "PROOF_REJECTED")).isZero();
         assertThat(audits(f, "ESCROW_FROZEN")).isZero();
         assertThat(operationCount(f)).isZero();
+    }
+
+    private int commands(Fixture f) {
+        return jdbc.queryForObject("SELECT count(*) FROM outbox WHERE type = 'payment.cmd.freeze-escrow' "
+                + "AND payload->>'campaignId' = ?", Integer.class, Long.toString(f.campaign()));
     }
 
     private int audits(Fixture f, String action) {
@@ -294,6 +376,5 @@ class EscrowFreezingIT {
                 Long.class, UUID.randomUUID() + "@example.com", role);
     }
 
-    enum Failure { AUDIT, ESCROW_UPDATE }
     private record Fixture(long brand, long creator, long campaign, long escrow, long submission) {}
 }

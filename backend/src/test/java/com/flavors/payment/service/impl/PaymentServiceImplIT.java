@@ -34,6 +34,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import com.flavors.platform.messaging.testing.InProcessBus;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -52,6 +53,7 @@ class PaymentServiceImplIT {
     private static final long AGREED = 65_000L;
 
     @Autowired PaymentService payments;
+    @Autowired InProcessBus bus;
     @Autowired PaymentWindowService paymentWindows;
     @Autowired CampaignService campaigns;
     @Autowired SimulatedPaymentProvider simulated;
@@ -254,6 +256,7 @@ class PaymentServiceImplIT {
         makeOverdue(campaign);
 
         paymentWindows.expireOverduePayments();
+        bus.drain(); // campaign told payment to close the window (ClosePaymentWindow)
 
         assertThat(statusOf(campaign)).isEqualTo("EXPIRED");
         assertThat(escrowStatusOf(campaign)).isEqualTo("PENDING");

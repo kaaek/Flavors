@@ -27,6 +27,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import com.flavors.platform.messaging.testing.InProcessBus;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -36,6 +37,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest
 class ProofReviewServiceImplIT {
+
+    @Autowired
+    InProcessBus bus;
 
     @Autowired
     ProofReviewService reviews;
@@ -79,6 +83,7 @@ class ProofReviewServiceImplIT {
             assertThat(saved.getReason()).isEqualTo("The reel was never posted");
         });
         assertThat(reviews.history(fixture.brandId(), Role.BRAND, fixture.campaignId()).availableDecisions()).isEmpty();
+        bus.drain(); // campaign commanded payment to freeze; payment executes when the message arrives
         assertThat(jdbc.queryForObject("SELECT status FROM escrow_payment WHERE campaign_id = ?",
                 String.class, fixture.campaignId())).isEqualTo("FROZEN");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM dispute WHERE campaign_id = ?",
@@ -126,6 +131,7 @@ class ProofReviewServiceImplIT {
         assertThat(result.requiredFollowUp()).isEqualTo(ProofReviewFollowUp.FREEZE_PAYMENT_AND_OPEN_DISPUTE);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM dispute WHERE campaign_id = ?",
                 Integer.class, fixture.campaignId())).isZero();
+        bus.drain();
         assertThat(jdbc.queryForObject("SELECT status FROM escrow_payment WHERE campaign_id = ?",
                 String.class, fixture.campaignId())).isEqualTo("FROZEN");
     }

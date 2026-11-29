@@ -41,22 +41,14 @@ class PackageBoundariesTest {
 
     /**
      * Known couplings between the three packages: the class that reaches past the published interface, and the
-     * packages it reaches into.
-     *
-     * <ul>
-     *   <li>{@code EscrowReleaseServiceImpl} (payment) decides release and freeze from the campaign row, the proof
-     *       submissions and the review rows under the campaign lock. The decision belongs to campaign; the escrow rows
-     *       it writes belong to payment. Splitting it means moving the checks into campaign and passing the facts in
-     *       the command: not mechanical, left for P2 (design P0, S3 and S5).</li>
-     *   <li>{@code EscrowPayoutServiceImpl} (payment) re-checks the same facts before each payout step and completes
-     *       the campaign in the payout transaction. P2 turns this into the payout-confirmed event (design S4).</li>
-     * </ul>
+     * packages it reaches into. Empty since EEC-95 P2b: the two classes that used to be listed here
+     * ({@code EscrowReleaseServiceImpl} and {@code EscrowPayoutServiceImpl}) decided release and freeze from the campaign
+     * row and the proof rows. The decision moved into campaign (it authorizes the release irrevocably and sends the
+     * {@code AuthorizeRelease} / {@code FreezeEscrow} command), payment now executes the command from its own tables, and
+     * the completion of the campaign is the {@code payment.payout-confirmed} event. The list may only shrink: it stays so
+     * that a new coupling fails the build instead of being added here.
      */
-    private static final Map<String, Set<String>> KNOWN_DOMAIN_COUPLINGS = Map.of(
-            "com.flavors.payment.service.impl.EscrowReleaseServiceImpl",
-            Set.of("com.flavors.campaign", "com.flavors.proof"),
-            "com.flavors.payment.service.impl.EscrowPayoutServiceImpl",
-            Set.of("com.flavors.campaign", "com.flavors.proof"));
+    private static final Map<String, Set<String>> KNOWN_DOMAIN_COUPLINGS = Map.of();
 
     /**
      * Code that stays in the monolith outside the three packages and reads campaign data directly. Each of these
@@ -74,14 +66,12 @@ class PackageBoundariesTest {
 
     /**
      * Repository queries (JPQL) that join an entity of another package. They are not Java dependencies, so the checks
-     * above cannot see them. Each one becomes a payment-local or campaign-local query when the data is split (P2/P3).
+     * above cannot see them. Since EEC-95 P2b the campaign/payment joins are gone (Timer C, the payout worker and the
+     * reconciliation sweep are local to one package); what is left is a review that belongs to a submission, which the
+     * proof/campaign split (P3) resolves.
      */
     private static final Set<String> KNOWN_QUERY_COUPLINGS = Set.of(
-            "CampaignRepository.findOverdueProofCampaignIds",
-            "ProofReviewRepository.findApprovedReleaseCandidates",
-            "ProofReviewRepository.findByCampaignId",
-            "EscrowReleaseOperationRepository.findDuePayoutIds",
-            "PaymentTransactionRepository.findReferencesToReconcile");
+            "ProofReviewRepository.findByCampaignId");
 
     @Test
     void campaignProofAndPaymentOnlyUseEachOthersApi() {

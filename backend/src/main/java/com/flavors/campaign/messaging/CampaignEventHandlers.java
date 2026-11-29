@@ -6,6 +6,8 @@ import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.contracts.EventEnvelope;
 import com.flavors.contracts.events.v1.CampaignProofSubmissionAcceptedV1;
 import com.flavors.contracts.events.v1.CampaignProofSubmissionRefusedV1;
+import com.flavors.contracts.events.v1.PaymentCommandRejectedV1;
+import com.flavors.contracts.events.v1.PaymentPayoutConfirmedV1;
 import com.flavors.contracts.events.v1.ProofSubmissionSubmittedV1;
 import com.flavors.platform.outbox.OutboxWriter;
 import com.flavors.service.AuditLogger;
@@ -94,5 +96,44 @@ public class CampaignEventHandlers {
                 String.valueOf(submitted.campaignId()), campaign == null ? null : campaign.getStateVersion(),
                 new CampaignProofSubmissionRefusedV1(submitted.campaignId(), submitted.submissionId(),
                         submitted.round(), reason));
+    }
+
+    /**
+     * Saga S4. Payment confirmed the creator's payout: the campaign completes, once. The money has moved and is never
+     * undone, whatever the campaign thinks: a state this handler cannot apply is parked (it fails, is retried and ends in
+     * the dead-letter queue, with an error log operations alert on) rather than ignored.
+     */
+    public void onPayoutConfirmed(EventEnvelope<PaymentPayoutConfirmedV1> event) {
+        PaymentPayoutConfirmedV1 confirmed = event.payload();
+        Campaign campaign = campaigns.findByIdForUpdate(confirmed.campaignId()).orElseThrow(() ->
+                new IllegalStateException("Payout confirmed for unknown campaign " + confirmed.campaignId()));
+        if (campaign.getStatus() == CampaignStatus.COMPLETED) {
+            return; // the same fact again: nothing changes
+        }
+        if (!"FULL_RELEASE".equals(confirmed.kind()) || campaign.getStatus() != CampaignStatus.PROOF_SUBMITTED
+                || !campaign.isReleaseAuthorized()) {
+            throw new IllegalStateException("A confirmed payout of kind " + confirmed.kind() + " (operation "
+                    + confirmed.operationId() + ") cannot complete campaign " + campaign.getId() + " in state "
+                    + campaign.getStatus() + (campaign.isReleaseAuthorized() ? "" : " without a release authorization")
+                    + ". The money has moved; this needs a person.");
+        }
+        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        campaign.completeAfterPayout(now);
+        audit.record("CAMPAIGN_COMPLETED", "campaign", campaign.getId(), Map.of(
+                "operationId", confirmed.operationId(), "escrowId", confirmed.escrowId(),
+                "feeCents", confirmed.feeCents(), "creatorNetCents", confirmed.creatorNetCents()));
+    }
+
+    /**
+     * Payment refused a command for good (a contract violation, or a capability that does not exist yet). Recorded for the
+     * audit trail and alerted on; nothing is undone.
+     */
+    public void onCommandRejected(EventEnvelope<PaymentCommandRejectedV1> event) {
+        PaymentCommandRejectedV1 rejected = event.payload();
+        LOGGER.error("ALERT: payment rejected command {} ({}) for campaign {}: {}", rejected.commandMessageId(),
+                rejected.commandType(), rejected.campaignId(), rejected.reason());
+        audit.record("PAYMENT_COMMAND_REJECTED", "campaign", rejected.campaignId(), Map.of(
+                "commandMessageId", rejected.commandMessageId(), "commandType", rejected.commandType(),
+                "reason", rejected.reason()));
     }
 }
