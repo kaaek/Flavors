@@ -33,7 +33,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 /** The web side of paying (UC-F7.1): URLs, roles, the Idempotency-Key header and the callback/return answers. The rules are in PaymentServiceImplIT. */
-@WebMvcTest({BrandPaymentController.class, PaymentCallbackController.class})
+@WebMvcTest({BrandPaymentController.class, BrandEscrowController.class, PaymentCallbackController.class})
 @Import({SecurityConfig.class, GlobalExceptionHandler.class})
 class PaymentControllerTest {
 

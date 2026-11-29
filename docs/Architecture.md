@@ -1020,10 +1020,11 @@ This extraction adds neither a migration nor a foreign key.
 - The brand's offer GET and PUT moved to the offer service with their tests. Identity issues the JWTs the service
   validates. The claim, public offer and scan prefixes route to the service so those stories can add their handlers
   there. On this base, there were no handlers to move for these prefixes.
-- The monolith still checks whether a creator's storefront can be shown. It reads that creator's offers through
+- Until EEC-101 moves the storefront to the creator service, the monolith checks whether it can be shown and reads offers through
   `GET /internal/offers/v1/storefront/{creatorId}` (`InternalOffersV1`, for Khalil's review). The endpoint requires
   the shared internal key and is reachable only directly from the internal network. The gateway does not forward it.
-  The storefront response fields stay the same.
+  The storefront response fields stay the same. At the EEC-101 cutover, keep creator's storefront and remove the
+  monolith storefront and its temporary client together.
 - Brand offer reads and storefront listings now use the same state rule for campaign status, expiry and the redemption
   cap. As before, the storefront shows valid days and hours as restrictions. EEC-42 and EEC-49 must enforce the
   schedule when a diner attempts to claim or redeem.
@@ -1352,3 +1353,11 @@ trails the escrow by seconds after a payout). A rejection keeps freezing the esc
 dispute row and `DISPUTED` status of the design belong to EEC-54, so the `FreezeEscrow` command's `disputeId` is null for now.
 A charge that campaign refuses is recorded as received and not held, exactly as before; its automatic return exists for the demo
 gateway only (no refund capability exists for the others, design decision Q2).
+
+### Payment service staging (EEC-104)
+
+`services/payment` builds the live payment domain sources as a standalone image and can serve authenticated escrow reads
+on a private service address. It uses the monolith's PostgreSQL schema with Flyway off and campaign's existing internal
+HTTP contract for the ownership check. Public payment, checkout and admin routes, payout and reconciliation jobs, and
+the P2b payment consumers continue to run in `backend` pending the coordinated cutover.
+[Payment service setup and cutover](Microservices-Payment.md)

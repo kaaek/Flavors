@@ -6,13 +6,13 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import com.flavors.client.StorefrontOfferClient;
-import com.flavors.contracts.internal.v1.InternalOffersV1;
+import com.flavors.dto.StorefrontResponse;
 import com.flavors.entity.AppUser;
 import com.flavors.entity.CreatorProfile;
 import com.flavors.enums.UserStatus;
 import com.flavors.repository.AppUserRepository;
 import com.flavors.repository.CreatorProfileRepository;
+import com.flavors.service.impl.StorefrontService.StorefrontOfferClient;
 import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -43,9 +43,9 @@ class StorefrontServiceTest {
 
     @Test
     void anonymousStorefrontHasLiveOffersWithPublicConditionsOnly() {
-        var offer = new InternalOffersV1.LiveOffer(11L, "Burger House", 20, LocalDate.of(2026, 11, 30),
+        var offer = new StorefrontResponse.LiveOffer(11L, "Burger House", 20, LocalDate.of(2026, 11, 30),
                 List.of(DayOfWeek.MONDAY), "12:00", "15:30", 0, 1,
-                List.of(new InternalOffersV1.Location("Downtown", "Beirut")));
+                List.of(new StorefrontResponse.Location("Downtown", "Beirut")));
         when(offers.listLiveForCreator(7L)).thenReturn(List.of(offer));
 
         var page = service.publicStorefront("lara-eats");

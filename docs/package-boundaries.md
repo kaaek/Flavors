@@ -1,5 +1,11 @@
 # Package boundaries: campaign, proof and payment (EEC-95 P1f, updated for P2a and P2b)
 
+> **EEC-104 staging:** [services/payment](Microservices-Payment.md) builds the existing payment sources and verifies
+> escrow reads against the shared schema and campaign's internal REST API. The monolith still owns the public payment
+> routes, both workers and the payment consumers. P2b already removed the cross-package campaign write transaction.
+> Campaign's `PaymentFacade` escrow and payout reads still use the shared tables, and payment's direct notification
+> writes participate in its local payment transaction. Those dependencies are in scope for the coordinated cutover.
+
 > **Update, P2b: the money flow between campaign, proof and payment is now commands and events, not facade calls in one
 > transaction** ([EEC-95-money-flow-design.md](EEC-95-money-flow-design.md), sagas S1 to S5). *Campaign decides, payment
 > executes*: campaign takes its decision under its own row lock and writes a command (or an event) to the transactional

@@ -164,7 +164,7 @@ class OfferServiceImpl implements OfferService {
     @Transactional(readOnly = true)
     public List<InternalOffersV1.LiveOffer> listLiveForCreator(long creatorId) {
         Instant now = clock.instant();
-        return offers.findPublicCandidates(creatorId).stream()
+        return campaigns.findPublicCandidates(creatorId).stream()
                 .filter(candidate -> {
                     Offer offer = candidate.getOffer();
                     long uses = offer.getMaxRedemptions() == null ? 0 : offers.countRedemptions(offer.getId());

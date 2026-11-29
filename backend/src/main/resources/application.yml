@@ -97,9 +97,6 @@ flavors:
     # Shared key of the internal service-to-service APIs (/internal/**, never routed by the gateway). Campaign's own
     # internal API is guarded by it (the proof service calls it); empty means that API answers 503, never open.
     key: ${FLAVORS_INTERNAL_KEY:}
-  offer:
-    # The creator storefront asks the offer service for the public offer list.
-    base-url: ${FLAVORS_OFFER_URL:http://offer:8080}
   proof:
     # The proof service (services/proof) owns proof submissions and screenshots; campaign reads them through its
     # internal API (never routed by the gateway).
