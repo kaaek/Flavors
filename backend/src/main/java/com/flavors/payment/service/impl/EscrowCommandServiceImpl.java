@@ -3,6 +3,7 @@ package com.flavors.payment.service.impl;
 import com.flavors.contracts.commands.v1.AuthorizeReleaseV1;
 import com.flavors.contracts.commands.v1.ClosePaymentWindowV1;
 import com.flavors.contracts.commands.v1.FreezeEscrowV1;
+import com.flavors.contracts.commands.v1.RefundEscrowV1;
 import com.flavors.contracts.events.v1.PaymentCommandRejectedV1;
 import com.flavors.contracts.events.v1.PaymentEscrowFrozenV1;
 import com.flavors.contracts.events.v1.PaymentReleaseAuthorizedV1;
@@ -17,6 +18,8 @@ import com.flavors.payment.repository.EscrowPaymentRepository;
 import com.flavors.payment.repository.EscrowReleaseOperationRepository;
 import com.flavors.payment.repository.PaymentTransactionRepository;
 import com.flavors.payment.service.EscrowCommandService;
+import com.flavors.payment.service.EscrowRefundService;
+import com.flavors.payment.service.RefundRejectedException;
 import com.flavors.platform.messaging.RetryLaterException;
 import com.flavors.platform.outbox.OutboxWriter;
 import com.flavors.service.AuditLogger;
@@ -48,22 +51,25 @@ public class EscrowCommandServiceImpl implements EscrowCommandService {
     private final PaymentTransactionRepository transactions;
     private final AuditLogger audit;
     private final OutboxWriter outbox;
+    private final EscrowRefundService refunds;
     private final Clock clock;
 
     @Autowired
     public EscrowCommandServiceImpl(EscrowPaymentRepository escrows, EscrowReleaseOperationRepository operations,
-                                    PaymentTransactionRepository transactions, AuditLogger audit, OutboxWriter outbox) {
-        this(escrows, operations, transactions, audit, outbox, Clock.systemUTC());
+                                    PaymentTransactionRepository transactions, AuditLogger audit, OutboxWriter outbox,
+                                    EscrowRefundService refunds) {
+        this(escrows, operations, transactions, audit, outbox, refunds, Clock.systemUTC());
     }
 
     EscrowCommandServiceImpl(EscrowPaymentRepository escrows, EscrowReleaseOperationRepository operations,
                              PaymentTransactionRepository transactions, AuditLogger audit, OutboxWriter outbox,
-                             Clock clock) {
+                             EscrowRefundService refunds, Clock clock) {
         this.escrows = escrows;
         this.operations = operations;
         this.transactions = transactions;
         this.audit = audit;
         this.outbox = outbox;
+        this.refunds = refunds;
         this.clock = clock;
     }
 
@@ -121,6 +127,18 @@ public class EscrowCommandServiceImpl implements EscrowCommandService {
                 String.valueOf(escrow.getId()), null, new PaymentReleaseAuthorizedV1(command.campaignId(),
                         escrow.getId(), operation.getId(), source.name(), operation.getOriginalAmountCents(),
                         operation.getFeeCents(), operation.getCreatorNetCents()));
+    }
+
+    @Override
+    @Transactional
+    public void refundEscrow(UUID messageId, RefundEscrowV1 command) {
+        try {
+            refunds.refundEscrow(command);
+        } catch (RefundRejectedException exception) {
+            reject(escrows.findByCampaignId(command.campaignId()).orElse(null),
+                    messageId, RefundEscrowV1.TYPE, command.campaignId(),
+                    exception.getMessage());
+        }
     }
 
     private static boolean sameAuthorization(EscrowReleaseOperation operation, AuthorizeReleaseV1 command,
@@ -198,12 +216,6 @@ public class EscrowCommandServiceImpl implements EscrowCommandService {
                 open.fail();
             }
         }
-    }
-
-    @Override
-    @Transactional
-    public void rejectUnsupported(UUID messageId, String commandType, long campaignId, String reason) {
-        reject(escrows.findByCampaignId(campaignId).orElse(null), messageId, commandType, campaignId, reason);
     }
 
     private boolean stale(EscrowPayment escrow, UUID messageId, String type, long campaignVersion) {

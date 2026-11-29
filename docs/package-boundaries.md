@@ -210,6 +210,11 @@ Nothing outside the three packages reads campaign internals any more: offer (EEC
 portfolios and storefronts (EEC-101) run in their own services. See the temporary database reads in
 [Architecture.md](Architecture.md#creator-service-eec-101). The list is frozen: no new class may join it.
 
+For EEC-57 storefronts, campaign publishes the versioned `CampaignStatusChangedV1` contract through the outbox.
+Offer owns the projection written by its inbox consumer and supplies eligibility through `InternalOffersV1`.
+Creator consumes that API on each storefront request. Offer's legacy brand-side campaign lock and creator's portfolio
+queries still belong to the later physical database split.
+
 Campaign retains read-only `CreatorProfile` and `SocialAccount` mappings in the backend. It reads profiles by
 user ID for display and approval checks, and checks whether a creator has a connected social account before
 accepting a campaign.

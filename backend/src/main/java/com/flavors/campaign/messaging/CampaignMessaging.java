@@ -32,6 +32,11 @@ public class CampaignMessaging {
     }
 
     @Bean
+    Declarables offerCampaignEventsQueue(MessagingTopology topology) {
+        return topology.offerEventsQueue();
+    }
+
+    @Bean
     EventConsumer campaignEventConsumer(EventConsumer.Factory factory, CampaignEventHandlers handlers,
                                         DisputeEventHandlers disputeHandlers) {
         return factory.forQueue(QUEUE, ProofSubmissionSubmittedV1.TYPE, PaymentPayoutConfirmedV1.TYPE,

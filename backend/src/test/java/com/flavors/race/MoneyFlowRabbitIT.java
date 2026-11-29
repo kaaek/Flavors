@@ -1,25 +1,31 @@
 package com.flavors.race;
 
+import static com.flavors.platform.messaging.MessagingTopology.OFFER_EVENTS_QUEUE;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.flavors.campaign.dto.ProofReviewRequest;
 import com.flavors.campaign.enums.ProofReviewDecision;
+import com.flavors.campaign.service.AdminCampaignService;
 import com.flavors.campaign.service.ProofReviewService;
+import com.flavors.contracts.events.v1.CampaignStatusChangedV1;
 import com.flavors.contracts.events.v1.ProofSubmissionSubmittedV1;
 import com.flavors.payment.provider.ProviderPaymentStatus;
 import com.flavors.payment.provider.SimulatedPaymentProvider;
 import com.flavors.payment.service.EscrowPayoutService;
 import com.flavors.payment.service.PaymentService;
+import com.flavors.platform.outbox.EventCodec;
 import com.flavors.platform.outbox.OutboxWriter;
 import com.flavors.proof.FakeProofConfiguration;
 import com.flavors.support.LockChoreography;
 import java.io.IOException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -79,6 +85,39 @@ class MoneyFlowRabbitIT {
     @Autowired TransactionTemplate tx;
     @Autowired JdbcTemplate jdbc;
     @Autowired RabbitMQContainer rabbit;
+    @Autowired RabbitTemplate amqp;
+    @Autowired EventCodec codec;
+    @Autowired AdminCampaignService adminCampaigns;
+
+    @Test
+    void adminRemovalRoutesTheCommittedEventToTheOfferQueueWhileOfferIsOffline() {
+        Fixture f = fixture();
+        adminCampaigns.remove(f.campaign(), user("ADMIN"), "Rules violation");
+        until(() -> count("SELECT count(*) FROM outbox WHERE type = 'campaign.status-changed' "
+                + "AND aggregate_id = ?::text AND published_at IS NOT NULL", f) == 1,
+                "the relay publishes while the offer queue has no listener");
+
+        List<CampaignStatusChangedV1> received = new ArrayList<>();
+        until(() -> {
+            // Single-active quorum queues use a subscription, which the timed receive opens.
+            var message = amqp.receive(OFFER_EVENTS_QUEUE, 500);
+            if (message != null) {
+                var change = codec.decode(message.getBody(), CampaignStatusChangedV1.class).payload();
+                if (change.campaignId() == f.campaign()) {
+                    received.add(change);
+                }
+            }
+            return !received.isEmpty();
+        }, "offer's durable queue receives the removal");
+
+        assertThat(received).singleElement().satisfies(change -> {
+            assertThat(change.fromStatus()).isEqualTo("AWAITING_PAYMENT");
+            assertThat(change.toStatus()).isEqualTo("REMOVED");
+            assertThat(change.campaignVersion()).isGreaterThan(0);
+        });
+        assertThat(campaign(f)).isEqualTo("REMOVED");
+        assertThat(deadLetters()).isEmpty();
+    }
 
     @Test // T13, T16 on the real broker: the whole saga, then the relay publishes every row of the outbox again
     void theSagaCompletesOverTheBrokerAndPublishingTheWholeOutboxAgainChangesNothing() throws Exception {
@@ -156,13 +195,18 @@ class MoneyFlowRabbitIT {
 
     // ---- helpers ---------------------------------------------------------------------------------------------------
 
-    /** Waits until the relay has published everything and every queue is empty (nothing delivered, nothing unacked). */
+    /** Waits until the relay and the queues consumed by this backend-only test are idle. */
     private void quiet() {
-        until(() -> jdbc.queryForObject("SELECT count(*) FROM outbox WHERE published_at IS NULL", Integer.class) == 0
-                && queueDepths().values().stream().allMatch(depth -> depth == 0), "the relay and the queues are quiet");
+        until(this::moneyFlowIdle, "the relay and the queues are quiet");
         // One more look: a consumer may have written a reply between the two reads above.
-        until(() -> jdbc.queryForObject("SELECT count(*) FROM outbox WHERE published_at IS NULL", Integer.class) == 0
-                && queueDepths().values().stream().allMatch(depth -> depth == 0), "the replies are delivered too");
+        until(this::moneyFlowIdle, "the replies are delivered too");
+    }
+
+    private boolean moneyFlowIdle() {
+        return jdbc.queryForObject("SELECT count(*) FROM outbox WHERE published_at IS NULL", Integer.class) == 0
+                && queueDepths().entrySet().stream()
+                        .filter(entry -> !OFFER_EVENTS_QUEUE.equals(entry.getKey()))
+                        .allMatch(entry -> entry.getValue() == 0);
     }
 
     private Map<String, Integer> queueDepths() {

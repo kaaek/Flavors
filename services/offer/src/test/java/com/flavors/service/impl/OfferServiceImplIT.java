@@ -1,9 +1,20 @@
 package com.flavors.service.impl;
 
+import static com.flavors.platform.messaging.MessagingTopology.OFFER_EVENTS_QUEUE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
+import static org.hamcrest.Matchers.is;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.flavors.TestcontainersConfiguration;
+import com.flavors.contracts.EventEnvelope;
+import com.flavors.contracts.Exchanges;
+import com.flavors.contracts.events.v1.CampaignStatusChangedV1;
+import com.flavors.contracts.internal.v1.InternalOffersV1;
 import com.flavors.dto.OfferRequest;
 import com.flavors.dto.OfferResponse;
 import com.flavors.enums.OfferState;
@@ -11,14 +22,20 @@ import com.flavors.exception.CampaignNotFoundException;
 import com.flavors.exception.OfferCreatorRequiredException;
 import com.flavors.exception.OfferLockedException;
 import com.flavors.exception.OfferValidationException;
+import com.flavors.platform.outbox.EventCodec;
 import com.flavors.service.OfferService;
+import com.jayway.jsonpath.JsonPath;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.time.Clock;
 import java.time.DayOfWeek;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -30,22 +47,57 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.amqp.core.Message;
+import org.springframework.amqp.core.MessageBuilder;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.testcontainers.rabbitmq.RabbitMQContainer;
+import org.testcontainers.utility.DockerImageName;
 
 /**
  * UC-F10.1 against real Postgres: TC-F10.1.1 to TC-F10.1.4, EX-F10.1.1 to EX-F10.1.3, every field rule, who may change
  * the offer and when, and whether it is live (FR-F10.4). Each test makes its own brand, creator and campaign.
  */
-@Import(TestcontainersConfiguration.class)
-@SpringBootTest
+@Import({TestcontainersConfiguration.class, OfferServiceImplIT.RabbitInfrastructure.class})
+@SpringBootTest(properties = {
+        "flavors.platform.messaging.consumers-enabled=true",
+        "flavors.platform.messaging.retry-delays=100ms",
+        "flavors.platform.messaging.max-attempts=2"})
+@AutoConfigureMockMvc
 class OfferServiceImplIT {
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class RabbitInfrastructure {
+
+        @Bean
+        @ServiceConnection
+        RabbitMQContainer rabbit() {
+            return new RabbitMQContainer(DockerImageName.parse("rabbitmq:4-alpine"));
+        }
+
+        @Bean
+        Clock offerTestClock() {
+            return TEST_CLOCK;
+        }
+    }
 
     /** The service reads "today" and the expiry midnight in this zone, so the tests do too. */
     private static final ZoneId BEIRUT = ZoneId.of("Asia/Beirut");
-    private static final LocalDate TODAY = LocalDate.now(BEIRUT);
+    private static final Clock TEST_CLOCK = Clock.fixed(Instant.parse("2026-11-28T13:00:00Z"), BEIRUT);
+    private static final LocalDate TODAY = LocalDate.now(TEST_CLOCK);
 
     private static final List<DayOfWeek> WEEKDAYS = List.of(DayOfWeek.MONDAY, DayOfWeek.TUESDAY,
             DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY);
@@ -58,6 +110,20 @@ class OfferServiceImplIT {
 
     @Autowired
     DataSource dataSource;
+
+    @Autowired
+    MockMvc mvc;
+
+    @Autowired
+    RabbitTemplate rabbit;
+
+    @Autowired
+    EventCodec codec;
+
+    @DynamicPropertySource
+    static void claimKeys(DynamicPropertyRegistry registry) {
+        OfferClaimServiceIT.claimKeys(registry);
+    }
 
     // TC-F10.1.1
     @Test
@@ -459,6 +525,109 @@ class OfferServiceImplIT {
         assertThat(state(brand, campaign)).isEqualTo(OfferState.PAUSED);
     }
 
+    // EEC-95 T24 / EEC-42: the real broker drives storefront eligibility and diner claim availability.
+    @Test
+    void consumingRemovalEndsTheOfferAndItsClaimsEvenAfterDuplicateAndStaleDelivery() throws Exception {
+        Brand brand = brand("Hamra");
+        long creator = creator();
+        jdbc.update("UPDATE creator_profile SET storefront_slug = ? WHERE user_id = ?", "t24-" + creator, creator);
+        long campaign = draft(brand, creator);
+        long offer = service.save(brand.id, campaign, minimal(20)).id();
+        jdbc.update("UPDATE campaign SET status = 'ACTIVE' WHERE id = ?", campaign);
+        assertThat(service.listLiveForCreator(creator)).isEmpty();
+        var claimRequest = post("/api/public/offers/{offerId}/claims", offer)
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"phone":"+12025550123","consentAccepted":true}
+                        """);
+        var csrf = mvc.perform(claimRequest).andExpect(status().isForbidden()).andReturn()
+                .getResponse().getCookie("XSRF-TOKEN");
+        assertThat(csrf).isNotNull();
+        claimRequest.cookie(csrf).header("X-XSRF-TOKEN", csrf.getValue());
+        mvc.perform(claimRequest).andExpect(status().isNotFound());
+        awaitConsumed(publishChange(brand, creator, campaign, "AWAITING_PAYMENT", "ACTIVE", 1));
+
+        assertThat(state(brand, campaign)).isEqualTo(OfferState.LIVE);
+        mvc.perform(get(InternalOffersV1.STOREFRONT_PATH, creator)
+                        .header(InternalOffersV1.KEY_HEADER, "test-internal-key"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers.length()").value(1))
+                .andExpect(jsonPath("$.offers[0].id").value(is(offer), Long.class));
+        var issuedClaim = mvc.perform(claimRequest).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UNUSED"))
+                .andExpect(jsonPath("$.offer.restaurant").value("Karim Burgers"))
+                .andReturn().getResponse();
+        String token = JsonPath.read(issuedClaim.getContentAsString(), "$.qrToken");
+        var getClaim = get("/api/public/claims").header("X-Claim-Token", token);
+        mvc.perform(getClaim).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("UNUSED"));
+
+        Instant removedAt = Instant.parse("2026-11-28T10:00:00Z");
+        UUID removal = UUID.randomUUID();
+        Message removed = changeMessage(removal, brand, creator, campaign, "ACTIVE", "REMOVED", 3, removedAt);
+        rabbit.send(Exchanges.EVENTS, CampaignStatusChangedV1.TYPE, removed);
+        awaitConsumed(removal);
+        rabbit.send(Exchanges.EVENTS, CampaignStatusChangedV1.TYPE, removed);
+        awaitConsumed(publishChange(brand, creator, campaign, "ACTIVE", "REMOVED", 3));
+        awaitConsumed(publishChange(brand, creator, campaign, "AWAITING_PAYMENT", "ACTIVE", 2));
+
+        assertThat(inboxCount(removal)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT status FROM campaign WHERE id = ?", String.class, campaign))
+                .isEqualTo("ACTIVE");
+        assertThat(jdbc.queryForMap("""
+                SELECT status, campaign_version, changed_at = ?::timestamptz AS same_removal
+                FROM offer_campaign_status WHERE campaign_id = ?
+                """, removedAt.toString(), campaign))
+                .containsEntry("status", "REMOVED").containsEntry("campaign_version", 3L)
+                .containsEntry("same_removal", true);
+
+        assertThat(state(brand, campaign)).isEqualTo(OfferState.ENDED);
+        mvc.perform(get(InternalOffersV1.STOREFRONT_PATH, creator)
+                        .header(InternalOffersV1.KEY_HEADER, "test-internal-key"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers").isEmpty());
+        mvc.perform(claimRequest).andExpect(status().isConflict());
+        mvc.perform(claimRequest.content("""
+                {"phone":"+12025550124","consentAccepted":true}
+                """)).andExpect(status().isConflict());
+        mvc.perform(getClaim).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UNAVAILABLE"))
+                .andExpect(jsonPath("$.qrToken").doesNotExist());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM offer_claim WHERE offer_id = ?", Long.class, offer))
+                .isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"PROOF_SUBMITTED", "CANCELLED", "DISPUTED"})
+    void leavingActiveAlsoTakesTheOfferOffTheStorefront(String newStatus) {
+        Brand brand = brand("Hamra");
+        long creator = creator();
+        long campaign = draft(brand, creator);
+        long offer = service.save(brand.id, campaign, minimal(20)).id();
+
+        awaitConsumed(publishChange(brand, creator, campaign, "AWAITING_PAYMENT", "ACTIVE", 1));
+        assertThat(service.listLiveForCreator(creator)).extracting(InternalOffersV1.LiveOffer::id)
+                .containsExactly(offer);
+        awaitConsumed(publishChange(brand, creator, campaign, "ACTIVE", newStatus, 2));
+        assertThat(service.listLiveForCreator(creator)).isEmpty();
+    }
+
+    @Test
+    void failingProjectionWriteRollsBackInboxAndIsRetriedBeforeDeadLettering() {
+        Brand brand = brand("Hamra");
+        long creator = creator();
+        long campaign = draft(brand, creator);
+        UUID invalid = UUID.randomUUID();
+        rabbit.send(Exchanges.EVENTS, CampaignStatusChangedV1.TYPE,
+                changeMessage(invalid, brand, creator, campaign, "ACTIVE", "REMOVED", 2, null));
+
+        Message deadLetter = rabbit.receive(OFFER_EVENTS_QUEUE + ".dlq", 15_000);
+        assertThat(deadLetter).isNotNull();
+        assertThat(deadLetter.getMessageProperties().getMessageId()).isEqualTo(invalid.toString());
+        assertThat(deadLetter.getMessageProperties().getHeaders()).containsEntry("x-flavors-attempt", 2);
+        assertThat(inboxCount(invalid)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM offer_campaign_status WHERE campaign_id = ?",
+                Integer.class, campaign)).isZero();
+    }
+
     // FR-F10.4
     @Test
     void anActiveOfferStopsAtItsExpiry() {
@@ -468,13 +637,40 @@ class OfferServiceImplIT {
         service.save(brand.id, campaign, minimal(20));
         setStatus(campaign, "ACTIVE");
 
-        jdbc.update("UPDATE offer SET expires_at = now() - interval '1 minute' WHERE campaign_id = ?", campaign);
+        jdbc.update("UPDATE offer SET expires_at = ? WHERE campaign_id = ?",
+                TEST_CLOCK.instant().minusSeconds(60).atOffset(ZoneOffset.UTC), campaign);
 
         assertThat(state(brand, campaign)).isEqualTo(OfferState.EXPIRED);
         assertThat(service.listLiveForCreator(creator)).isEmpty();
     }
 
     // ---- Helpers ----
+
+    private UUID publishChange(Brand brand, long creator, long campaign, String from, String to, long version) {
+        UUID id = UUID.randomUUID();
+        rabbit.send(Exchanges.EVENTS, CampaignStatusChangedV1.TYPE,
+                changeMessage(id, brand, creator, campaign, from, to, version, Instant.now()));
+        return id;
+    }
+
+    private Message changeMessage(UUID id, Brand brand, long creator, long campaign, String from, String to,
+                                  long version, Instant changedAt) {
+        var payload = new CampaignStatusChangedV1(campaign, brand.id, creator, "Summer menu launch", from, to,
+                version, changedAt);
+        var envelope = new EventEnvelope<>(id, CampaignStatusChangedV1.TYPE, CampaignStatusChangedV1.VERSION, null,
+                Instant.now(), "campaign", Long.toString(campaign), version, payload);
+        return MessageBuilder.withBody(codec.encode(envelope)).setMessageId(id.toString())
+                .setType(CampaignStatusChangedV1.TYPE).build();
+    }
+
+    private void awaitConsumed(UUID id) {
+        await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> assertThat(inboxCount(id)).isEqualTo(1));
+    }
+
+    private int inboxCount(UUID id) {
+        return jdbc.queryForObject("SELECT count(*) FROM inbox WHERE consumer = ? AND message_id = ?",
+                Integer.class, OFFER_EVENTS_QUEUE, id);
+    }
 
     private record Brand(long id, List<Long> branchIds) {
     }
@@ -514,9 +710,14 @@ class OfferServiceImplIT {
                 """, Long.class, brand.id, creator, TODAY.plusDays(1), TODAY.plusDays(20));
     }
 
-    /** Moves the campaign on directly: the stories that do it in the app (answer, payment, proof) are tested elsewhere. */
+    /** Sets up matching campaign and projection snapshots for tests of existing offer rules. */
     private void setStatus(long campaign, String status) {
         jdbc.update("UPDATE campaign SET status = ? WHERE id = ?", status, campaign);
+        jdbc.update("""
+                INSERT INTO offer_campaign_status (campaign_id, brand_id, creator_id, status, campaign_version, changed_at)
+                SELECT id, brand_id, creator_id, status, state_version, updated_at FROM campaign WHERE id = ?
+                ON CONFLICT (campaign_id) DO UPDATE SET status = EXCLUDED.status
+                """, campaign);
     }
 
     /** One diner's claim, scanned at the till: the rows the redemption story (UC-F11.1) will write. */

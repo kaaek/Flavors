@@ -17,6 +17,7 @@ import com.flavors.mapper.OfferMapper;
 import com.flavors.platform.audit.AuditLogger;
 import com.flavors.repository.OfferBrandReader;
 import com.flavors.repository.OfferCampaignRepository;
+import com.flavors.repository.OfferCampaignStatusRepository;
 import com.flavors.repository.OfferRepository;
 import com.flavors.service.OfferService;
 import java.math.BigDecimal;
@@ -67,6 +68,7 @@ class OfferServiceImpl implements OfferService {
 
     private final OfferRepository offers;
     private final OfferCampaignRepository campaigns;
+    private final OfferCampaignStatusRepository campaignStatuses;
     private final OfferBrandReader brands;
     private final OfferMapper mapper;
     private final AuditLogger auditLogger;
@@ -77,11 +79,13 @@ class OfferServiceImpl implements OfferService {
      * @param zone the restaurants' time zone: "today" for the expiry rule, and the midnight the offer stops at. The same
      *             setting as the campaign's start date rule.
      */
-    OfferServiceImpl(OfferRepository offers, OfferCampaignRepository campaigns, OfferBrandReader brands,
+    OfferServiceImpl(OfferRepository offers, OfferCampaignRepository campaigns,
+                     OfferCampaignStatusRepository campaignStatuses, OfferBrandReader brands,
                      OfferMapper mapper, AuditLogger auditLogger, Clock clock,
                      @Value("${flavors.campaign.zone:Asia/Beirut}") String zone) {
         this.offers = offers;
         this.campaigns = campaigns;
+        this.campaignStatuses = campaignStatuses;
         this.brands = brands;
         this.mapper = mapper;
         this.auditLogger = auditLogger;
@@ -92,9 +96,15 @@ class OfferServiceImpl implements OfferService {
     @Override
     @Transactional(readOnly = true)
     public Optional<OfferResponse> get(long brandId, long campaignId) {
+        var removal = campaignStatuses.findByCampaignIdAndBrandIdAndStatus(campaignId, brandId, CampaignStatus.REMOVED);
+        if (removal.isPresent()) {
+            return offers.findByCampaignId(campaignId)
+                    .map(offer -> toResponse(offer, removal.get().getCreatorId(), CampaignStatus.REMOVED));
+        }
         OfferCampaign campaign = campaigns.findByIdAndBrandId(campaignId, brandId)
                 .orElseThrow(CampaignNotFoundException::new);
-        return offers.findByCampaignId(campaignId).map(offer -> toResponse(offer, campaign));
+        return offers.findByCampaignId(campaignId)
+                .map(offer -> toResponse(offer, campaign.getCreatorId(), campaign.getStatus()));
     }
 
     @Override
@@ -123,7 +133,7 @@ class OfferServiceImpl implements OfferService {
 
         auditLogger.record(existing.isPresent() ? "OFFER_UPDATED" : "OFFER_CREATED", "campaign", campaignId,
                 Map.of("offerId", offer.getId(), "discountPercent", (int) checked.discountPercent()));
-        return toResponse(offer, campaign);
+        return toResponse(offer, campaign.getCreatorId(), campaign.getStatus());
     }
 
     /**
@@ -153,25 +163,25 @@ class OfferServiceImpl implements OfferService {
         return OfferState.NOT_LIVE_YET;
     }
 
-    private OfferResponse toResponse(Offer offer, OfferCampaign campaign) {
+    private OfferResponse toResponse(Offer offer, Long creatorId, CampaignStatus status) {
         long redemptions = offers.countRedemptions(offer.getId());
-        OfferState state = stateOf(campaign.getStatus(), offer.getExpiresAt(), offer.getMaxRedemptions(), redemptions,
+        OfferState state = stateOf(status, offer.getExpiresAt(), offer.getMaxRedemptions(), redemptions,
                 clock.instant());
-        return mapper.toResponse(offer, campaign, zone, redemptions, state, EDITABLE.contains(campaign.getStatus()));
+        return mapper.toResponse(offer, creatorId, zone, redemptions, state, EDITABLE.contains(status));
     }
 
     @Override
     @Transactional(readOnly = true)
     public List<InternalOffersV1.LiveOffer> listLiveForCreator(long creatorId) {
         Instant now = clock.instant();
-        return campaigns.findPublicCandidates(creatorId).stream()
+        return campaignStatuses.findPublicCandidates(creatorId, CampaignStatus.ACTIVE).stream()
                 .filter(candidate -> {
                     Offer offer = candidate.getOffer();
                     long uses = offer.getMaxRedemptions() == null ? 0 : offers.countRedemptions(offer.getId());
-                    return stateOf(candidate.getCampaign().getStatus(), offer.getExpiresAt(),
+                    return stateOf(CampaignStatus.ACTIVE, offer.getExpiresAt(),
                             offer.getMaxRedemptions(), uses, now) == OfferState.LIVE;
                 })
-                .map(candidate -> mapper.toStorefront(candidate.getOffer(), candidate.getCampaign(), zone))
+                .map(candidate -> mapper.toStorefront(candidate.getOffer(), candidate.getCampaign().getBrandId(), zone))
                 .toList();
     }
 

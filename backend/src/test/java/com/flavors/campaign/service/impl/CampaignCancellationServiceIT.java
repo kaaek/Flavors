@@ -11,14 +11,15 @@ import com.flavors.campaign.entity.Campaign.MoneyOutcome;
 import com.flavors.campaign.service.AdminPaymentMonitoringService;
 import com.flavors.campaign.service.CampaignCancellationService;
 import com.flavors.campaign.service.CampaignCancellationService.Side;
+import com.flavors.contracts.commands.v1.RefundEscrowV1;
+import com.flavors.contracts.events.v1.PaymentEscrowRefundedV1;
+import com.flavors.contracts.events.v1.ProofSubmissionSubmittedV1;
 import com.flavors.exception.CampaignCancellationException;
 import com.flavors.exception.CampaignNotFoundException;
 import com.flavors.exception.IdempotencyConflictException;
 import com.flavors.exception.ValidationFailedException;
 import com.flavors.platform.messaging.testing.InProcessBus;
 import com.flavors.platform.outbox.OutboxWriter;
-import com.flavors.support.PaymentRefundStandIn;
-import com.flavors.contracts.events.v1.ProofSubmissionSubmittedV1;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -36,17 +37,13 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * UC-F9.1 / EEC-55, the stage rules end to end against a real database: TC-F9.1.1 to TC-F9.1.4, the warning, the record of
- * every cancellation (FR-F9.5), the one extension of the posting date, and the money as commands in the outbox.
- *
- * <p>The refund half is played by {@link PaymentRefundStandIn}: payment's refund handler is not on develop yet (see the
- * class comment there). What these tests prove about money is what campaign decides and sends, and what it does with
- * payment's confirmation.
+ * every cancellation (FR-F9.5), the one extension of the posting date, and the refund through both real consumers.
  *
  * <p>Dates are set a few days either side of today, never at the edge, because the service reads the Beirut date and the
  * database the server's: the exact boundaries are in {@link CancellationRulesTest}.
  */
 @Import(TestcontainersConfiguration.class)
-@SpringBootTest
+@SpringBootTest(properties = "flavors.whish.mode=demo")
 class CampaignCancellationServiceIT {
 
     @Autowired CampaignCancellationService cancellations;
@@ -56,13 +53,10 @@ class CampaignCancellationServiceIT {
     @Autowired OutboxWriter outbox;
     @Autowired InProcessBus bus;
 
-    private PaymentRefundStandIn payment;
-
     @BeforeEach
     void settle() {
         bus.reset();
         bus.drain();
-        payment = new PaymentRefundStandIn(jdbc, tx, outbox, bus);
     }
 
     // ---- TC-F9.1.1 creator has not accepted: Karim cancels, not charged ----------------------------------------------
@@ -162,33 +156,27 @@ class CampaignCancellationServiceIT {
         assertThat(pendingPayment.moneyOutcome()).isNull();
         assertThat(pendingPayment.escrow().refunds().authorizedCount()).isZero();
 
-        // Payment refunds and confirms (stood in for): campaign records how the money ended, once.
-        assertThat(payment.refund(f.campaign(), f.escrow())).isEqualTo(1);
-        assertThat(moneyOutcome(f)).isEqualTo("REFUNDED");
+        assertRefundAndReplay(f, "CANCELLED_BEFORE_WORK");
         var confirmedPayment = monitoring.get(f.campaign(), 0, 20).payment();
         assertThat(confirmedPayment.moneyOutcome()).isEqualTo(MoneyOutcome.REFUNDED);
         assertThat(confirmedPayment.paymentStatus()).isEqualTo(AdminPaymentMonitoringService.Status.REFUNDED);
         assertThat(confirmedPayment.refundPending()).isFalse();
-        assertThat(status(f)).isEqualTo("CANCELLED");
-        assertThat(audits("CAMPAIGN_REFUND_CONFIRMED", f)).isEqualTo(1);
-        assertThat(notifications("ESCROW_REFUNDED", f)).isEqualTo(2);
-        assertThat(bus.deadLetters()).isEmpty();
     }
 
     @Test
     void theRefundConfirmationAgainChangesNothing() {
         Fixture f = fixture(Status.ACTIVE, 3, 10, true);
         cancellations.cancel(Side.BRAND, f.brand(), f.campaign(), key());
-        payment.refund(f.campaign(), f.escrow());
+        bus.drain();
         long version = version(f);
 
         bus.redeliver(jdbc.queryForObject("SELECT message_id::text FROM outbox WHERE type = 'payment.escrow-refunded' "
                 + "AND payload->>'campaignId' = ?", String.class, Long.toString(f.campaign())));
         // And the same fact under another message id (a payment replica that refunds again would be a bug, but campaign
         // must still not apply it twice).
-        tx.executeWithoutResult(s -> outbox.write("payment.escrow-refunded", 1, "escrow_payment",
-                Long.toString(f.escrow()), null, new com.flavors.contracts.events.v1.PaymentEscrowRefundedV1(
-                        f.campaign(), f.escrow(), 65000, "CANCELLED_BEFORE_WORK", java.time.Instant.now())));
+        tx.executeWithoutResult(s -> outbox.write(PaymentEscrowRefundedV1.TYPE, PaymentEscrowRefundedV1.VERSION,
+                "escrow_payment", Long.toString(f.escrow()), null, new PaymentEscrowRefundedV1(
+                        f.campaign(), f.escrow(), 65000, "CANCELLED_BEFORE_WORK", Instant.now())));
         bus.drain();
 
         assertThat(version(f)).isEqualTo(version);
@@ -281,8 +269,7 @@ class CampaignCancellationServiceIT {
         assertThat(warnings(f.brand())).isZero();
         assertThat(cancellationRow(f)).containsEntry("stage", "NO_PROOF_BY_DEADLINE").containsEntry("outcome", "FULL_REFUND");
 
-        payment.refund(f.campaign(), f.escrow());
-        assertThat(moneyOutcome(f)).isEqualTo("REFUNDED");
+        assertRefundAndReplay(f, "NO_PROOF_BY_DEADLINE");
     }
 
     @Test
@@ -465,7 +452,7 @@ class CampaignCancellationServiceIT {
         assertThat(after.cancellation().cancelledBy()).isEqualTo("CREATOR");
         assertThat(after.cancellation().stage()).isEqualTo("BEFORE_WORK");
         assertThat(after.cancellation().refunded()).isFalse();
-        payment.refund(paid.campaign(), paid.escrow());
+        bus.drain();
         assertThat(cancellations.options(Side.BRAND, paid.brand(), paid.campaign()).cancellation().refunded()).isTrue();
     }
 
@@ -524,7 +511,13 @@ class CampaignCancellationServiceIT {
         long escrowId = 0;
         if (escrow) {
             escrowId = jdbc.queryForObject("INSERT INTO escrow_payment (campaign_id, amount_cents, provider, status, "
-                    + "held_at) VALUES (?, 65000, 'test-only', 'HELD', now()) RETURNING id", Long.class, campaign);
+                    + "held_at) VALUES (?, 65000, 'DEMO', 'HELD', now()) RETURNING id", Long.class, campaign);
+            long charge = jdbc.queryForObject("""
+                    INSERT INTO payment_transaction (escrow_id, type, status, amount_cents, provider_ref,
+                                                     activation_outcome)
+                    VALUES (?, 'CHARGE', 'SUCCEEDED', 65000, ?, 'ACTIVATED') RETURNING id
+                    """, Long.class, escrowId, "demo-charge-" + UUID.randomUUID());
+            jdbc.update("UPDATE campaign SET activated_charge_txn_id = ? WHERE id = ?", charge, campaign);
         }
         if (status == Status.PROOF_SUBMITTED) {
             long submission = jdbc.queryForObject("INSERT INTO proof_submission (campaign_id, round, status, "
@@ -550,6 +543,36 @@ class CampaignCancellationServiceIT {
 
     private String moneyOutcome(Fixture f) {
         return jdbc.queryForObject("SELECT money_outcome FROM campaign WHERE id = ?", String.class, f.campaign());
+    }
+
+    private void assertRefundAndReplay(Fixture f, String reason) {
+        bus.drain();
+        assertRefund(f, reason);
+
+        String commandId = jdbc.queryForObject("SELECT message_id::text FROM outbox WHERE type = ? "
+                + "AND aggregate_id = ?", String.class, RefundEscrowV1.TYPE, Long.toString(f.campaign()));
+        bus.redeliver(commandId);
+        bus.drain();
+        assertRefund(f, reason);
+    }
+
+    private void assertRefund(Fixture f, String reason) {
+        assertThat(status(f)).isEqualTo("CANCELLED");
+        assertThat(moneyOutcome(f)).isEqualTo("REFUNDED");
+        assertThat(jdbc.queryForMap("SELECT status, refunded_cents FROM escrow_payment WHERE id = ?", f.escrow()))
+                .containsEntry("status", "REFUNDED").containsEntry("refunded_cents", 65_000L);
+        assertThat(jdbc.queryForList("SELECT status, amount_cents FROM payment_transaction WHERE escrow_id = ? "
+                + "AND type = 'REFUND'", f.escrow())).singleElement()
+                .satisfies(refund -> assertThat(refund).containsEntry("status", "SUCCEEDED")
+                        .containsEntry("amount_cents", 65_000L));
+        assertThat(jdbc.queryForList("SELECT payload->>'reason' FROM outbox WHERE type = ? AND aggregate_id = ?",
+                String.class, PaymentEscrowRefundedV1.TYPE, Long.toString(f.escrow()))).containsExactly(reason);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_log WHERE action = 'ESCROW_REFUNDED' "
+                + "AND entity_type = 'escrow_payment' AND entity_id = ?", Integer.class, f.escrow())).isEqualTo(1);
+        assertThat(audits("CAMPAIGN_REFUND_CONFIRMED", f)).isEqualTo(1);
+        assertThat(notifications("ESCROW_REFUNDED", f)).isEqualTo(2);
+        assertThat(bus.deadLetters()).isEmpty();
+        assertThat(bus.parked()).isEmpty();
     }
 
     /** The types of the commands campaign wrote for this campaign, in order. */

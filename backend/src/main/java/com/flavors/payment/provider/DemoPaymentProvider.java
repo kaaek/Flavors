@@ -73,4 +73,17 @@ public class DemoPaymentProvider implements PaymentProvider {
         }
         return "demo-refund:" + reference;
     }
+
+    /** Returns a refund reference for a persisted, successfully activated demo charge, even after a restart. */
+    public String refundConfirmedCharge(String reference, long amountCents, String currency) {
+        if (reference == null || reference.isBlank() || amountCents <= 0 || !"USD".equals(currency)) {
+            throw new IllegalArgumentException("Invalid demo refund details.");
+        }
+
+        if (hasCheckout(reference)) {
+            return refund(reference, amountCents, currency);
+        }
+
+        return "demo-refund:" + reference;
+    }
 }

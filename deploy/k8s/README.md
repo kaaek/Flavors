@@ -79,6 +79,12 @@ provide an optional `flavors-creator-config` ConfigMap with
 `FLAVORS_INSTAGRAM_CLIENT_ID`, `FLAVORS_INSTAGRAM_CONFIG_ID`, and
 `FLAVORS_INSTAGRAM_REDIRECT_URI`. Put the existing secrets in
 `flavors-creator-instagram`, under keys `client-secret` and `token-encryption-key`.
+
+For the EEC-57 rollout, let backend apply V17 before starting the new offer image. Cut over campaign writers together
+with the migration so an old backend cannot change eligibility after the one-time projection seed. Backend and offer
+use the same RabbitMQ vhost and `flavors.platform.messaging` topology settings. The backend declares `offer.events-in`
+even while offer is offline, and offer readiness includes RabbitMQ. Monitor `offer.events-in` and `offer.events-in.dlq`
+for delayed or failed projection updates.
 Use namespace `flavors` for both resources. Creator runs as one replica with a
 `Recreate` rollout because OAuth state lives in its servlet session. Restarting
 the pod loses in-flight OAuth state. Creator refresh is disabled in Phase 4A.

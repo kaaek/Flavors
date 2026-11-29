@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -16,6 +17,7 @@ import static org.mockito.Mockito.when;
 import com.flavors.contracts.commands.v1.AuthorizeReleaseV1;
 import com.flavors.contracts.commands.v1.ClosePaymentWindowV1;
 import com.flavors.contracts.commands.v1.FreezeEscrowV1;
+import com.flavors.contracts.commands.v1.RefundEscrowV1;
 import com.flavors.contracts.events.v1.PaymentCommandRejectedV1;
 import com.flavors.contracts.events.v1.PaymentEscrowFrozenV1;
 import com.flavors.contracts.events.v1.PaymentReleaseAuthorizedV1;
@@ -29,6 +31,8 @@ import com.flavors.payment.enums.ReleaseAuthorizationSource;
 import com.flavors.payment.repository.EscrowPaymentRepository;
 import com.flavors.payment.repository.EscrowReleaseOperationRepository;
 import com.flavors.payment.repository.PaymentTransactionRepository;
+import com.flavors.payment.service.EscrowRefundService;
+import com.flavors.payment.service.RefundRejectedException;
 import com.flavors.platform.messaging.RetryLaterException;
 import com.flavors.platform.outbox.OutboxWriter;
 import com.flavors.service.AuditLogger;
@@ -60,8 +64,9 @@ class EscrowCommandServiceImplTest {
     private final PaymentTransactionRepository transactions = mock(PaymentTransactionRepository.class);
     private final AuditLogger audit = mock(AuditLogger.class);
     private final OutboxWriter outbox = mock(OutboxWriter.class);
+    private final EscrowRefundService refunds = mock(EscrowRefundService.class);
     private final EscrowCommandServiceImpl service = new EscrowCommandServiceImpl(escrows, operations, transactions, audit,
-            outbox, Clock.fixed(NOW, ZoneOffset.UTC));
+            outbox, refunds, Clock.fixed(NOW, ZoneOffset.UTC));
     private EscrowPayment escrow;
 
     @BeforeEach
@@ -214,12 +219,14 @@ class EscrowCommandServiceImplTest {
     }
 
     @Test
-    void aCommandThatIsNotImplementedYetIsAnsweredWithARejection() {
-        service.rejectUnsupported(ID, "payment.cmd.refund-escrow", 42L, "REFUND_NOT_IMPLEMENTED");
+    void anUnsupportedRefundReasonIsAnsweredWithARejection() {
+        RefundEscrowV1 command = new RefundEscrowV1(42L, "UNKNOWN", 20_000, null, 3);
+        doThrow(new RefundRejectedException("UNSUPPORTED_REFUND_REASON")).when(refunds).refundEscrow(command);
+
+        service.refundEscrow(ID, command);
 
         verify(outbox).write(eq(PaymentCommandRejectedV1.TYPE), eq(1), eq("campaign"), eq("42"), isNull(),
-                eq(new PaymentCommandRejectedV1(42L, ID.toString(), "payment.cmd.refund-escrow",
-                        "REFUND_NOT_IMPLEMENTED")));
+                eq(new PaymentCommandRejectedV1(42L, ID.toString(), RefundEscrowV1.TYPE, "UNSUPPORTED_REFUND_REASON")));
     }
 
     private static int anyInt() {

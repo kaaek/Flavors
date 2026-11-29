@@ -4,14 +4,11 @@ import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.campaign.entity.Campaign;
 import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.contracts.EventEnvelope;
-import com.flavors.contracts.events.v1.CampaignProofSubmissionAcceptedV1;
-import com.flavors.contracts.events.v1.CampaignProofSubmissionRefusedV1;
 import com.flavors.contracts.events.v1.PaymentCommandRejectedV1;
 import com.flavors.contracts.events.v1.PaymentEscrowRefundedV1;
 import com.flavors.contracts.events.v1.PaymentPayoutConfirmedV1;
 import com.flavors.contracts.events.v1.ProofSubmissionSubmittedV1;
 import com.flavors.entity.Notification;
-import com.flavors.platform.outbox.OutboxWriter;
 import com.flavors.repository.NotificationRepository;
 import com.flavors.service.AuditLogger;
 import java.time.Clock;
@@ -37,18 +34,18 @@ public class CampaignEventHandlers {
     static final Duration REVIEW_PERIOD = Duration.ofDays(5);
 
     private final CampaignRepository campaigns;
-    private final OutboxWriter outbox;
+    private final CampaignOutbox outbox;
     private final AuditLogger audit;
     private final NotificationRepository notifications;
     private final Clock clock;
 
     @Autowired
-    public CampaignEventHandlers(CampaignRepository campaigns, OutboxWriter outbox, AuditLogger audit,
+    public CampaignEventHandlers(CampaignRepository campaigns, CampaignOutbox outbox, AuditLogger audit,
                                  NotificationRepository notifications) {
         this(campaigns, outbox, audit, notifications, Clock.systemUTC());
     }
 
-    CampaignEventHandlers(CampaignRepository campaigns, OutboxWriter outbox, AuditLogger audit,
+    CampaignEventHandlers(CampaignRepository campaigns, CampaignOutbox outbox, AuditLogger audit,
                           NotificationRepository notifications, Clock clock) {
         this.campaigns = campaigns;
         this.outbox = outbox;
@@ -76,14 +73,13 @@ public class CampaignEventHandlers {
                 && campaign.currentProofRound() == submitted.round();
         if (accepting) {
             Instant deadline = now.plus(REVIEW_PERIOD);
+            CampaignStatus previousStatus = campaign.getStatus();
             campaign.acceptProofSubmission(submitted.submissionId(), submitted.round(), now, deadline);
             audit.record("PROOF_SUBMISSION_ACCEPTED", "campaign", campaign.getId(), Map.of(
                     "submissionId", submitted.submissionId(), "round", submitted.round(),
                     "reviewDeadline", deadline.toString()));
-            outbox.write(CampaignProofSubmissionAcceptedV1.TYPE, CampaignProofSubmissionAcceptedV1.VERSION,
-                    "campaign", String.valueOf(campaign.getId()), campaign.getStateVersion(),
-                    new CampaignProofSubmissionAcceptedV1(campaign.getId(), submitted.submissionId(),
-                            submitted.round(), deadline));
+            outbox.proofSubmissionAccepted(campaign, submitted.submissionId(), submitted.round(), deadline);
+            outbox.statusChanged(campaign, previousStatus, now);
         } else if (campaign.getStatus() == CampaignStatus.PROOF_SUBMITTED
                 && campaign.getCurrentSubmissionId() != null
                 && campaign.getCurrentSubmissionId() == submitted.submissionId()) {
@@ -99,10 +95,8 @@ public class CampaignEventHandlers {
     private void refuse(ProofSubmissionSubmittedV1 submitted, Campaign campaign, String reason) {
         audit.record("PROOF_SUBMISSION_REFUSED", "campaign", submitted.campaignId(), Map.of(
                 "submissionId", submitted.submissionId(), "round", submitted.round(), "reason", reason));
-        outbox.write(CampaignProofSubmissionRefusedV1.TYPE, CampaignProofSubmissionRefusedV1.VERSION, "campaign",
-                String.valueOf(submitted.campaignId()), campaign == null ? null : campaign.getStateVersion(),
-                new CampaignProofSubmissionRefusedV1(submitted.campaignId(), submitted.submissionId(),
-                        submitted.round(), reason));
+        outbox.proofSubmissionRefused(submitted.campaignId(), campaign == null ? null : campaign.getStateVersion(),
+                submitted.submissionId(), submitted.round(), reason);
     }
 
     /**
@@ -137,39 +131,24 @@ public class CampaignEventHandlers {
     }
 
     /**
-     * Saga S6 (EEC-55). Payment returned the held escrow to the brand after a cancellation: the campaign is already
-     * {@code CANCELLED}; this records how the money ended ({@code money_outcome = REFUNDED}), once, and tells both sides.
-     * Anything it cannot apply is parked (fails, is retried, ends in the dead-letter queue with an alert), never ignored:
-     * the money has moved.
-     *
-     * <p>The other refund reason, {@code REMOVED_BY_ADMIN}, belongs to the admin-removal story (EEC-57): it adds its case
-     * to this switch when it lands. Until then such an event is parked.
+     * Sagas S6 and S7. Records the confirmed refund after cancellation or admin removal and notifies both parties.
+     * Invalid confirmations are retried and dead-lettered for investigation because the money has already moved.
      */
     public void onEscrowRefunded(EventEnvelope<PaymentEscrowRefundedV1> event) {
         PaymentEscrowRefundedV1 refunded = event.payload();
         Campaign campaign = campaigns.findByIdForUpdate(refunded.campaignId()).orElseThrow(() ->
                 new IllegalStateException("Refund confirmed for unknown campaign " + refunded.campaignId()));
-        switch (refunded.reason()) {
-            case "CANCELLED_BEFORE_WORK", "NO_PROOF_BY_DEADLINE" -> confirmCancellationRefund(campaign, refunded);
+        CampaignStatus expectedStatus = switch (refunded.reason()) {
+            case "CANCELLED_BEFORE_WORK", "NO_PROOF_BY_DEADLINE" -> CampaignStatus.CANCELLED;
+            case "REMOVED_BY_ADMIN" -> CampaignStatus.REMOVED;
             default -> throw new IllegalStateException("A refund of reason " + refunded.reason() + " (escrow "
                     + refunded.escrowId() + ") has no handler for campaign " + campaign.getId()
                     + ". The money has moved; this needs a person.");
-        }
-    }
-
-    private void confirmCancellationRefund(Campaign campaign, PaymentEscrowRefundedV1 refunded) {
-        if (campaign.getMoneyOutcome() == Campaign.MoneyOutcome.REFUNDED && campaign.getStatus() == CampaignStatus.CANCELLED) {
-            return; // the same fact again: nothing changes
-        }
-        if (campaign.getStatus() != CampaignStatus.CANCELLED || campaign.getMoneyOutcome() != null
-                || campaign.getAgreedPriceCents() == null || campaign.getAgreedPriceCents() != refunded.refundedCents()) {
-            throw new IllegalStateException("A refund of " + refunded.refundedCents() + " cents (reason "
-                    + refunded.reason() + ", escrow " + refunded.escrowId() + ") cannot be applied to campaign "
-                    + campaign.getId() + " in state " + campaign.getStatus() + " with money outcome "
-                    + campaign.getMoneyOutcome() + ". The money has moved; this needs a person.");
-        }
+        };
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
-        campaign.confirmCancellationRefund(now);
+        if (!campaign.confirmEscrowRefund(expectedStatus, refunded.refundedCents(), now)) {
+            return;
+        }
         audit.record("CAMPAIGN_REFUND_CONFIRMED", "campaign", campaign.getId(), Map.of(
                 "escrowId", refunded.escrowId(), "refundedCents", refunded.refundedCents(),
                 "reason", refunded.reason(), "refundedAt", refunded.refundedAt().toString()));

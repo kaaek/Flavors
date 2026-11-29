@@ -15,6 +15,8 @@ public interface EscrowRefundOperationRepository extends JpaRepository<EscrowRef
 
     List<EscrowRefundOperation> findByEscrowId(Long escrowId);
 
+    boolean existsByEscrowIdAndReason(Long escrowId, String reason);
+
     Optional<EscrowRefundOperation> findByChargeTransactionId(Long chargeTransactionId);
 
     /** After the escrow row is locked: payment's lock order is escrow, then operations, then transactions. */

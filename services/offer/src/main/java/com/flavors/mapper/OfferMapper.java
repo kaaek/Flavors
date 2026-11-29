@@ -3,7 +3,6 @@ package com.flavors.mapper;
 import com.flavors.contracts.internal.v1.InternalOffersV1;
 import com.flavors.dto.OfferResponse;
 import com.flavors.entity.Offer;
-import com.flavors.entity.OfferCampaign;
 import com.flavors.enums.OfferState;
 import com.flavors.repository.OfferBrandReader;
 import java.time.LocalDate;
@@ -27,12 +26,12 @@ public class OfferMapper {
     /**
      * @param zone the restaurant's time zone: the offer stops at midnight there, so the expiry day is read there too
      */
-    public OfferResponse toResponse(Offer offer, OfferCampaign campaign, ZoneId zone, long redemptions, OfferState state,
+    public OfferResponse toResponse(Offer offer, Long creatorId, ZoneId zone, long redemptions, OfferState state,
                                     boolean editable) {
         return new OfferResponse(
                 offer.getId(),
                 offer.getCampaignId(),
-                campaign.getCreatorId(),
+                creatorId,
                 offer.getDiscountPercent(),
                 expiresOn(offer, zone),
                 offer.getExpiresAt(),
@@ -50,8 +49,7 @@ public class OfferMapper {
                 offer.getUpdatedAt());
     }
 
-    public InternalOffersV1.LiveOffer toStorefront(Offer offer, OfferCampaign campaign, ZoneId zone) {
-        long brandId = campaign.getBrandId();
+    public InternalOffersV1.LiveOffer toStorefront(Offer offer, long brandId, ZoneId zone) {
         String restaurant = brands.businessName(brandId).orElse("Restaurant");
         List<InternalOffersV1.Location> branches = brands.branches(brandId).stream()
                 .filter(branch -> offer.isAllBranches() || offer.getBranchIds().contains(branch.id()))

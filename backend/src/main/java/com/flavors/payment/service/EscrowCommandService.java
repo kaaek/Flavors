@@ -3,6 +3,7 @@ package com.flavors.payment.service;
 import com.flavors.contracts.commands.v1.AuthorizeReleaseV1;
 import com.flavors.contracts.commands.v1.ClosePaymentWindowV1;
 import com.flavors.contracts.commands.v1.FreezeEscrowV1;
+import com.flavors.contracts.commands.v1.RefundEscrowV1;
 import java.util.UUID;
 
 /**
@@ -29,9 +30,6 @@ public interface EscrowCommandService {
     /** Saga S1b: close the unfinished charge attempts of a campaign whose payment window is over. */
     void closePaymentWindow(UUID messageId, ClosePaymentWindowV1 command);
 
-    /**
-     * A command whose capability does not exist yet (refund, settle: EEC-54, 55, 57): answered with
-     * {@code payment.command-rejected} so campaign and operations see it, and nothing moves.
-     */
-    void rejectUnsupported(UUID messageId, String commandType, long campaignId, String reason);
+    /** Sagas S6 and S7: refund the full held balance after cancellation or admin removal. */
+    void refundEscrow(UUID messageId, RefundEscrowV1 command);
 }

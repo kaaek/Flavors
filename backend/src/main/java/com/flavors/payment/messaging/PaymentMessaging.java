@@ -55,9 +55,8 @@ public class PaymentMessaging {
                         event -> commands.freezeEscrow(event.messageId(), event.payload()))
                 .on(ClosePaymentWindowV1.TYPE, ClosePaymentWindowV1.class,
                         event -> commands.closePaymentWindow(event.messageId(), event.payload()))
-                // Contract only: campaign never sends these yet (cancellation, removal and disputes do not exist).
-                .on(RefundEscrowV1.TYPE, RefundEscrowV1.class, event -> commands.rejectUnsupported(event.messageId(),
-                        RefundEscrowV1.TYPE, event.payload().campaignId(), "REFUND_NOT_IMPLEMENTED"))
+                .on(RefundEscrowV1.TYPE, RefundEscrowV1.class,
+                        event -> commands.refundEscrow(event.messageId(), event.payload()))
                 // EEC-54: the admin's decision on a dispute (saga S8): payment pays the share and refunds the rest.
                 .on(SettleDisputeV1.TYPE, SettleDisputeV1.class,
                         event -> settlements.settleDispute(event.messageId(), event.payload()))

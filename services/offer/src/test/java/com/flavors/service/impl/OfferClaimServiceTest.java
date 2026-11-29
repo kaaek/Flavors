@@ -13,11 +13,11 @@ import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.dto.ClaimRequest;
 import com.flavors.dto.ClaimResponse;
 import com.flavors.entity.Offer;
-import com.flavors.entity.OfferCampaign;
+import com.flavors.entity.OfferCampaignStatus;
 import com.flavors.entity.OfferClaim;
 import com.flavors.mapper.OfferMapper;
 import com.flavors.platform.web.ProblemException;
-import com.flavors.repository.OfferCampaignRepository;
+import com.flavors.repository.OfferCampaignStatusRepository;
 import com.flavors.repository.OfferClaimRepository;
 import com.flavors.repository.OfferRepository;
 import java.nio.charset.StandardCharsets;
@@ -40,22 +40,23 @@ class OfferClaimServiceTest {
     private static final String TOKEN = "a".repeat(43);
     private final OfferRepository offers = mock(OfferRepository.class);
     private final OfferClaimRepository claims = mock(OfferClaimRepository.class);
-    private final OfferCampaignRepository campaigns = mock(OfferCampaignRepository.class);
+    private final OfferCampaignStatusRepository campaignStatuses = mock(OfferCampaignStatusRepository.class);
     private final OfferMapper mapper = mock(OfferMapper.class);
     private final ClaimPhonePrivacy privacy = new ClaimPhonePrivacy(testKey(1), testKey(2));
-    private final OfferCampaign campaign = mock(OfferCampaign.class);
+    private final OfferCampaignStatus campaign = mock(OfferCampaignStatus.class);
     private final Offer offer = mock(Offer.class);
-    private final OfferClaimService service = new OfferClaimService(claims, offers, campaigns, mapper,
+    private final OfferClaimService service = new OfferClaimService(claims, offers, campaignStatuses, mapper,
             privacy, Clock.fixed(NOW, ZoneOffset.UTC), "Asia/Beirut");
 
     @BeforeEach
     void liveOffer() {
         when(offers.findCampaignId(1L)).thenReturn(Optional.of(2L));
-        when(campaigns.findByIdForUpdate(2L)).thenReturn(Optional.of(campaign));
-        when(campaigns.findById(2L)).thenReturn(Optional.of(campaign));
+        when(campaignStatuses.findByIdForUpdate(2L)).thenReturn(Optional.of(campaign));
+        when(campaignStatuses.findById(2L)).thenReturn(Optional.of(campaign));
         when(campaign.getStatus()).thenReturn(CampaignStatus.ACTIVE);
         when(campaign.getCreatorId()).thenReturn(3L);
-        when(campaigns.isPublicCreator(3L)).thenReturn(true);
+        when(campaign.getBrandId()).thenReturn(4L);
+        when(campaignStatuses.isPublicCreator(3L)).thenReturn(true);
         when(offers.findById(1L)).thenReturn(Optional.of(offer));
         when(offer.getId()).thenReturn(1L);
         when(offer.getCampaignId()).thenReturn(2L);
@@ -73,6 +74,7 @@ class OfferClaimServiceTest {
         verify(claims).save(stored.capture());
         assertThat(response.qrToken()).matches("[A-Za-z0-9_-]{43}").isEqualTo(stored.getValue().getQrToken());
         assertThat(response.status()).isEqualTo(ClaimResponse.Status.UNUSED);
+        verify(mapper).toStorefront(offer, 4L, ZoneId.of("Asia/Beirut"));
     }
 
     @Test
@@ -123,7 +125,16 @@ class OfferClaimServiceTest {
         assertThatThrownBy(() -> service.claim(1L, new ClaimRequest(PHONE, true)))
                 .isInstanceOf(ProblemException.class).hasMessageContaining("no longer live");
         when(campaign.getStatus()).thenReturn(CampaignStatus.ACTIVE);
-        when(campaigns.isPublicCreator(3L)).thenReturn(false);
+        when(campaignStatuses.isPublicCreator(3L)).thenReturn(false);
+        assertThatThrownBy(() -> service.claim(1L, new ClaimRequest(PHONE, true)))
+                .isInstanceOf(ProblemException.class).hasMessageContaining("not available");
+        verifyNoInteractions(claims);
+    }
+
+    @Test
+    void aCampaignWithoutAProjectionCannotIssueClaims() {
+        when(campaignStatuses.findByIdForUpdate(2L)).thenReturn(Optional.empty());
+
         assertThatThrownBy(() -> service.claim(1L, new ClaimRequest(PHONE, true)))
                 .isInstanceOf(ProblemException.class).hasMessageContaining("not available");
         verifyNoInteractions(claims);

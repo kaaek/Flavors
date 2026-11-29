@@ -2,6 +2,8 @@ package com.flavors.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -57,6 +59,22 @@ class StorefrontServiceIT {
     void approvedCreatorWithNoOffersGetsEmptyStorefront() {
         long creator = creator();
         assertThat(storefront.publicStorefront("lara-" + creator).offers()).isEmpty();
+    }
+
+    @Test
+    void storefrontStopsExposingAnOfferWhenOfferServiceDropsItAfterCampaignRemoval() {
+        long creator = creator();
+        String slug = "lara-" + creator;
+        var removed = new StorefrontResponse.LiveOffer(42L, "Burger House", 20,
+                LocalDate.of(2030, 2, 1), List.of(), null, null, 0, 1, List.of());
+        var remaining = new StorefrontResponse.LiveOffer(43L, "Pizza House", 15,
+                LocalDate.of(2030, 2, 1), List.of(), null, null, 0, 1, List.of());
+        // OfferServiceImplIT covers the shared campaign row changing from ACTIVE to REMOVED.
+        when(offers.listLiveForCreator(creator)).thenReturn(List.of(removed, remaining)).thenReturn(List.of(remaining));
+
+        assertThat(storefront.publicStorefront(slug).offers()).containsExactly(removed, remaining);
+        assertThat(storefront.publicStorefront(slug).offers()).containsExactly(remaining);
+        verify(offers, times(2)).listLiveForCreator(creator);
     }
 
     @Test

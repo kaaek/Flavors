@@ -1,0 +1,10 @@
+{
+  "campaignId": 11,
+  "brandId": 21,
+  "creatorId": 22,
+  "name": "Summer menu",
+  "fromStatus": "ACTIVE",
+  "toStatus": "REMOVED",
+  "campaignVersion": 4,
+  "changedAt": "2026-11-28T10:00:00Z"
+}

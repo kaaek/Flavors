@@ -132,6 +132,8 @@ public class Campaign {
 
     private Short currentSubmissionRound;
 
+    private String removedReason;
+
     @Enumerated(EnumType.STRING)
     @Column(length = 20)
     private MoneyOutcome moneyOutcome;
@@ -164,6 +166,34 @@ public class Campaign {
         this.name = name;
         this.status = CampaignStatus.DRAFT;
         this.updatedAt = now;
+    }
+
+    public void remove(String reason, Instant now) {
+        if (reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("A removal reason is required.");
+        }
+
+        if (status == CampaignStatus.REMOVED) {
+            throw new IllegalStateException("Campaign is already removed.");
+        }
+
+        if (status != CampaignStatus.AWAITING_PAYMENT
+                && status != CampaignStatus.ACTIVE
+                && status != CampaignStatus.PROOF_SUBMITTED
+                && status != CampaignStatus.CORRECTIONS_REQUESTED
+                && status != CampaignStatus.COMPLETED) {
+            throw new IllegalStateException("Campaign cannot be removed in its current state.");
+        }
+
+        if (isReleaseAuthorized() && status != CampaignStatus.COMPLETED) {
+            throw new IllegalStateException("Escrow release is already authorized.");
+        }
+
+        status = CampaignStatus.REMOVED;
+        removedReason = reason.trim();
+        proofReviewDeadline = null;
+        updatedAt = now;
+        stateVersion++;
     }
 
     /**
@@ -319,6 +349,10 @@ public class Campaign {
 
     public Long getId() {
         return id;
+    }
+
+    public String getRemovedReason() {
+        return removedReason;
     }
 
     public Long getBrandId() {
@@ -485,15 +519,24 @@ public class Campaign {
     }
 
     /**
-     * Saga S6: payment confirmed that the held escrow went back to the brand after a cancellation. The status was already
-     * {@code CANCELLED} when the refund was authorized; this records how the money ended (design Q4).
+     * Records a full escrow refund after cancellation or admin removal. Returns false for a replay of a valid
+     * confirmation so the caller only records the audit and sends notifications once.
      */
-    public void confirmCancellationRefund(Instant now) {
-        if (status != CampaignStatus.CANCELLED || moneyOutcome != null) {
-            throw new IllegalStateException("Campaign cannot accept a cancellation refund confirmation.");
+    public boolean confirmEscrowRefund(CampaignStatus expectedStatus, long refundedCents, Instant now) {
+        if ((expectedStatus != CampaignStatus.CANCELLED && expectedStatus != CampaignStatus.REMOVED)
+                || status != expectedStatus || isReleaseAuthorized()
+                || agreedPriceCents == null || agreedPriceCents != refundedCents
+                || (moneyOutcome != null && moneyOutcome != MoneyOutcome.REFUNDED)) {
+            throw new IllegalStateException("A refund of " + refundedCents + " cents cannot be applied to campaign "
+                    + id + " in state " + status + " with money outcome " + moneyOutcome
+                    + ". The money has moved; this needs a person.");
+        }
+        if (moneyOutcome == MoneyOutcome.REFUNDED) {
+            return false;
         }
         moneyOutcome = MoneyOutcome.REFUNDED;
         bumpStateVersion(now);
+        return true;
     }
 
     /**

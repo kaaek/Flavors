@@ -103,6 +103,7 @@ public class CampaignFacadeImpl implements CampaignFacade {
         campaign.activate(now, chargeTransactionId);
         audit.record("CAMPAIGN_ACTIVATED", "campaign", campaignId, Map.of("chargeTransactionId", chargeTransactionId));
         outbox.activated(campaign, chargeTransactionId, now);
+        outbox.statusChanged(campaign, CampaignStatus.AWAITING_PAYMENT, now);
         return result(Outcome.ACTIVATED, null, campaign);
     }
 

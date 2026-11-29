@@ -48,6 +48,9 @@ restaurant names, and allowed locations. There are no longer direct
 `offer`, `offer_branch`, `redemption`, `campaign` or `brand` reads for storefronts
 from creator. Portfolio ROI still has separately documented redemption reads.
 
+For EEC-57, offer consumes `campaign.status-changed` and updates its eligibility projection. Both storefront routes
+pick up a removal on their next offer API read. Creator owns storefront composition and checks, and offer owns eligibility.
+
 The temporary shared-DB `app_user` read via `IdentityRegistrationReadRepository.statusOf`
 remains for account status. The internal request authenticates with
 `X-Flavors-Internal-Key` from `FLAVORS_INTERNAL_KEY`; configure

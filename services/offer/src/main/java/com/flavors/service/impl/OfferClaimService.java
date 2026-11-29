@@ -3,12 +3,12 @@ package com.flavors.service.impl;
 import com.flavors.dto.ClaimRequest;
 import com.flavors.dto.ClaimResponse;
 import com.flavors.entity.Offer;
-import com.flavors.entity.OfferCampaign;
+import com.flavors.entity.OfferCampaignStatus;
 import com.flavors.entity.OfferClaim;
 import com.flavors.enums.OfferState;
 import com.flavors.mapper.OfferMapper;
 import com.flavors.platform.web.ProblemException;
-import com.flavors.repository.OfferCampaignRepository;
+import com.flavors.repository.OfferCampaignStatusRepository;
 import com.flavors.repository.OfferClaimRepository;
 import com.flavors.repository.OfferRepository;
 import java.time.Clock;
@@ -23,18 +23,18 @@ import org.springframework.transaction.annotation.Transactional;
 public class OfferClaimService {
     private final OfferClaimRepository claims;
     private final OfferRepository offers;
-    private final OfferCampaignRepository campaigns;
+    private final OfferCampaignStatusRepository campaignStatuses;
     private final OfferMapper mapper;
     private final ClaimPhonePrivacy privacy;
     private final Clock clock;
     private final ZoneId zone;
 
-    OfferClaimService(OfferClaimRepository claims, OfferRepository offers, OfferCampaignRepository campaigns,
+    OfferClaimService(OfferClaimRepository claims, OfferRepository offers, OfferCampaignStatusRepository campaignStatuses,
                       OfferMapper mapper, ClaimPhonePrivacy privacy, Clock clock,
                       @Value("${flavors.campaign.zone:Asia/Beirut}") String zone) {
         this.claims = claims;
         this.offers = offers;
-        this.campaigns = campaigns;
+        this.campaignStatuses = campaignStatuses;
         this.mapper = mapper;
         this.privacy = privacy;
         this.clock = clock;
@@ -49,8 +49,9 @@ public class OfferClaimService {
         String phone = ClaimPhonePrivacy.normalize(request.phone());
         String hash = privacy.hash(offerId, phone);
         long campaignId = offers.findCampaignId(offerId).orElseThrow(OfferClaimService::missingOffer);
-        // Same lock as offer edits and campaign transitions. The scan transaction must acquire this first as well.
-        OfferCampaign campaign = campaigns.findByIdForUpdate(campaignId).orElseThrow(OfferClaimService::missingOffer);
+        // Take the same row lock as the event consumer before checking eligibility or touching claims.
+        OfferCampaignStatus campaign = campaignStatuses.findByIdForUpdate(campaignId)
+                .orElseThrow(OfferClaimService::missingOffer);
         Offer offer = offers.findById(offerId).orElseThrow(OfferClaimService::missingOffer);
 
         Instant now = clock.instant();
@@ -77,7 +78,7 @@ public class OfferClaimService {
                 .orElseGet(() -> claims.save(new OfferClaim(offerId, privacy.encrypt(phone), hash,
                         ClaimPhonePrivacy.newToken(), now)));
         return new ClaimResponse(claim.getQrToken(), ClaimResponse.Status.UNUSED,
-                mapper.toStorefront(offer, campaign, zone));
+                mapper.toStorefront(offer, campaign.getBrandId(), zone));
     }
 
     @Transactional(readOnly = true)
@@ -87,7 +88,8 @@ public class OfferClaimService {
         }
         OfferClaim claim = claims.findByQrToken(token).orElseThrow(OfferClaimService::missingClaim);
         Offer offer = offers.findById(claim.getOfferId()).orElseThrow(OfferClaimService::missingClaim);
-        OfferCampaign campaign = campaigns.findById(offer.getCampaignId()).orElseThrow(OfferClaimService::missingClaim);
+        OfferCampaignStatus campaign = campaignStatuses.findById(offer.getCampaignId())
+                .orElseThrow(OfferClaimService::missingClaim);
 
         ClaimResponse.Status status;
         if (claim.getStatus() == OfferClaim.Status.REDEEMED) {
@@ -97,7 +99,7 @@ public class OfferClaimService {
         } else {
             status = ClaimResponse.Status.UNAVAILABLE;
         }
-        return new ClaimResponse(null, status, mapper.toStorefront(offer, campaign, zone));
+        return new ClaimResponse(null, status, mapper.toStorefront(offer, campaign.getBrandId(), zone));
     }
 
     static boolean withinSchedule(Offer offer, Instant instant, ZoneId zone) {
@@ -108,13 +110,13 @@ public class OfferClaimService {
                         || (!time.isBefore(offer.getValidFrom()) && time.isBefore(offer.getValidTo())));
     }
 
-    private OfferState state(Offer offer, OfferCampaign campaign, Instant now) {
+    private OfferState state(Offer offer, OfferCampaignStatus campaign, Instant now) {
         long used = offer.getMaxRedemptions() == null ? 0 : offers.countRedemptions(offer.getId());
         return OfferServiceImpl.stateOf(campaign.getStatus(), offer.getExpiresAt(), offer.getMaxRedemptions(), used, now);
     }
 
-    private boolean publicCreator(OfferCampaign campaign) {
-        return campaign.getCreatorId() != null && campaigns.isPublicCreator(campaign.getCreatorId());
+    private boolean publicCreator(OfferCampaignStatus campaign) {
+        return campaign.getCreatorId() != null && campaignStatuses.isPublicCreator(campaign.getCreatorId());
     }
 
     private static ProblemException missingOffer() {
