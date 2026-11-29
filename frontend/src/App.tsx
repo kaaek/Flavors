@@ -37,6 +37,7 @@ import { StorefrontLinkPage } from './creator/StorefrontLinkPage'
 import { RegisterChoicePage } from './pages/RegisterChoicePage'
 import { BrandRegistrationPage } from './registration/BrandRegistrationPage'
 import { CreatorRegistrationPage } from './registration/CreatorRegistrationPage'
+import { CreatorPaymentsPage, CreatorPaymentDetailPage } from './creator/CreatorPaymentsPage'
 
 /** The top bar and frame of one role's area; only that role gets past RequireRole. */
 function RoleArea({ role }: { role: Role }) {
@@ -76,6 +77,8 @@ export function AppRoutes() {
         <Route path="/creator/social" element={<SocialAccountsPage />} />
         <Route path="/creator/status" element={<CreatorStatusPage />} />
         <Route path="/creator/*" element={<NotFoundPage />} />
+        <Route path="/creator/payments" element={<CreatorPaymentsPage />} />
+        <Route path="/creator/payments/:id" element={<CreatorPaymentDetailPage />} />
       </Route>
 
       <Route element={<RoleArea role="BRAND" />}>

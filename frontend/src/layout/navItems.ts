@@ -23,6 +23,7 @@ export const navItems: Record<Role, NavItem[]> = {
     { label: 'Storefront', to: '/creator/storefront' },
     { label: 'Social accounts', to: '/creator/social' },
     { label: 'Profile status', to: '/creator/status' },
+    { label: 'Payments', to: '/creator/payments' },
   ],
   BRAND: [
     { label: 'Home', to: homeByRole.BRAND, end: true },
