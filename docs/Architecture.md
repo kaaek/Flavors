@@ -1025,13 +1025,15 @@ This extraction adds neither a migration nor a foreign key.
   the shared internal key and is reachable only directly from the internal network. The gateway does not forward it.
   The storefront response fields stay the same. At the EEC-101 cutover, keep creator's storefront and remove the
   monolith storefront and its temporary client together.
-- Brand offer reads and storefront listings now use the same state rule for campaign status, expiry and the redemption
-  cap. As before, the storefront shows valid days and hours as restrictions. EEC-42 and EEC-49 must enforce the
+- Brand offer reads and storefront listings use the same expiry and redemption-cap rules. For EEC-57, storefronts get
+  campaign eligibility from offer's `offer_campaign_status` projection. Offer applies `campaign.status-changed` through
+  its RabbitMQ inbox and only accepts newer campaign versions. The brand's offer view also reads committed removals
+  from the projection. The storefront shows valid days and hours as restrictions. EEC-42 and EEC-49 must enforce the
   schedule when a diner attempts to claim or redeem.
 
 | Temporary cross-domain access | Purpose |
 |---|---|
-| Offer service reads `campaign.id`, `brand_id`, `creator_id`, `status` | Scope the brand's request, link the offer to the creator, and determine availability. A save locks the owned campaign row in the same transaction to serialize against activation and concurrent saves. It never updates the campaign. |
+| Offer service reads `campaign.id`, `brand_id`, `creator_id`, `status` | Scope brand requests and preserve pre-activation offer editing. A save locks the campaign row to serialize against activation and concurrent saves. Public storefront eligibility reads offer's projection. |
 | Offer service reads `branch.id`, `brand_id`, `name`, `location` | Validate selected branches and show public locations in the storefront. |
 | Offer service reads `brand.user_id`, `business_name` | Display the restaurant name in the storefront. |
 | Offer service appends to the shared `audit_log` | Keep the existing offer audit events in the offer transaction. Audit identifies the caller from the JWT. |
@@ -1039,6 +1041,9 @@ This extraction adds neither a migration nor a foreign key.
 
 Start the Compose stack with `docker compose -f deploy/compose/docker-compose.yml up -d --build`. It starts the offer
 service by default. The [Minikube setup](../deploy/k8s/README.md) lists the app images to build.
+Backend Flyway migration V17 creates and seeds `offer_campaign_status` during the shared-schema phase. Offer owns the
+projection at runtime. Backend and offer declare the same durable `offer.events-in` subscription so it can accumulate
+events while offer is down. Offer readiness checks PostgreSQL and RabbitMQ.
 Outside Compose and Minikube, set `FLAVORS_OFFER_URL` on the monolith and supply the same `FLAVORS_INTERNAL_KEY`
 to it and the offer service. A deployment of the monolith alone cannot serve the extracted offer API or load storefront offers.
 
@@ -1390,6 +1395,7 @@ calls the approved EEC-102 `InternalOffersV1` API using the shared internal key;
 the offer service alone applies live-offer rules. The profile and account-status
 checks remain in creator, and the public storefront JSON is unchanged. Creator
 returns 503 if offer is unavailable. Merge/cutover depends on EEC-102 being live.
+When offer consumes a campaign's `REMOVED` transition, creator reflects the change on its next storefront fetch.
 
 
 Backend's development OpenAPI document lists backend endpoints only after extraction. Creator currently

@@ -1,5 +1,6 @@
 package com.flavors.campaign.messaging;
 
+import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.campaign.entity.Campaign;
 import com.flavors.campaign.entity.Campaign.ReleaseSource;
 import com.flavors.contracts.MessageIds;
@@ -9,6 +10,9 @@ import com.flavors.contracts.commands.v1.FreezeEscrowV1;
 import com.flavors.contracts.commands.v1.RefundEscrowV1;
 import com.flavors.contracts.commands.v1.SettleDisputeV1;
 import com.flavors.contracts.events.v1.CampaignActivatedV1;
+import com.flavors.contracts.events.v1.CampaignProofSubmissionAcceptedV1;
+import com.flavors.contracts.events.v1.CampaignProofSubmissionRefusedV1;
+import com.flavors.contracts.events.v1.CampaignStatusChangedV1;
 import com.flavors.platform.outbox.OutboxWriter;
 import java.time.Instant;
 import java.util.UUID;
@@ -96,6 +100,27 @@ public class CampaignOutbox {
         outbox.write(CampaignActivatedV1.TYPE, CampaignActivatedV1.VERSION, "campaign", String.valueOf(campaign.getId()),
                 campaign.getStateVersion(), new CampaignActivatedV1(campaign.getId(), chargeTransactionId, now,
                         campaign.getStateVersion()));
+    }
+
+    /** The caller already transitioned the campaign and advanced its state version. */
+    public void statusChanged(Campaign campaign, CampaignStatus previousStatus, Instant now) {
+        outbox.write(CampaignStatusChangedV1.TYPE, CampaignStatusChangedV1.VERSION, "campaign",
+                String.valueOf(campaign.getId()), campaign.getStateVersion(),
+                new CampaignStatusChangedV1(campaign.getId(), campaign.getBrandId(), campaign.getCreatorId(),
+                        campaign.getName(), previousStatus.name(), campaign.getStatus().name(),
+                        campaign.getStateVersion(), now));
+    }
+
+    void proofSubmissionAccepted(Campaign campaign, long submissionId, int round, Instant deadline) {
+        outbox.write(CampaignProofSubmissionAcceptedV1.TYPE, CampaignProofSubmissionAcceptedV1.VERSION,
+                "campaign", String.valueOf(campaign.getId()), campaign.getStateVersion(),
+                new CampaignProofSubmissionAcceptedV1(campaign.getId(), submissionId, round, deadline));
+    }
+
+    void proofSubmissionRefused(long campaignId, Long campaignVersion, long submissionId, int round, String reason) {
+        outbox.write(CampaignProofSubmissionRefusedV1.TYPE, CampaignProofSubmissionRefusedV1.VERSION, "campaign",
+                String.valueOf(campaignId), campaignVersion,
+                new CampaignProofSubmissionRefusedV1(campaignId, submissionId, round, reason));
     }
 
     private void write(Campaign campaign, String type, int version, Object payload) {

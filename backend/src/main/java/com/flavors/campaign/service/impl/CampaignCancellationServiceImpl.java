@@ -133,6 +133,7 @@ public class CampaignCancellationServiceImpl implements CampaignCancellationServ
                 plan.outcome(), now));
         campaign.cancel(now);
         campaigns.save(campaign);
+        outbox.statusChanged(campaign, before, now);
 
         // The money, as commands decided under this lock and committed with it (saga S6, S1b).
         if (plan.closePaymentWindow()) {

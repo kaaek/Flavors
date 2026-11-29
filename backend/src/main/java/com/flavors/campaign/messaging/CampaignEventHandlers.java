@@ -4,14 +4,11 @@ import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.campaign.entity.Campaign;
 import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.contracts.EventEnvelope;
-import com.flavors.contracts.events.v1.CampaignProofSubmissionAcceptedV1;
-import com.flavors.contracts.events.v1.CampaignProofSubmissionRefusedV1;
 import com.flavors.contracts.events.v1.PaymentCommandRejectedV1;
 import com.flavors.contracts.events.v1.PaymentEscrowRefundedV1;
 import com.flavors.contracts.events.v1.PaymentPayoutConfirmedV1;
 import com.flavors.contracts.events.v1.ProofSubmissionSubmittedV1;
 import com.flavors.entity.Notification;
-import com.flavors.platform.outbox.OutboxWriter;
 import com.flavors.repository.NotificationRepository;
 import com.flavors.service.AuditLogger;
 import java.time.Clock;
@@ -37,18 +34,18 @@ public class CampaignEventHandlers {
     static final Duration REVIEW_PERIOD = Duration.ofDays(5);
 
     private final CampaignRepository campaigns;
-    private final OutboxWriter outbox;
+    private final CampaignOutbox outbox;
     private final AuditLogger audit;
     private final NotificationRepository notifications;
     private final Clock clock;
 
     @Autowired
-    public CampaignEventHandlers(CampaignRepository campaigns, OutboxWriter outbox, AuditLogger audit,
+    public CampaignEventHandlers(CampaignRepository campaigns, CampaignOutbox outbox, AuditLogger audit,
                                  NotificationRepository notifications) {
         this(campaigns, outbox, audit, notifications, Clock.systemUTC());
     }
 
-    CampaignEventHandlers(CampaignRepository campaigns, OutboxWriter outbox, AuditLogger audit,
+    CampaignEventHandlers(CampaignRepository campaigns, CampaignOutbox outbox, AuditLogger audit,
                           NotificationRepository notifications, Clock clock) {
         this.campaigns = campaigns;
         this.outbox = outbox;
@@ -76,14 +73,13 @@ public class CampaignEventHandlers {
                 && campaign.currentProofRound() == submitted.round();
         if (accepting) {
             Instant deadline = now.plus(REVIEW_PERIOD);
+            CampaignStatus previousStatus = campaign.getStatus();
             campaign.acceptProofSubmission(submitted.submissionId(), submitted.round(), now, deadline);
             audit.record("PROOF_SUBMISSION_ACCEPTED", "campaign", campaign.getId(), Map.of(
                     "submissionId", submitted.submissionId(), "round", submitted.round(),
                     "reviewDeadline", deadline.toString()));
-            outbox.write(CampaignProofSubmissionAcceptedV1.TYPE, CampaignProofSubmissionAcceptedV1.VERSION,
-                    "campaign", String.valueOf(campaign.getId()), campaign.getStateVersion(),
-                    new CampaignProofSubmissionAcceptedV1(campaign.getId(), submitted.submissionId(),
-                            submitted.round(), deadline));
+            outbox.proofSubmissionAccepted(campaign, submitted.submissionId(), submitted.round(), deadline);
+            outbox.statusChanged(campaign, previousStatus, now);
         } else if (campaign.getStatus() == CampaignStatus.PROOF_SUBMITTED
                 && campaign.getCurrentSubmissionId() != null
                 && campaign.getCurrentSubmissionId() == submitted.submissionId()) {
@@ -99,10 +95,8 @@ public class CampaignEventHandlers {
     private void refuse(ProofSubmissionSubmittedV1 submitted, Campaign campaign, String reason) {
         audit.record("PROOF_SUBMISSION_REFUSED", "campaign", submitted.campaignId(), Map.of(
                 "submissionId", submitted.submissionId(), "round", submitted.round(), "reason", reason));
-        outbox.write(CampaignProofSubmissionRefusedV1.TYPE, CampaignProofSubmissionRefusedV1.VERSION, "campaign",
-                String.valueOf(submitted.campaignId()), campaign == null ? null : campaign.getStateVersion(),
-                new CampaignProofSubmissionRefusedV1(submitted.campaignId(), submitted.submissionId(),
-                        submitted.round(), reason));
+        outbox.proofSubmissionRefused(submitted.campaignId(), campaign == null ? null : campaign.getStateVersion(),
+                submitted.submissionId(), submitted.round(), reason);
     }
 
     /**

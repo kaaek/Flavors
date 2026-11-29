@@ -1,6 +1,7 @@
 package com.flavors.platform.messaging;
 
 import com.flavors.contracts.Exchanges;
+import com.flavors.contracts.events.v1.CampaignStatusChangedV1;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -28,6 +29,8 @@ import org.springframework.amqp.core.QueueBuilder;
  */
 public class MessagingTopology {
 
+    public static final String OFFER_EVENTS_QUEUE = "offer.events-in";
+
     private final MessagingProperties properties;
 
     public MessagingTopology(MessagingProperties properties) {
@@ -41,6 +44,11 @@ public class MessagingTopology {
                 ExchangeBuilder.topicExchange(Exchanges.COMMANDS).durable(true).build(),
                 new DirectExchange(Exchanges.RETRY, true, false),
                 new DirectExchange(Exchanges.DEAD_LETTER, true, false));
+    }
+
+    /** Both campaign and offer declare this durable subscription, including when offer is offline at publish time. */
+    public Declarables offerEventsQueue() {
+        return consumerQueue(OFFER_EVENTS_QUEUE, Exchanges.EVENTS, true, CampaignStatusChangedV1.TYPE);
     }
 
     /**

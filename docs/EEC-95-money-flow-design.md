@@ -443,8 +443,15 @@ null, older than 2 minutes. It replaces the join at `PaymentTransactionRepositor
   | DISPUTED `OPEN` | **409**: decide the dispute first (recommended Q3) |
   | `COMPLETED` | `REMOVED`, no money |
 
-  Audit `CAMPAIGN_REMOVED` with the admin, reason and time (FR-F22.3). `campaign.status-changed` makes offer mark the offer
-  not live and creator drop the storefront entry (FR-F22.2).
+  Audit `CAMPAIGN_REMOVED` with the admin, reason and time (FR-F22.3). The same transaction enqueues
+  `campaign.status-changed` with the previous status, `REMOVED`, and the new campaign version. Offer consumes it into
+  `offer_campaign_status`, its versioned projection for storefront eligibility. Creator fetches live offers from offer
+  on each storefront request, so the entry disappears once offer applies the event (FR-F22.2). The planned creator
+  `campaign_summary` serves broader creator campaign and portfolio reads.
+
+  The EEC-57 projection covers activation and exits from `ACTIVE` through proof submission, cancellation, dispute
+  opening, or removal. V17 seeds it from the existing campaign rows at cutover. The inbox and projection share a
+  transaction. The upsert only accepts a higher campaign version, so an older activation cannot restore a removed offer.
 - **Payment:** as in S6.
 
 ### S8 Dispute decision with a split (EEC-54)
@@ -565,7 +572,8 @@ Routing keys: `payment.cmd.close-payment-window`, `payment.cmd.authorize-release
 | `payment.events-in` | `campaign.activated`, `campaign.status-changed` | single active consumer, delivery limit 10, DLQ |
 | `campaign.events-in` | `proof.submission-submitted`, `payment.#` | single active consumer (money facts in order), delivery limit 10, DLQ |
 | `proof.events-in` | `campaign.proof-*` | DLQ |
-| `offer.events-in` / `creator.events-in` | `campaign.status-changed` (creator also `payment.escrow-released`, review events) | DLQ |
+| `offer.events-in` | `campaign.status-changed` | Durable quorum queue, single active consumer, standard retry and DLQ |
+| `creator.events-in` (planned for campaign summaries) | `campaign.status-changed`, `payment.escrow-released`, review events | DLQ |
 | `notification.events-in` | the notification-relevant types above | DLQ |
 
 - **"Not yet applicable" retry** (for example `AuthorizeRelease` on a `PENDING` escrow): publish a copy to

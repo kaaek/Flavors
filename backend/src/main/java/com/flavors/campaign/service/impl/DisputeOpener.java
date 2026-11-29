@@ -1,5 +1,6 @@
 package com.flavors.campaign.service.impl;
 
+import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.campaign.entity.Campaign;
 import com.flavors.campaign.entity.Dispute;
 import com.flavors.campaign.enums.DisputeOrigin;
@@ -58,8 +59,10 @@ public class DisputeOpener implements CancellationDisputeGateway {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public Dispute open(Campaign campaign, DisputeOrigin origin, long openedBy, Long reviewId, Instant now) {
+        CampaignStatus previousStatus = campaign.getStatus();
         campaign.openDispute(now);
         campaigns.save(campaign);
+        outbox.statusChanged(campaign, previousStatus, now);
         Dispute dispute = disputes.saveAndFlush(new Dispute(campaign.getId(), origin, openedBy, reviewId, now));
         outbox.freezeEscrowForDispute(campaign, origin.name(), dispute.getId(), reviewId);
         Map<String, Object> details = new LinkedHashMap<>();

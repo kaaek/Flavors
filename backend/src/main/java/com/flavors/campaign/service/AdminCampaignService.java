@@ -124,6 +124,8 @@ public class AdminCampaignService {
                 )
         );
 
+        outbox.statusChanged(campaign, previousStatus, now);
+
         switch (previousStatus) {
             case AWAITING_PAYMENT ->
                     outbox.closePaymentWindow(campaign, "REMOVED");

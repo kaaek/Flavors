@@ -3,7 +3,6 @@ package com.flavors.mapper;
 import com.flavors.contracts.internal.v1.InternalOffersV1;
 import com.flavors.dto.OfferResponse;
 import com.flavors.entity.Offer;
-import com.flavors.entity.OfferCampaign;
 import com.flavors.enums.OfferState;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -21,12 +20,12 @@ public class OfferMapper {
     /**
      * @param zone the restaurant's time zone: the offer stops at midnight there, so the expiry day is read there too
      */
-    public OfferResponse toResponse(Offer offer, OfferCampaign campaign, ZoneId zone, long redemptions, OfferState state,
+    public OfferResponse toResponse(Offer offer, Long creatorId, ZoneId zone, long redemptions, OfferState state,
                                     boolean editable) {
         return new OfferResponse(
                 offer.getId(),
                 offer.getCampaignId(),
-                campaign.getCreatorId(),
+                creatorId,
                 offer.getDiscountPercent(),
                 expiresOn(offer, zone),
                 offer.getExpiresAt(),

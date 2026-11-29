@@ -53,11 +53,7 @@ management:
         liveness:
           include: livenessState
         readiness:
-          include: readinessState,db
-  health:
-    # This service publishes no events yet, so the broker is not a dependency.
-    rabbit:
-      enabled: false
+          include: readinessState,db,rabbit
 
 flavors:
   platform:

@@ -1,10 +1,12 @@
 package com.flavors.payment.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.flavors.TestcontainersConfiguration;
 import com.flavors.campaign.service.AdminCampaignService;
 import com.flavors.contracts.commands.v1.RefundEscrowV1;
+import com.flavors.contracts.events.v1.CampaignStatusChangedV1;
 import com.flavors.contracts.events.v1.PaymentEscrowRefundedV1;
 import com.flavors.platform.messaging.testing.InProcessBus;
 import com.flavors.platform.outbox.OutboxWriter;
@@ -15,8 +17,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
 
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(properties = "flavors.whish.mode=demo")
@@ -95,7 +99,12 @@ class AdminRemovalRefundSagaIT {
                 WHERE id = ?
                 """, charge, campaign);
 
-        // Admin removal writes the refund command.
+        assertThatThrownBy(() -> adminCampaigns.remove(campaign, admin, " "))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        error -> assertThat(error.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+        assertThat(eventCount(campaign, CampaignStatusChangedV1.TYPE)).isZero();
+
+        // Admin removal commits a lifecycle event and the refund command.
         adminCampaigns.remove(
                 campaign,
                 admin,
@@ -119,6 +128,28 @@ class AdminRemovalRefundSagaIT {
         assertThat(eventCount(
                 campaign, RefundEscrowV1.TYPE))
                 .isEqualTo(1);
+        assertThat(jdbc.queryForMap("""
+                SELECT o.version, o.state_version, c.state_version AS campaign_version,
+                       (o.payload->>'campaignVersion')::bigint AS payload_version,
+                       (o.payload->>'changedAt')::timestamptz = c.updated_at AS matching_timestamp,
+                       o.payload->>'brandId' AS brand_id, o.payload->>'creatorId' AS creator_id,
+                       o.payload->>'name' AS name, o.payload->>'fromStatus' AS from_status,
+                       o.payload->>'toStatus' AS to_status
+                FROM outbox o JOIN campaign c ON o.aggregate_id = c.id::text
+                WHERE o.type = ? AND c.id = ? AND o.payload->>'campaignId' = c.id::text
+                """, CampaignStatusChangedV1.TYPE, campaign))
+                .containsEntry("version", CampaignStatusChangedV1.VERSION)
+                .containsEntry("state_version", 1L).containsEntry("campaign_version", 1L)
+                .containsEntry("payload_version", 1L).containsEntry("matching_timestamp", true)
+                .containsEntry("brand_id", Long.toString(brand)).containsEntry("creator_id", Long.toString(creator))
+                .containsEntry("name", "Removal refund").containsEntry("from_status", "ACTIVE")
+                .containsEntry("to_status", "REMOVED");
+
+        assertThatThrownBy(() -> adminCampaigns.remove(campaign, admin, "Repeated removal"))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        error -> assertThat(error.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+        assertThat(eventCount(campaign, CampaignStatusChangedV1.TYPE)).isEqualTo(1);
+        assertThat(eventCount(campaign, RefundEscrowV1.TYPE)).isEqualTo(1);
 
         // Deliver the command to payment and its
         // confirmation event back to campaign.

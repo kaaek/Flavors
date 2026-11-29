@@ -70,6 +70,7 @@ class AdminCampaignServiceTest {
                 .isEqualTo("Inappropriate content");
 
         verify(outbox).refundRemovedCampaign(campaign);
+        verify(outbox).statusChanged(campaign, CampaignStatus.ACTIVE, Instant.parse("2026-06-01T09:00:00.123456Z"));
 
         verify(audit).record(
                 eq("CAMPAIGN_REMOVED"),
