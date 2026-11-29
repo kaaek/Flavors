@@ -9,9 +9,9 @@ import java.time.LocalDate;
  *
  * @param canCancel           the cancel request would be accepted (it may still lose a race)
  * @param stage               the stage a cancel would fall in; null when it cannot be cancelled at all
- * @param outcome             {@code NO_CHARGE}, {@code FULL_REFUND} or {@code DISPUTE_REQUIRED}; null when blocked
+ * @param outcome             {@code NO_CHARGE}, {@code FULL_REFUND} or {@code DISPUTE_OPENED} (work started: cancelling opens a dispute); null when blocked
  * @param warnsCanceller      the one who cancels gets a warning on their profile
- * @param blockedReason       why a cancel is refused (the dispute process missing, a release already authorized, ...)
+ * @param blockedReason       why a cancel is refused (a release already authorized, ...); for work started, what the dispute will do
  * @param canExtendPosting    the brand may move the last posting date now (no proof by the deadline, not used yet)
  * @param cancellation        how the campaign was cancelled; null when it was not
  */

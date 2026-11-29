@@ -97,7 +97,7 @@ class MoneyFlowReplayIT {
         assertReplayChangesNothing(f);
     }
 
-    @Test // T10, T13, T14: pay, submit, reject (freeze), Timer C passes, replay: still frozen, nothing authorized
+    @Test // T10, T13, T14: pay, submit, reject (dispute opens, freeze), Timer C passes, replay: still frozen, nothing authorized
     void aRejectedProofKeepsTheEscrowFrozenThroughTimerCAndReplays() {
         Fixture f = fixture();
         pay(f);
@@ -114,6 +114,10 @@ class MoneyFlowReplayIT {
         bus.drain();
 
         assertThat(escrow(f, "status")).isEqualTo("FROZEN");
+        // T10 in full (EEC-54): the rejection left the campaign DISPUTED with an open dispute, and Timer C changed nothing.
+        assertThat(campaign(f, "status")).isEqualTo("DISPUTED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM dispute WHERE campaign_id = ? AND origin = 'REJECTION' "
+                + "AND status = 'OPEN'", Integer.class, f.campaign())).isEqualTo(1);
         assertThat(campaign(f, "release_authorized_at")).isNull();
         assertThat(messages("payment.cmd.authorize-release", f)).isZero();
         assertThat(messages("payment.cmd.freeze-escrow", f)).isEqualTo(1);

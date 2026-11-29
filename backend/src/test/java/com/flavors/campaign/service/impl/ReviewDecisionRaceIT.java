@@ -125,11 +125,18 @@ class ReviewDecisionRaceIT {
         if (winner == Who.REJECT) {
             assertThat(freezes).isEqualTo(1);
             assertThat(escrow(f)).isEqualTo("FROZEN");
+            // T10 in full (EEC-54): the rejection opened the dispute, so the campaign is DISPUTED, not still waiting.
+            assertThat(jdbc.queryForObject("SELECT status FROM campaign WHERE id = ?", String.class, f.campaign()))
+                    .isEqualTo("DISPUTED");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM dispute WHERE campaign_id = ? AND origin = 'REJECTION' "
+                    + "AND status = 'OPEN'", Integer.class, f.campaign())).isEqualTo(1);
             assertThat(operations(f)).isZero();
             assertThat(jdbc.queryForObject("SELECT release_authorized_at IS NULL FROM campaign WHERE id = ?",
                     Boolean.class, f.campaign())).isTrue();
         } else {
             assertThat(authorizations).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM dispute WHERE campaign_id = ?", Integer.class,
+                    f.campaign())).as("an authorized release opens no dispute").isZero();
             assertThat(escrow(f)).isEqualTo("HELD");
             assertThat(operations(f)).isEqualTo(1);
             assertThat(jdbc.queryForObject("SELECT release_source FROM campaign WHERE id = ?", String.class,

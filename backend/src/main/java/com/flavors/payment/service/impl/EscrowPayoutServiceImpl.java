@@ -460,7 +460,10 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
         if (!Objects.equals(operation.getId(), operationId)
                 || operation.getNeedsReviewAt() == null
                 || operation.getStatus() == PayoutStatus.CONFIRMED
-                || escrow.getStatus() != EscrowStatus.HELD) {
+                // A full release waits on a HELD escrow; a dispute's share waits on a FROZEN one (EEC-54).
+                || !(escrow.getStatus() == EscrowStatus.HELD
+                        || (escrow.getStatus() == EscrowStatus.FROZEN
+                                && operation.getAuthorizationSource() == ReleaseAuthorizationSource.DISPUTE_DECISION))) {
             throw new IllegalStateException(
                     "This payout is not eligible for manual review.");
         }

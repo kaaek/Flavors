@@ -512,6 +512,33 @@ class DisputeSettlementIT {
                 Integer.class, Long.toString(f.campaign()))).isEqualTo(1);
     }
 
+    @Test
+    void t11_afterTheReleaseIsAuthorizedNeitherARejectionNorACancelOpensADispute() {
+        Fixture f = fixture("ACTIVE", ESCROW_CENTS, true);
+        reviews.review(f.brand(), f.campaign(), f.submission(), new ProofReviewRequest(ProofReviewDecision.APPROVED, null));
+        bus.drain();
+        long version = jdbc.queryForObject("SELECT state_version FROM campaign WHERE id = ?", Long.class, f.campaign());
+        int commandsBefore = jdbc.queryForObject("SELECT count(*) FROM outbox WHERE payload->>'campaignId' = ?",
+                Integer.class, Long.toString(f.campaign()));
+
+        // Approval is irrevocable (design Q5): the brand cannot reject afterwards, and neither side can cancel into a dispute.
+        assertThatThrownBy(() -> reviews.review(f.brand(), f.campaign(), f.submission(),
+                new ProofReviewRequest(ProofReviewDecision.REJECTED, "Changed my mind")))
+                .isInstanceOf(com.flavors.exception.DeliveryProofConflictException.class);
+        for (Side side : Side.values()) {
+            assertThatThrownBy(() -> cancellations.cancel(side, side == Side.BRAND ? f.brand() : f.creator(),
+                    f.campaign(), UUID.randomUUID().toString())).isInstanceOf(CampaignCancellationException.class);
+        }
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM dispute WHERE campaign_id = ?", Integer.class, f.campaign()))
+                .isZero();
+        assertThat(jdbc.queryForObject("SELECT state_version FROM campaign WHERE id = ?", Long.class, f.campaign()))
+                .isEqualTo(version);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox WHERE payload->>'campaignId' = ?", Integer.class,
+                Long.toString(f.campaign()))).as("no command, no event").isEqualTo(commandsBefore);
+        assertThat(campaignStatus(f)).isEqualTo("PROOF_SUBMITTED");
+    }
+
     // ---- a provider that cannot refund leaves the refund visibly outstanding --------------------------------------------
 
     @Test

@@ -11,7 +11,6 @@ import com.flavors.campaign.service.CampaignCancellationService;
 import com.flavors.campaign.service.CampaignCancellationService.Side;
 import com.flavors.exception.CampaignCancellationException;
 import com.flavors.exception.CampaignNotFoundException;
-import com.flavors.exception.CancellationRequiresDisputeException;
 import com.flavors.exception.IdempotencyConflictException;
 import com.flavors.exception.ValidationFailedException;
 import com.flavors.platform.messaging.testing.InProcessBus;
@@ -200,36 +199,42 @@ class CampaignCancellationServiceIT {
         assertThat(bus.deadLetters()).as("an alert, not a silent drop").hasSize(1);
     }
 
-    // ---- TC-F9.1.3 work started: the case goes to the dispute process -----------------------------------------------
+    // ---- TC-F9.1.3 work started: the case goes to the dispute process (EEC-54, TC-F8.1.2) --------------------------
 
     @ParameterizedTest
     @EnumSource(Side.class)
-    void afterTheStartDateEitherSidesCancelIsRefusedAndRecordedForTheDisputeProcess(Side side) {
+    void afterTheStartDateEitherSidesCancelOpensTheDisputeInsteadOfCancelling(Side side) {
         Fixture f = fixture(Status.ACTIVE, -3, 10, true);
         long versionBefore = version(f);
         String key = key();
 
-        assertThatThrownBy(() -> cancellations.cancel(side, who(f, side), f.campaign(), key))
-                .isInstanceOf(CancellationRequiresDisputeException.class).hasMessageContaining("dispute process");
-        // The same request again (a retry) is answered the same and records nothing new.
-        assertThatThrownBy(() -> cancellations.cancel(side, who(f, side), f.campaign(), key))
-                .isInstanceOf(CancellationRequiresDisputeException.class);
+        CancelCampaignResponse response = cancellations.cancel(side, who(f, side), f.campaign(), key);
+
+        assertThat(response.status()).isEqualTo("DISPUTED");
+        assertThat(response.stage()).isEqualTo("WORK_STARTED");
+        assertThat(response.outcome()).isEqualTo("DISPUTE_OPENED");
+        assertThat(response.refundPending()).isFalse();
+        assertThat(response.warningIssued()).isFalse();
+        // The same request again (a retry) is answered the same and changes nothing.
+        assertThat(cancellations.cancel(side, who(f, side), f.campaign(), key)).isEqualTo(response);
         bus.drain();
 
-        assertThat(status(f)).isEqualTo("ACTIVE");
-        assertThat(version(f)).isEqualTo(versionBefore);
-        assertThat(commands(f)).as("no refund, no freeze: the dispute process owns the money from here").isEmpty();
-        assertThat(rows("cancellation", f)).as("no cancellation happened").isZero();
+        assertThat(status(f)).isEqualTo("DISPUTED");
+        assertThat(version(f)).as("one dispute, one version bump").isEqualTo(versionBefore + 1);
+        assertThat(commands(f)).as("a freeze, no refund: the dispute decides the money").containsExactly(
+                "payment.cmd.freeze-escrow");
+        assertThat(cancellationRow(f)).containsEntry("stage", "WORK_STARTED").containsEntry("outcome", "DISPUTE_OPENED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM dispute WHERE campaign_id = ? AND origin = 'CANCELLATION' "
+                + "AND opened_by = ?", Integer.class, f.campaign(), who(f, side))).isEqualTo(1);
         assertThat(warnings(who(f, side))).isZero();
-        // The request itself is recorded: this is what EEC-54 picks up.
-        assertThat(audits("CAMPAIGN_CANCELLATION_REQUESTED_AFTER_WORK_STARTED", f)).isEqualTo(1);
+        assertThat(audits("CAMPAIGN_CANCELLATION_DISPUTED", f)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT details->>'workStartedBecause' FROM audit_log WHERE action = "
-                + "'CAMPAIGN_CANCELLATION_REQUESTED_AFTER_WORK_STARTED' AND entity_id = ?", String.class, f.campaign()))
+                + "'CAMPAIGN_CANCELLATION_DISPUTED' AND entity_id = ?", String.class, f.campaign()))
                 .isEqualTo("START_DATE_PASSED");
-        // A new click (a new key) is a new request, recorded again.
+        // A new click (a new key) on a campaign already in the dispute process is refused, and opens nothing more.
         assertThatThrownBy(() -> cancellations.cancel(side, who(f, side), f.campaign(), key()))
-                .isInstanceOf(CancellationRequiresDisputeException.class);
-        assertThat(audits("CAMPAIGN_CANCELLATION_REQUESTED_AFTER_WORK_STARTED", f)).isEqualTo(2);
+                .isInstanceOf(CampaignCancellationException.class).hasMessageContaining("dispute process");
+        assertThat(rows("cancellation", f)).isEqualTo(1);
     }
 
     @ParameterizedTest
@@ -237,13 +242,13 @@ class CampaignCancellationServiceIT {
     void aSubmittedProofIsWorkStartedEvenBeforeTheStartDate(Side side) {
         Fixture f = fixture(Status.PROOF_SUBMITTED, 3, 10, true);
 
-        assertThatThrownBy(() -> cancellations.cancel(side, who(f, side), f.campaign(), key()))
-                .isInstanceOf(CancellationRequiresDisputeException.class);
+        CancelCampaignResponse response = cancellations.cancel(side, who(f, side), f.campaign(), key());
 
-        assertThat(status(f)).isEqualTo("PROOF_SUBMITTED");
-        assertThat(commands(f)).isEmpty();
+        assertThat(response.outcome()).isEqualTo("DISPUTE_OPENED");
+        assertThat(status(f)).isEqualTo("DISPUTED");
+        assertThat(commands(f)).containsExactly("payment.cmd.freeze-escrow");
         assertThat(jdbc.queryForObject("SELECT details->>'workStartedBecause' FROM audit_log WHERE action = "
-                + "'CAMPAIGN_CANCELLATION_REQUESTED_AFTER_WORK_STARTED' AND entity_id = ?", String.class, f.campaign()))
+                + "'CAMPAIGN_CANCELLATION_DISPUTED' AND entity_id = ?", String.class, f.campaign()))
                 .isEqualTo("PROOF_SUBMITTED");
     }
 
@@ -298,10 +303,10 @@ class CampaignCancellationServiceIT {
         Fixture f = fixture(Status.ACTIVE, -10, -3, true);
         cancellations.extendPostingDate(f.brand(), f.campaign(), LocalDate.now().plusDays(5));
 
-        assertThatThrownBy(() -> cancellations.cancel(Side.BRAND, f.brand(), f.campaign(), key()))
-                .isInstanceOf(CancellationRequiresDisputeException.class);
-        assertThat(status(f)).isEqualTo("ACTIVE");
-        assertThat(commands(f)).isEmpty();
+        assertThat(cancellations.cancel(Side.BRAND, f.brand(), f.campaign(), key()).outcome())
+                .isEqualTo("DISPUTE_OPENED");
+        assertThat(status(f)).isEqualTo("DISPUTED");
+        assertThat(commands(f)).containsExactly("payment.cmd.freeze-escrow");
     }
 
     @Test
@@ -430,10 +435,11 @@ class CampaignCancellationServiceIT {
         assertThat(before.cancellation()).isNull();
 
         CancellationOptionsResponse dispute = cancellations.options(Side.BRAND, started.brand(), started.campaign());
-        assertThat(dispute.canCancel()).isFalse();
+        assertThat(dispute.canCancel()).as("cancelling is allowed: it opens a dispute").isTrue();
         assertThat(dispute.stage()).isEqualTo("WORK_STARTED");
-        assertThat(dispute.outcome()).isEqualTo("DISPUTE_REQUIRED");
-        assertThat(dispute.blockedReason()).contains("dispute process");
+        assertThat(dispute.outcome()).isEqualTo("DISPUTE_OPENED");
+        assertThat(dispute.warnsCanceller()).isFalse();
+        assertThat(dispute.blockedReason()).contains("opens a dispute");
         assertThat(dispute.canExtendPosting()).isFalse();
 
         CancellationOptionsResponse noProof = cancellations.options(Side.BRAND, late.brand(), late.campaign());
