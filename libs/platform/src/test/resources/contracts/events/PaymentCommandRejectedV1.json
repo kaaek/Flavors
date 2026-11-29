@@ -1,0 +1,6 @@
+{
+  "campaignId": 11,
+  "commandMessageId": "0b0d6f5e-5a54-5d49-9e0a-3f8d6a4f1c11",
+  "commandType": "payment.cmd.authorize-release",
+  "reason": "ESCROW_NOT_HELD:FROZEN"
+}

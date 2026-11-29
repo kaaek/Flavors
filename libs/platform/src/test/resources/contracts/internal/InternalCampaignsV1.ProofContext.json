@@ -1,0 +1,10 @@
+{
+  "id": 11,
+  "name": "Burger week",
+  "status": "ACTIVE",
+  "brandId": 3,
+  "creatorId": 7,
+  "currentProofRound": 1,
+  "proofReviewDeadline": "2026-11-28T10:00:00Z",
+  "screenshotsRequired": true
+}
