@@ -1,7 +1,9 @@
 package com.flavors.service.impl;
 
 import com.flavors.contracts.events.v1.UserStatusChangedV1;
+import com.flavors.dto.AdminUserPage;
 import com.flavors.dto.AdminUserResponse;
+import com.flavors.dto.AdminUserSearch;
 import com.flavors.entity.AppUser;
 import com.flavors.enums.Role;
 import com.flavors.enums.UserStatus;
@@ -12,7 +14,12 @@ import com.flavors.repository.AppUserRepository;
 import com.flavors.service.UserSessionService;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Locale;
 import java.util.Map;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,14 +42,24 @@ public class AdminUserService {
         this.clock = clock;
     }
 
+    /** FR-F21.1: every account with its role and status, sorted by email, narrowed by the optional filters. */
     @Transactional(readOnly = true)
-    public AdminUserResponse findByEmail(String email) {
-        String lookup = email.strip();
-        if (lookup.isEmpty() || lookup.length() > 254) {
-            throw new ProblemException(HttpStatus.BAD_REQUEST, "Enter an account email address.");
+    public AdminUserPage list(AdminUserSearch search) {
+        Specification<AppUser> filter = Specification.unrestricted();
+        if (search.q() != null) {
+            String pattern = "%" + escapeLike(search.q().toLowerCase(Locale.ROOT)) + "%";
+            filter = filter.and((user, query, cb) -> cb.like(cb.lower(user.get("email")), pattern, '\\'));
         }
-        AppUser user = users.findByEmailIgnoreCase(lookup).orElseThrow(AdminUserService::notFound);
-        return new AdminUserResponse(user.getId(), user.getEmail(), user.getRole(), user.getStatus());
+        if (search.role() != null) {
+            filter = filter.and((user, query, cb) -> cb.equal(user.get("role"), search.role()));
+        }
+        if (search.status() != null) {
+            filter = filter.and((user, query, cb) -> cb.equal(user.get("status"), search.status()));
+        }
+        Page<AppUser> found = users.findAll(filter,
+                PageRequest.of(search.page(), search.size(), Sort.by("email", "id")));
+        return new AdminUserPage(found.map(AdminUserService::toResponse).getContent(), search.page(), search.size(),
+                found.getTotalElements());
     }
 
     @Transactional
@@ -68,6 +85,15 @@ public class AdminUserService {
                 null, new UserStatusChangedV1(userId, UserStatus.SUSPENDED.name(), now, user.getEmail()));
         sessions.revokeAll(userId, "SUSPENDED");
         return new AdminUserResponse(userId, user.getEmail(), user.getRole(), UserStatus.SUSPENDED);
+    }
+
+    private static AdminUserResponse toResponse(AppUser user) {
+        return new AdminUserResponse(user.getId(), user.getEmail(), user.getRole(), user.getStatus());
+    }
+
+    /** A typed % or _ is matched literally, not as a wildcard. */
+    private static String escapeLike(String text) {
+        return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
     private static ProblemException notFound() {

@@ -2,6 +2,7 @@ package com.flavors.identity;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hamcrest.Matchers.contains;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -67,25 +68,68 @@ class AdminUserIT {
     }
 
     @Test
-    void findsAnAccountByExactCaseInsensitiveEmail() throws Exception {
-        mvc.perform(get(USERS).param("email", " " + creator.getEmail().toUpperCase(Locale.ROOT) + " ")
-                        .header("Authorization", bearer(admin, true)))
+    void listsAccountsWithTheirRoleAndStatusSortedByEmail() throws Exception {
+        String marker = "list-" + UUID.randomUUID();
+        AppUser first = createUser(Role.CREATOR, marker + "-a@example.com");
+        AppUser second = createUser(Role.BRAND, marker + "-b@example.com");
+        AppUser third = createUser(Role.CREATOR, marker + "-c@example.com");
+        jdbc.update("UPDATE app_user SET status = 'SUSPENDED' WHERE id = ?", third.getId());
+
+        // Part of the email, any case, with spaces around it.
+        list(" " + marker.toUpperCase(Locale.ROOT) + " ")
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.id").value(creator.getId()))
-                .andExpect(jsonPath("$.email").value(creator.getEmail()))
-                .andExpect(jsonPath("$.role").value("CREATOR"))
-                .andExpect(jsonPath("$.status").value("ACTIVE"))
-                .andExpect(jsonPath("$.passwordHash").doesNotExist());
-        mvc.perform(get(USERS).param("email", "missing@example.com")
-                        .header("Authorization", bearer(admin, true)))
-                .andExpect(status().isNotFound());
+                .andExpect(jsonPath("$.totalItems").value(3))
+                .andExpect(jsonPath("$.page").value(0))
+                .andExpect(jsonPath("$.size").value(20))
+                .andExpect(jsonPath("$.items[*].id").value(contains(
+                        first.getId().intValue(), second.getId().intValue(), third.getId().intValue())))
+                .andExpect(jsonPath("$.items[*].role").value(contains("CREATOR", "BRAND", "CREATOR")))
+                .andExpect(jsonPath("$.items[*].status").value(contains("ACTIVE", "ACTIVE", "SUSPENDED")))
+                .andExpect(jsonPath("$.items[0].email").value(first.getEmail()))
+                .andExpect(jsonPath("$.items[0].passwordHash").doesNotExist());
+    }
+
+    @Test
+    void filtersTheListByRoleAndStatusAndPagesThroughIt() throws Exception {
+        String marker = "filter-" + UUID.randomUUID();
+        AppUser creatorA = createUser(Role.CREATOR, marker + "-a@example.com");
+        createUser(Role.BRAND, marker + "-b@example.com");
+        AppUser creatorC = createUser(Role.CREATOR, marker + "-c@example.com");
+        jdbc.update("UPDATE app_user SET status = 'SUSPENDED' WHERE id = ?", creatorC.getId());
+
+        list(marker, "role", "CREATOR").andExpect(jsonPath("$.totalItems").value(2))
+                .andExpect(jsonPath("$.items[*].id").value(contains(
+                        creatorA.getId().intValue(), creatorC.getId().intValue())));
+        list(marker, "status", "SUSPENDED").andExpect(jsonPath("$.totalItems").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(creatorC.getId()));
+        list(marker, "role", "BRAND", "status", "SUSPENDED").andExpect(jsonPath("$.totalItems").value(0))
+                .andExpect(jsonPath("$.items").isEmpty());
+        list(marker, "size", "2", "page", "1").andExpect(jsonPath("$.totalItems").value(3))
+                .andExpect(jsonPath("$.page").value(1))
+                .andExpect(jsonPath("$.items[*].id").value(contains(creatorC.getId().intValue())));
+    }
+
+    @Test
+    void typedWildcardsAreMatchedLiterallyAndBadFiltersAreRefused() throws Exception {
+        String marker = "wild-" + UUID.randomUUID();
+        createUser(Role.CREATOR, marker + "-a@example.com");
+
+        // Unescaped, "_" and "%" would match the "-" and find the account.
+        list(marker + "_a").andExpect(jsonPath("$.totalItems").value(0));
+        list(marker + "%a").andExpect(jsonPath("$.totalItems").value(0));
+        list(marker + "-A").andExpect(jsonPath("$.totalItems").value(1));
+
+        list(marker, "size", "51").andExpect(status().isBadRequest());
+        list(marker, "page", "-1").andExpect(status().isBadRequest());
+        list(marker, "role", "OWNER").andExpect(status().isBadRequest());
+        list("x".repeat(255)).andExpect(status().isBadRequest());
     }
 
     @Test
     void bothEndpointsRequireAnAdminWithMfa() throws Exception {
-        mvc.perform(get(USERS).param("email", creator.getEmail())).andExpect(status().isUnauthorized());
+        mvc.perform(get(USERS).param("q", creator.getEmail())).andExpect(status().isUnauthorized());
         for (String token : new String[]{bearer(admin, false), bearer(creator, false)}) {
-            mvc.perform(get(USERS).param("email", creator.getEmail()).header("Authorization", token))
+            mvc.perform(get(USERS).param("q", creator.getEmail()).header("Authorization", token))
                     .andExpect(status().isForbidden());
             suspend(token, creator.getId(), REASON).andExpect(status().isForbidden());
         }
@@ -206,7 +250,20 @@ class AdminUserIT {
     }
 
     private AppUser createUser(Role role) {
-        return users.save(new AppUser(UUID.randomUUID() + "@example.com", passwords.encode(PASSWORD), role));
+        return createUser(role, UUID.randomUUID() + "@example.com");
+    }
+
+    private AppUser createUser(Role role, String email) {
+        return users.save(new AppUser(email, passwords.encode(PASSWORD), role));
+    }
+
+    /** The admin's user list; {@code filters} are name, value pairs. */
+    private ResultActions list(String q, String... filters) throws Exception {
+        var request = get(USERS).param("q", q).header("Authorization", bearer(admin, true));
+        for (int i = 0; i < filters.length; i += 2) {
+            request.param(filters[i], filters[i + 1]);
+        }
+        return mvc.perform(request);
     }
 
     private String bearer(AppUser user, boolean mfa) {

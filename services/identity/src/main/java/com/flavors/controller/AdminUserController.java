@@ -1,6 +1,8 @@
 package com.flavors.controller;
 
+import com.flavors.dto.AdminUserPage;
 import com.flavors.dto.AdminUserResponse;
+import com.flavors.dto.AdminUserSearch;
 import com.flavors.dto.SuspendUserRequest;
 import com.flavors.platform.security.CurrentUser;
 import com.flavors.service.impl.AdminUserService;
@@ -11,7 +13,6 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -25,8 +26,8 @@ public class AdminUserController {
     }
 
     @GetMapping
-    AdminUserResponse find(@RequestParam String email) {
-        return users.findByEmail(email);
+    AdminUserPage list(@Valid AdminUserSearch search) {
+        return users.list(search);
     }
 
     @PostMapping("/{userId}/suspend")

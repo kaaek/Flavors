@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -12,8 +12,13 @@ vi.mock('../api/client', async (importOriginal) => ({
   apiFetch: vi.fn(),
 }))
 const apiFetchMock = vi.mocked(apiFetch)
-const account = { id: 7, email: 'lara@example.com', role: 'CREATOR', status: 'ACTIVE' }
-const lookup = '/api/admin/users?email=lara%40example.com'
+
+const lara = { id: 7, email: 'lara@example.com', role: 'CREATOR', status: 'ACTIVE' }
+const firstPage = '/api/admin/users?page=0&size=20'
+
+function page(items: object[], total = items.length, pageNumber = 0) {
+  return { items, page: pageNumber, size: 20, totalItems: total }
+}
 
 beforeEach(() => {
   apiFetchMock.mockReset()
@@ -37,31 +42,43 @@ function renderApp(path: string) {
   )
 }
 
-async function findAccount(user: ReturnType<typeof userEvent.setup>) {
-  await user.type(screen.getByRole('textbox', { name: 'Account email' }), account.email)
-  await user.click(screen.getByRole('button', { name: 'Find account' }))
+function row(email: string) {
+  return screen.getByRole('cell', { name: email }).closest('tr') as HTMLElement
 }
 
-it('lets an admin open Manage users from the console and suspend an account with a reason', async () => {
+it('lists the accounts with role and status and suspends one with a reason', async () => {
   const user = userEvent.setup()
+  let suspended = false
   apiFetchMock.mockImplementation(async (path) => {
     if (path === '/api/me') return { id: 1, email: 'admin@example.com', role: 'ADMIN' }
-    if (path === lookup) return account
-    if (path === '/api/admin/users/7/suspend') return { ...account, status: 'SUSPENDED' }
+    if (path === firstPage) {
+      return page([
+        { id: 1, email: 'admin@example.com', role: 'ADMIN', status: 'ACTIVE' },
+        { id: 9, email: 'brand@example.com', role: 'BRAND', status: 'ACTIVE' },
+        { ...lara, status: suspended ? 'SUSPENDED' : 'ACTIVE' },
+      ])
+    }
+    if (path === '/api/admin/users/7/suspend') {
+      suspended = true
+      return { ...lara, status: 'SUSPENDED' }
+    }
     return []
   })
   renderApp('/admin')
 
   await user.click(await screen.findByRole('link', { name: 'Manage users' }))
   expect(screen.getByRole('heading', { name: 'Manage users' })).toBeInTheDocument()
-  await findAccount(user)
+  expect(await screen.findByRole('cell', { name: lara.email })).toBeInTheDocument()
+  expect(within(row(lara.email)).getByText('Creator')).toBeInTheDocument()
+  expect(within(row(lara.email)).getByText('Active')).toBeInTheDocument()
+  expect(within(row('brand@example.com')).getByText('Brand')).toBeInTheDocument()
+  // An admin, here the one logged in, can't be suspended.
+  expect(within(row('admin@example.com')).queryByRole('button')).not.toBeInTheDocument()
 
-  expect(apiFetchMock).toHaveBeenCalledWith(lookup)
-  expect(await screen.findByRole('heading', { name: account.email })).toBeInTheDocument()
-  expect(screen.getByText('Creator', { selector: 'dd' })).toBeInTheDocument()
-  expect(screen.getByText('Active', { selector: 'dd' })).toBeInTheDocument()
-  const submit = screen.getByRole('button', { name: 'Suspend account' })
-  const reason = screen.getByRole('textbox', { name: 'Suspension reason' })
+  await user.click(screen.getByRole('button', { name: `Suspend ${lara.email}` }))
+  const form = screen.getByRole('form', { name: 'Suspend account' })
+  const submit = within(form).getByRole('button', { name: 'Suspend account' })
+  const reason = within(form).getByRole('textbox', { name: 'Suspension reason' })
   await user.type(reason, '   ')
   expect(submit).toBeDisabled()
   await user.type(reason, 'Repeated policy violations  ')
@@ -71,58 +88,85 @@ it('lets an admin open Manage users from the console and suspend an account with
     method: 'POST',
     body: { reason: 'Repeated policy violations' },
   })
-  expect(await screen.findByRole('status')).toHaveTextContent(
-    'lara@example.com has been suspended.',
-  )
-  expect(screen.getByText('Suspended', { selector: 'dd' })).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'Suspend account' })).not.toBeInTheDocument()
+  expect(await screen.findByRole('status')).toHaveTextContent('lara@example.com has been suspended.')
+  expect(screen.queryByRole('form', { name: 'Suspend account' })).not.toBeInTheDocument()
+  // The list loads again and shows the new status.
+  await waitFor(() => expect(within(row(lara.email)).getByText('Suspended')).toBeInTheDocument())
+  expect(within(row(lara.email)).queryByRole('button')).not.toBeInTheDocument()
 })
 
 it('keeps a creator out of the admin route', async () => {
-  apiFetchMock.mockResolvedValue(account)
+  apiFetchMock.mockResolvedValue(lara)
   renderApp('/admin/users')
 
   expect(await screen.findByRole('heading', { name: 'Not allowed' })).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'Find account' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('table', { name: 'Accounts' })).not.toBeInTheDocument()
+})
+
+it('searches by email and filters by role and status, back on page one', async () => {
+  const user = userEvent.setup()
+  apiFetchMock.mockResolvedValue(page([lara], 45))
+  renderPage()
+
+  await screen.findByRole('cell', { name: lara.email })
+  await user.click(screen.getByRole('button', { name: 'Next' }))
+  await waitFor(() =>
+    expect(apiFetchMock).toHaveBeenLastCalledWith('/api/admin/users?page=1&size=20'),
+  )
+
+  await user.type(screen.getByRole('searchbox', { name: 'Search by email' }), ' lara ')
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Role' }), 'CREATOR')
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Status' }), 'SUSPENDED')
+
+  await waitFor(() =>
+    expect(apiFetchMock).toHaveBeenLastCalledWith(
+      '/api/admin/users?q=lara&role=CREATOR&status=SUSPENDED&page=0&size=20',
+    ),
+  )
 })
 
 it.each([
   [{ role: 'ADMIN' }, 'Admin'],
   [{ status: 'SUSPENDED' }, 'Suspended'],
   [{ status: 'PENDING_PROFILE' }, 'Registration incomplete'],
-])('hides the suspend action if the account is %j', async (overrides, label) => {
-  const user = userEvent.setup()
-  apiFetchMock.mockResolvedValue({ ...account, ...overrides })
+])('offers no suspension for an account that is %j', async (overrides, label) => {
+  apiFetchMock.mockResolvedValue(page([{ ...lara, ...overrides }]))
   renderPage()
 
-  await findAccount(user)
-  expect(await screen.findByText(label, { selector: 'dd' })).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'Suspend account' })).not.toBeInTheDocument()
+  expect(await screen.findByText(label, { selector: '.fl-chip, td' })).toBeInTheDocument()
+  expect(within(row(lara.email)).queryByRole('button')).not.toBeInTheDocument()
 })
 
-it('shows a clear message when the lookup cannot find the account', async () => {
-  const user = userEvent.setup()
-  apiFetchMock.mockRejectedValue(new ApiError(404, { detail: 'No account found for that user.' }))
+it('says so when no account matches', async () => {
+  apiFetchMock.mockResolvedValueOnce(page([]))
   renderPage()
-
-  await findAccount(user)
-  expect(await screen.findByRole('alert')).toHaveTextContent('No account found for that user.')
-  expect(screen.queryByRole('region', { name: 'Account details' })).not.toBeInTheDocument()
+  expect(await screen.findByText('No accounts match these filters.')).toBeInTheDocument()
 })
 
-it('shows the conflict when another admin suspended the account after the lookup', async () => {
+it('shows an error when the list cannot load', async () => {
+  apiFetchMock.mockRejectedValue(new TypeError('offline'))
+  renderPage()
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the accounts.')
+})
+
+it('shows the conflict when another admin suspended the account first, and reloads the list', async () => {
   const user = userEvent.setup()
-  apiFetchMock
-    .mockResolvedValueOnce(account)
-    .mockRejectedValueOnce(new ApiError(409, { detail: 'This account is already suspended.' }))
+  let calls = 0
+  apiFetchMock.mockImplementation(async (path) => {
+    if (path === '/api/admin/users/7/suspend') {
+      throw new ApiError(409, { detail: 'This account is already suspended.' })
+    }
+    calls += 1
+    return page([{ ...lara, status: calls > 1 ? 'SUSPENDED' : 'ACTIVE' }])
+  })
   renderPage()
 
-  await findAccount(user)
-  await user.type(await screen.findByRole('textbox', { name: 'Suspension reason' }), 'Policy')
+  await user.click(await screen.findByRole('button', { name: `Suspend ${lara.email}` }))
+  await user.type(screen.getByRole('textbox', { name: 'Suspension reason' }), 'Policy')
   await user.click(screen.getByRole('button', { name: 'Suspend account' }))
 
   expect(await screen.findByRole('alert')).toHaveTextContent('This account is already suspended.')
-  expect(screen.getByText('Suspended', { selector: 'dd' })).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'Suspend account' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('form', { name: 'Suspend account' })).not.toBeInTheDocument()
+  expect(await screen.findByText('Suspended', { selector: '.fl-chip' })).toBeInTheDocument()
   expect(screen.queryByRole('status')).not.toBeInTheDocument()
 })
