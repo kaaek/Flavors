@@ -7,14 +7,12 @@ import com.flavors.TestcontainersConfiguration;
 import com.flavors.campaign.dto.CounterOfferRequest;
 import com.flavors.campaign.dto.DeliverableItem;
 import com.flavors.entity.AppUser;
-import com.flavors.entity.CreatorProfile;
 import com.flavors.enums.Role;
 import com.flavors.exception.CampaignNotFoundException;
 import com.flavors.exception.CampaignResponseStateException;
 import com.flavors.exception.SocialAccountDisconnectedException;
 import com.flavors.exception.ValidationFailedException;
 import com.flavors.repository.AppUserRepository;
-import com.flavors.repository.CreatorProfileRepository;
 import com.flavors.campaign.service.CampaignResponseService;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -54,9 +52,6 @@ class CampaignResponseServiceImplIT {
     AppUserRepository users;
 
     @Autowired
-    CreatorProfileRepository profiles;
-
-    @Autowired
     JdbcTemplate jdbc;
 
     /** A creator with one CONNECTED Instagram account, so she can accept a campaign (FT-68). */
@@ -70,7 +65,11 @@ class CampaignResponseServiceImplIT {
     /** A creator with no social account at all: she can't accept until she connects one (FT-68). */
     private long newCreatorWithoutAccount() {
         long id = users.save(new AppUser(UUID.randomUUID() + "@test.local", "{noop}not-a-real-hash", Role.CREATOR)).getId();
-        profiles.save(new CreatorProfile(id, "Lara", "Burgers", "Beirut", 1000, 5000));
+        jdbc.update("""
+                INSERT INTO creator_profile
+                    (user_id, display_name, food_category, location, price_min_cents, price_max_cents)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """, id, "Lara", "Burgers", "Beirut", 1000L, 5000L);
         return id;
     }
 

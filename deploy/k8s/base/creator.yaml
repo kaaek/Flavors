@@ -8,10 +8,11 @@ metadata:
     app.kubernetes.io/name: creator
     app.kubernetes.io/part-of: flavors
     flavors.io/tier: service
-  annotations:
-    flavors.io/placeholder: "true"   # image not built yet (Phase 1); replicas stay 0 until it is
 spec:
-  replicas: 0
+  # Instagram OAuth state is kept in the servlet session.
+  replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: creator
@@ -24,21 +25,42 @@ spec:
     spec:
       containers:
         - name: creator
-          image: flavors/creator:placeholder-not-built
+          image: flavors/creator:dev
           ports:
             - name: http
               containerPort: 8080
           envFrom:
             - configMapRef:
                 name: flavors-config
+            - configMapRef:
+                name: flavors-creator-config
+                optional: true
           env:
-            - name: SPRING_DATASOURCE_URL
-              value: jdbc:postgresql://creator-db:5432/creator
-            - name: SPRING_DATASOURCE_USERNAME
-              value: creator
-            - name: SPRING_DATASOURCE_PASSWORD
+            # Backend Flyway owns the schema in monolith-db.
+            - name: PGHOST
+              value: monolith-db
+            - name: PGPORT
+              value: "5432"
+            - name: PGDATABASE
+              value: monolith
+            - name: PGUSER
+              value: monolith
+            - name: PGPASSWORD
               valueFrom:
-                secretKeyRef: { name: flavors-secrets, key: creator-db-password }
+                secretKeyRef: { name: flavors-secrets, key: monolith-db-password }
+            - name: FLAVORS_INTERNAL_KEY
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: internal-api-key }
+            - name: FLAVORS_OFFER_URL
+              value: http://offer:8080
+            - name: FLAVORS_SOCIAL_REFRESH_ENABLED
+              value: "false"
+            - name: FLAVORS_INSTAGRAM_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: { name: flavors-creator-instagram, key: client-secret, optional: true }
+            - name: FLAVORS_TOKEN_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef: { name: flavors-creator-instagram, key: token-encryption-key, optional: true }
             - name: SPRING_RABBITMQ_USERNAME
               valueFrom:
                 secretKeyRef: { name: flavors-secrets, key: rabbitmq-username }
@@ -71,9 +93,9 @@ metadata:
     app.kubernetes.io/part-of: flavors
     flavors.io/tier: service
 spec:
-  # STRANGLER: points at the monolith until creator ships. At cutover change this selector to `creator` and set replicas on the Deployment.
+  # Local Phase 4A serves creator routes here while backend still has its handlers.
   selector:
-    app.kubernetes.io/name: backend
+    app.kubernetes.io/name: creator
   ports:
     - name: http
       port: 8080

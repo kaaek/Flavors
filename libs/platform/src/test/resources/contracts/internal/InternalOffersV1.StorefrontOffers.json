@@ -1,0 +1,18 @@
+{
+  "offers": [
+    {
+      "id": 11,
+      "restaurant": "Burger House",
+      "discountPercent": 20,
+      "expiresOn": "2030-02-01",
+      "validDays": ["MONDAY", "FRIDAY"],
+      "validFrom": "12:00",
+      "validTo": "15:30",
+      "minPurchaseCents": 2000,
+      "perPersonLimit": 1,
+      "branches": [
+        { "name": "Downtown", "location": "Beirut" }
+      ]
+    }
+  ]
+}

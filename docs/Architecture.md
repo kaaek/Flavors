@@ -1362,6 +1362,39 @@ HTTP contract for the ownership check. Public payment, checkout and admin routes
 the P2b payment consumers continue to run in `backend` pending the coordinated cutover.
 [Payment service setup and cutover](Microservices-Payment.md)
 
+## Creator service (EEC-101)
+
+`services/creator` owns creator registration and status, admin creator review, creator discovery and
+portfolios, social accounts, and both storefront endpoints. It writes `creator_profile`, `social_account`,
+`social_post_metric` and `portfolio_feature` in the shared PostgreSQL database. Backend Flyway continues to
+manage the schema and creator's runtime Flyway is disabled. Backend campaign code retains read-only profile
+and account mappings for creator display, approval checks, and connected-account eligibility.
+
+### Temporary shared-database reads
+
+| Source tables | Caller | Read and purpose |
+| --- | --- | --- |
+| `app_user` | `RegistrationActivation` | `IdentityRegistrationReadRepository.statusOf` checks whether identity activated the user after two unsuccessful activation responses. User creation, activation and pending-user deletion use identity's internal API. |
+| `app_user` | `CreatorReviewServiceImpl` | `IdentityReviewReadRepository.findEmail` looks up the email shown with creator-review details. |
+| `app_user`, `saved_creator` | `CreatorSearchServiceImpl.search` | `CreatorSearchRepository.search` filters for active accounts and checks the requesting brand's saved flag. Both joins also apply to pagination totals. |
+| `app_user` | `CreatorSearchServiceImpl.facets` | `CreatorSearchRepository.facets` filters for active accounts before selecting distinct, ordered categories and locations. |
+| `campaign` | `PortfolioServiceImpl.featureCampaign` | `PortfolioReadRepository.findCompletedCampaign` checks that the completed campaign belongs to the creator and reads its name. |
+| `campaign` | `PortfolioServiceImpl` portfolio reads and updates | `PortfolioReadRepository.completedCampaignsForCreator` lists eligible completed campaigns in descending ID order. |
+| `campaign` | `PortfolioViewServiceImpl` | `PortfolioReadRepository.completedCampaignsById` loads completed featured campaigns with agreed prices in descending ID order. |
+| `redemption` | `PortfolioViewServiceImpl` | `PortfolioReadRepository.totalsByCampaign` groups redemption counts, pre-discount bill totals, and discount totals by featured campaign for verified results and ROI. |
+| `review`, `campaign` | `PortfolioViewServiceImpl` | `PortfolioReadRepository.reviewsForCreator` returns reviews of the creator's campaigns newest first, including reviews of unfeatured campaigns. |
+| `app_user` | `StorefrontService` | `IdentityRegistrationReadRepository.statusOf` checks the account is active before serving a storefront. |
+Creator no longer reads `offer`, `offer_branch`, `redemption`, `campaign`, `branch`,
+or `brand` for storefront eligibility or display. Instead, `StorefrontOfferClient`
+calls the approved EEC-102 `InternalOffersV1` API using the shared internal key;
+the offer service alone applies live-offer rules. The profile and account-status
+checks remain in creator, and the public storefront JSON is unchanged. Creator
+returns 503 if offer is unavailable. Merge/cutover depends on EEC-102 being live.
+
+
+Backend's development OpenAPI document lists backend endpoints only after extraction. Creator currently
+provides neither its own OpenAPI document nor an aggregated document.
+
 ## 23. Cancel a campaign (UC-F9.1, EEC-55) — built; refund execution pending
 
 The brand or the creator cancels a campaign; the brand may move its last posting date once. Campaign decides under its row

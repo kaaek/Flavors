@@ -31,17 +31,6 @@ public class GlobalExceptionHandler {
         return problem;
     }
 
-    @ExceptionHandler(DuplicateEmailException.class)
-    ProblemDetail duplicateEmail(DuplicateEmailException exception) {
-        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
-    }
-
-    /** Identity did not answer a registration call: nothing was created, and the user can try again. */
-    @ExceptionHandler(IdentityUnavailableException.class)
-    ProblemDetail identityUnavailable(IdentityUnavailableException exception) {
-        return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, exception.getMessage());
-    }
-
     @ExceptionHandler(ValidationFailedException.class)
     ProblemDetail validationFailed(ValidationFailedException exception) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, exception.getMessage());
@@ -121,26 +110,6 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(SocialAccountDisconnectedException.class)
     ResponseEntity<ProblemDetail> socialAccountDisconnected(SocialAccountDisconnectedException e) {
         return problem(HttpStatus.CONFLICT, "Account disconnected", e.getMessage());
-    }
-
-    @ExceptionHandler(InvalidPortfolioException.class)
-    ResponseEntity<ProblemDetail> invalidPortfolio(InvalidPortfolioException e) {
-        return problem(HttpStatus.BAD_REQUEST, "Invalid portfolio", e.getMessage());
-    }
-
-    @ExceptionHandler(PortfolioNotAvailableException.class)
-    ResponseEntity<ProblemDetail> portfolioNotAvailable(PortfolioNotAvailableException e) {
-        return problem(HttpStatus.CONFLICT, "Portfolio not available", e.getMessage());
-    }
-
-    @ExceptionHandler(AlreadyFeaturedException.class)
-    ResponseEntity<ProblemDetail> alreadyFeatured(AlreadyFeaturedException e) {
-        return problem(HttpStatus.CONFLICT, "Already featured", e.getMessage());
-    }
-
-    @ExceptionHandler(FeatureNotFoundException.class)
-    ResponseEntity<ProblemDetail> featureNotFound(FeatureNotFoundException e) {
-        return problem(HttpStatus.NOT_FOUND, "Not featured", e.getMessage());
     }
 
     @ExceptionHandler(DeliveryProofNotFoundException.class)
