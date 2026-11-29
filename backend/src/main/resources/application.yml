@@ -34,21 +34,25 @@ spring:
     locations: classpath:db/migration
 
   # Only the part of the platform library the monolith needs is switched on: the JWT resource server
-  # (SecurityConfig builds it) and the revocation deny-list. The rest (audit, idempotency, outbox, the error
-  # handler) the monolith still has its own copies of.
+  # (SecurityConfig builds it), the revocation deny-list and, since EEC-95 P2b, the messaging foundation (the outbox
+  # relay and the event consumers). The rest (audit, idempotency, the error handler) the monolith still has its own
+  # copies of.
   autoconfigure:
     exclude:
       - com.flavors.platform.config.PlatformAutoConfiguration
       - com.flavors.platform.security.PlatformSecurityConfiguration
-      - com.flavors.platform.outbox.OutboxAutoConfiguration
 
-  # RabbitMQ is only used to hear identity's "this user's logins are revoked" events (see flavors.platform).
+  # RabbitMQ carries identity's "this user's logins are revoked" events and, since EEC-95 P2b, the money flow between
+  # campaign, proof and payment (transactional outbox and inbox, docs/EEC-95-money-flow-design.md). Without a broker the
+  # events stay in the outbox table and nothing is lost, but no payment can be held, released or completed.
   rabbitmq:
     host: ${RABBITMQ_HOST:localhost}
     port: ${RABBITMQ_PORT:5672}
     username: ${RABBITMQ_USER:guest}
     password: ${RABBITMQ_PASSWORD:guest}
     virtual-host: ${RABBITMQ_VHOST:/}
+    # The outbox relay marks a row published only after the broker confirmed it.
+    publisher-confirm-type: correlated
 
 server:
   # Railway tells the app which port to use through PORT.

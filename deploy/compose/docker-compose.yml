@@ -13,6 +13,9 @@
 #   docker compose -f deploy/compose/docker-compose.yml --profile services up -d --build     # all of them
 #
 # Then point the gateway route at the service (deploy/gateway/nginx.conf, `set $up_<service>`) and reload it.
+# Money-flow end-to-end run (EEC-95 P2b): bring the stack up with the demo gateway and simulated payouts, then
+#   WHISH_MODE=demo FLAVORS_PAYOUT_MODE=simulated docker compose -f deploy/compose/docker-compose.yml up -d --build
+#   deploy/compose/e2e/money_flow_e2e.py        # pay -> proof -> approve -> release -> complete, and reject -> freeze
 # The root docker-compose.yml (one Postgres for ./mvnw spring-boot:run) is unrelated and unchanged.
 # Every password below is a throwaway local value.
 

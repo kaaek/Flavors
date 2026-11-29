@@ -1,4 +1,13 @@
-# Package boundaries: campaign, proof and payment (EEC-95 P1f, updated for P2a)
+# Package boundaries: campaign, proof and payment (EEC-95 P1f, updated for P2a and P2b)
+
+> **Update, P2b: the money flow between campaign, proof and payment is now commands and events, not facade calls in one
+> transaction** ([EEC-95-money-flow-design.md](EEC-95-money-flow-design.md), sagas S1 to S5). *Campaign decides, payment
+> executes*: campaign takes its decision under its own row lock and writes a command (or an event) to the transactional
+> outbox in the same transaction; RabbitMQ carries it; payment (still in this module, but reached only through the broker)
+> executes it under its own escrow lock and answers with events; campaign applies the outcome idempotently. What this changed:
+> `PaymentFacade` has no commands any more (two reads are left), `CampaignFacade` has no lock methods (reads, plus the
+> activation decision), `EscrowReleaseService` and its recovery job are gone, and **the allow-list of §3 shrank to one entry**
+> (it only ever shrinks). §2 and §3 below describe the state after P2b; the P2a note that follows is kept for history.
 
 > **Update, P2a: `proof` is now its own service** (`services/proof`, see `docs/Microservices-Proof.md`). In the monolith
 > the `proof` package keeps only `api` (`ProofFacade`, `SubmissionRef`, `ProofUnavailableException`), `client`
@@ -25,6 +34,8 @@ com.flavors
 │   ├── api/          CampaignFacade, CampaignStatus, PayableCampaign, CampaignPaymentState, ProofCampaign
 │   ├── controller/   brand and creator campaign endpoints, counter-offer, review, proof review
 │   ├── dto/ entity/ enums/ mapper/ repository/
+│   ├── messaging/    (P2b) CampaignOutbox (writes the commands and events), CampaignEventHandlers and CampaignMessaging
+│   │                 (the consumer of the queue `campaign.events-in`: proof submitted, payout confirmed, command rejected)
 │   └── service/      CampaignService, CampaignResponseService, CampaignReviewService, ProofReviewService,
 │                     PaymentWindowService (Timer B), EscrowReleaseProcessingService (Timer C)
 │       └── impl/     the implementations, CampaignFacadeImpl, and the three Timer jobs
@@ -38,8 +49,9 @@ com.flavors
 │   ├── provider/     THE PORTS AND ADAPTERS: PaymentProvider, PayoutProvider, their request/result types,
 │   │                 SimulatedPaymentProvider, WhishPaymentProvider, UnavailablePaymentProvider, the payout adapters
 │   ├── controller/ dto/ entity/ enums/ mapper/ repository/
-│   └── service/      PaymentService, EscrowReleaseService, EscrowPayoutService; impl/ has PaymentFacadeImpl,
-│                     the payout and reconciliation jobs
+│   ├── messaging/    (P2b) PaymentMessaging: the consumers of `payment.commands` and `payment.events-in`
+│   └── service/      PaymentService, EscrowCommandService (P2b, executes campaign's commands), EscrowPayoutService;
+│                     impl/ has PaymentFacadeImpl, the payout and reconciliation jobs
 └── (everything else stays where it was: see "Outside the three packages")
 ```
 
@@ -53,64 +65,82 @@ com.flavors
 | Job | Package | Why |
 |---|---|---|
 | Timer A, `CampaignResponseExpirationJob` | campaign | a campaign state change |
-| Timer B, `PaymentDeadlineExpirationJob` → `PaymentWindowService` | campaign | campaign decides the window is over; payment only closes its open attempts (`PaymentFacade.closePaymentWindow`) |
-| Timer C, `EscrowReleaseDeadlineJob` → `EscrowReleaseProcessingService` | campaign | campaign decides the review time ran out; it asks payment to authorize (`PaymentFacade.authorizeOverdueRelease`) |
-| `EscrowPayoutJob`, `PaymentReconciliationJob` | payment | execution and reconciliation |
+| Timer B, `PaymentDeadlineExpirationJob` → `PaymentWindowService` | campaign | campaign decides the window is over, under its own row lock, and writes the `ClosePaymentWindow` command; payment closes its open attempts when it arrives. A charge paid after that is refused at activation |
+| Timer C, `EscrowReleaseDeadlineJob` → `EscrowReleaseProcessingService` | campaign | campaign decides the review time ran out (its own columns only: `current_submission_id`, the deadline, the reviews), authorizes the release irrevocably and writes the `AuthorizeRelease(TIMER_C)` command |
+| `EscrowPayoutJob`, `PaymentReconciliationJob` | payment | execution and reconciliation; both are payment-local queries since P2b (no join to `campaign`) |
 
 Two things moved between classes to make this line, with no change in behaviour: the Timer B code that lived inside
-`PaymentServiceImpl` is now `campaign.service.impl.PaymentWindowServiceImpl` (the campaign half) plus
-`PaymentFacade.closePaymentWindow` (the payment half, same transaction, same order of steps); and the creator's escrow
+`PaymentServiceImpl` is now `campaign.service.impl.PaymentWindowServiceImpl` (the campaign half) plus, since P2b, the
+`ClosePaymentWindow` command that `EscrowCommandService` executes (the payment half); and the creator's escrow
 endpoint (`GET /api/creator/campaigns/{id}/escrow`) moved from `CreatorCampaignController` to
 `payment.controller.CreatorEscrowController`. The URL is the same.
 
 ## 2. The published interfaces
 
 Other packages use only the `api` sub-package of a package: the facade interface, plus the plain records and enums it
-speaks in. No entity, repository or service crosses a line. Until P2, a facade call runs in the caller's transaction, so
-a campaign change and its escrow change still commit or roll back together, exactly as before.
+speaks in. No entity, repository or service crosses a line. **Since P2b no facade call shares a transaction with its
+caller and none takes a lock for it**: a facade method is a plain read or, in one case, a decision campaign takes in its own
+transaction. Everything that changes money travels as a message (§2.4).
 
-### `payment.api.PaymentFacade` (used by campaign)
+### 2.1 `payment.api.PaymentFacade` (used by campaign)
 
-Shaped around the commands of the saga design: campaign sends commands, payment executes and reports.
+| Method | Used by |
+|---|---|
+| `escrowStatus(campaignId)` | campaign responses (the escrow chip) |
+| `payoutStatus(campaignId)` | not used yet; reserved for EEC-53 / EEC-58 |
 
-| Method | Saga design | Used by |
-|---|---|---|
-| `escrowStatus(campaignId)` | escrow status read | campaign responses (the escrow chip) |
-| `payoutStatus(campaignId)` | payout status read | not used yet; reserved for EEC-53 / EEC-58 |
-| `closePaymentWindow(campaignId)` | S1b `ClosePaymentWindow` | Timer B |
-| `authorizeApprovedRelease(campaignId, submissionId, reviewId)` | S3 `AuthorizeRelease(APPROVAL)` | proof review, in the review transaction |
-| `authorizeOverdueRelease(campaignId)` | S3 `AuthorizeRelease(TIMER_C)` | Timer C |
-| `freezeEscrowForRejection(campaignId, submissionId, reviewId)` | S5 `FreezeEscrow(REJECTION)` | proof review, in the review transaction |
-| `recoverApprovedReleases()` | P2 one-time recovery | nothing calls it today |
+The commands it used to carry (`closePaymentWindow`, `authorizeApprovedRelease`, `authorizeOverdueRelease`,
+`freezeEscrowForRejection`, `recoverApprovedReleases`) are gone: they are `ClosePaymentWindow`, `AuthorizeRelease` and
+`FreezeEscrow` in `libs/contracts` (§2.4). The one-time recovery of legacy approvals became SQL in migration V15 and the replay
+of an approval (see `ProofReviewServiceImpl`).
 
-Not there yet, on purpose: refund, split and dispute-settlement commands (S6 to S8). EEC-54, 55 and 57 add them here,
-as methods next to `freezeEscrowForRejection`, with the argument shapes of `RefundEscrow` and `SettleDispute` in the
-saga design. Charging (start a payment, reconcile) is called only by payment's own controllers and jobs, so it is not
-on the facade.
-
-### `campaign.api.CampaignFacade` (used by payment and proof)
+### 2.2 `campaign.api.CampaignFacade` (used by payment and proof)
 
 | Method | For | Saga design |
 |---|---|---|
-| `lockPayableCampaign(brandId, campaignId, now)` | payment: start a payment | `payability` check |
-| `assertPayableNow(campaignId, now)` | payment: before the checkout opens | `payability` check |
-| `lockForPaymentUpdate(campaignId)`, `isPaymentWindowOpen(...)`, `activate(...)` | payment: apply the provider's answer | S1 step 3, activation |
+| `payability(brandId, campaignId, now)` | payment: start a payment | S1 step 1, `GET /internal/campaigns/{id}/payability`. A plain read, no lock: the answer may be stale, which is harmless |
+| `paymentState(campaignId)` | payment: notifications and results | a plain read |
+| `activate(campaignId, chargeTransactionId, amountCents)` | payment: a charge was paid | S1 step 3, `POST /internal/campaigns/{id}/activation`. Campaign locks its row, in its **own** transaction, and answers `ACTIVATED`, `ALREADY_ACTIVATED` (idempotent per charge) or `REFUSED` (`NOT_AWAITING_PAYMENT`, `WINDOW_CLOSED`, `OTHER_CHARGE_ACTIVATED`, `AMOUNT_MISMATCH`). Exactly one of {activation, Timer B} wins, decided at the moment it is applied |
+| `releaseAuthorization(campaignId)` | payment: the check before a payout is dispatched | S4, `GET /internal/campaigns/{id}/release-authorization`. Payment fails closed |
 | `requireOwnedByBrand`, `requireReceivedByCreator` | payment: who may read an escrow | ownership check |
-| `proofCampaign(campaignId)` (P2a: `proofCampaignForCreator` and `...ForBrand` moved into the proof service, which checks ownership from this answer) | proof: read the campaign | `proof-context` (`GET /internal/campaigns/{id}/proof-context`) |
-| `acceptProofSubmission(campaignId, round, submittedAt, reviewDeadline)` (P2a, was `markProofSubmitted`) | proof: final submit | S2 `proof.submission-submitted`, interim: the proof service calls it over HTTP after committing the submission; campaign locks itself and re-checks the state, idempotent per round (`InternalCampaignsV1`) |
+| `proofCampaign(campaignId)` | proof: read the campaign | S2, `GET /internal/campaigns/{id}/proof-context` |
 
-Every "lock" method takes the campaign row lock and holds it to the end of the caller's transaction. That is what keeps
-a late payment and Timer B taking turns, as the row lock always did. After the split they become the synchronous calls
-and events of the saga design. (Proof's calls are already over HTTP since P2a: no lock is held for the proof service, so
-the campaign re-checks its state inside `acceptProofSubmission`.)
+The proof service's old write call (`acceptProofSubmission`, `POST .../proof-submitted`) is gone: the final submit is the
+`proof.submission-submitted` event, consumed by `CampaignEventHandlers` (saga S2, `docs/Microservices-Proof.md`). In the
+monolith these methods are implemented in-process; payment moving to its own service replaces them with an HTTP client that
+implements the same interface (as the proof service did with `RestCampaignFacade`), over the contract `InternalCampaignsV1`.
 
-### `proof.api.ProofFacade` (used by campaign)
+### 2.3 `proof.api.ProofFacade` (used by campaign)
 
 `findSubmitted(campaignId, submissionId)` and `latestSubmitted(campaignId)`, returning a `SubmissionRef(id, campaignId,
 round)`. Proof review needs nothing more. Since P2a these are **reads over HTTP**: `RestProofFacade` calls the proof
 service's internal API (`GET /internal/proof/campaigns/{c}/submissions/{s}` and `.../latest`, contract `InternalProofV1`),
 so campaign's code did not change. A transport failure is `ProofUnavailableException` (HTTP 503); nothing is half done,
-because a review only reads here. Each call is a read, so it needs no shared transaction.
+because a review only reads here.
+
+### 2.4 Commands and events between the packages (P2b)
+
+All in `libs/contracts` (`commands.v1`, `events.v1`), as versioned records; routing keys are the types. The broker, the
+outbox, the inbox and the retry and dead-letter topology are `libs/platform` (`messaging`, `outbox`, `inbox`).
+
+| Message | From → to | Written when | Executed by |
+|---|---|---|---|
+| `proof.submission-submitted` | proof → campaign | the creator's final submit commits (S2) | `CampaignEventHandlers.onProofSubmitted` |
+| `campaign.proof-submission-accepted` / `-refused` | campaign → proof | campaign decided under its lock (S2) | refusal: `DeliveryProofService.compensateRefusedSubmission` |
+| `payment.cmd.authorize-release` | campaign → payment | approval, or Timer C (S3); the release becomes irrevocable on the campaign row | `EscrowCommandService.authorizeRelease` (creates the release operation) |
+| `payment.cmd.freeze-escrow` | campaign → payment | rejection (S5); no dispute exists yet (EEC-54), so `disputeId` is null | `EscrowCommandService.freezeEscrow` |
+| `payment.cmd.close-payment-window` | campaign → payment | Timer B (S1b) | `EscrowCommandService.closePaymentWindow` |
+| `payment.cmd.refund-escrow`, `payment.cmd.settle-dispute` | campaign → payment | **contract only** for EEC-54, 55, 57: nothing sends them yet | payment answers with `payment.command-rejected` (`REFUND_NOT_IMPLEMENTED`, `SETTLEMENT_NOT_IMPLEMENTED`) |
+| `campaign.activated` | campaign → payment | activation committed (S1) | `PaymentService.repairActivatedCharge` (repairs a hold that did not commit) |
+| `payment.escrow-held`, `payment.charge-failed`, `payment.charge-received-not-held`, `payment.release-authorized`, `payment.escrow-frozen`, `payment.escrow-released` | payment → everyone | the matching change commits | notification, EEC-53/58 views (none consumes them yet) |
+| `payment.payout-confirmed` | payment → campaign | the provider confirmed the payout (S4) | `CampaignEventHandlers.onPayoutConfirmed` (PROOF_SUBMITTED to COMPLETED, once) |
+| `payment.command-rejected` | payment → campaign | a command can never be applied | `CampaignEventHandlers.onCommandRejected` (audit, alert) |
+
+Every command carries the campaign's `state_version` (V15) and a deterministic message id; payment applies one only if its
+version is newer than the last applied (`escrow_payment.last_campaign_version`), so a stale or repeated command is
+acknowledged and dropped. A command that cannot be applied *yet* (the escrow is still `PENDING` because the hold lags) is
+retried through a TTL queue with growing delays and never rejected; after ten deliveries it lands in `<queue>.dlq`, which
+operations alert on.
 
 ## 3. Known couplings (the allow-list)
 
@@ -121,23 +151,24 @@ only shrink. To remove a line, fix the code and delete the entry.
 
 ### 3.1 Between the three packages
 
-| Class | Reaches into | Why it is kept, and the P2 plan |
-|---|---|---|
-| `payment.service.impl.EscrowReleaseServiceImpl` | `campaign`: `Campaign`, `CampaignRepository`, `ProofReview`, `ProofReviewRepository`, `ProofReviewDecision`; `proof`: `ProofSubmission`, `ProofSubmissionRepository`, `ProofSubmissionStatus` (since P2a the **read-only copies** of the proof service's table, which only that service writes) | It decides release and freeze from the campaign row (under the campaign lock), the latest submission and the review rows, and writes the escrow rows in the same transaction. Splitting it is not mechanical: the checks belong to campaign and the escrow part to payment, and the existing unit tests pin the order of the checks. P2: move the checks into campaign and carry the facts in the `AuthorizeRelease` / `FreezeEscrow` command (design S3, S5). Its callers already go through `PaymentFacade`. |
-| `payment.service.impl.EscrowPayoutServiceImpl` | the same set | It re-checks the same facts before each payout step and completes the campaign (`completeAfterPayout`) in the payout transaction. P2: replace the in-transaction completion with the `payment.payout-confirmed` event and the pre-dispatch check with the synchronous `release-authorization` call (design S4). |
+**None.** P2b removed the last two entries. `EscrowReleaseServiceImpl` is deleted: the checks it made from the campaign row,
+the submissions and the review rows now happen in campaign (`ProofReviewServiceImpl`: the approval, the rejection and Timer C
+decide and write the command), and the escrow half is `EscrowCommandServiceImpl`, which reads payment's own tables only.
+`EscrowPayoutServiceImpl` no longer reads campaign or proof: it asks `CampaignFacade.releaseAuthorization` before a dispatch
+and tells campaign the payout is confirmed with an event, instead of completing the campaign in its transaction.
 
 ### 3.2 Repository queries that join another package's tables
 
 These are JPQL joins, not Java dependencies, so only the test's query scan sees them. Each becomes a package-local query
-when the data is split (design §0, "three more joins").
+when the data is split.
 
-| Query | Joins |
-|---|---|
-| `CampaignRepository.findOverdueProofCampaignIds` (Timer C candidates) | `EscrowPayment`, `EscrowReleaseOperation`, `ProofSubmission` |
-| `ProofReviewRepository.findApprovedReleaseCandidates` (release recovery) | `EscrowPayment`, `EscrowReleaseOperation`, `ProofSubmission` |
-| `ProofReviewRepository.findByCampaignId` | `ProofSubmission` (a review belongs to a submission) |
-| `PaymentTransactionRepository.findReferencesToReconcile` (reconciliation sweep) | `Campaign` |
-| `EscrowReleaseOperationRepository.findDuePayoutIds` (payout worker) | `Campaign` |
+| Query | Joins | Status |
+|---|---|---|
+| `ProofReviewRepository.findByCampaignId` | `ProofSubmission` (a review belongs to a submission) | **kept**: resolved by P3 (data ownership) |
+| ~~`CampaignRepository.findOverdueProofCampaignIds`~~ (Timer C candidates) | was `EscrowPayment`, `EscrowReleaseOperation`, `ProofSubmission` | **removed in P2b**: it reads `campaign.current_submission_id`, the deadline and the reviews only |
+| ~~`ProofReviewRepository.findApprovedReleaseCandidates`~~ (release recovery) | was `EscrowPayment`, `EscrowReleaseOperation`, `ProofSubmission` | **removed in P2b** (the recovery is SQL in V15 plus the replay of an approval) |
+| ~~`PaymentTransactionRepository.findReferencesToReconcile`~~ (reconciliation sweep) | was `Campaign` | **removed in P2b**: payment-local, bounded to charges younger than ten days (abandoned ones are failed by `ClosePaymentWindow`) |
+| ~~`EscrowReleaseOperationRepository.findDuePayoutIds`~~ (payout worker) | was `Campaign` | **removed in P2b**: payment-local |
 
 ### 3.3 From the rest of the monolith into campaign internals (frozen)
 
@@ -156,8 +187,9 @@ OpenAPI, SPA forwarding, scheduling). In P2 each service gets its own copy from 
 ### 3.5 The proof package after P2a
 
 The `proof` package of the monolith is no longer a package that holds behaviour. The three read-only copies are the
-reason it is still listed in `DOMAINS` of `PackageBoundariesTest`; they leave with the `AuthorizeRelease` /
-`FreezeEscrow` commands (P2b). `RestProofFacade` is the only class that talks to the proof service.
+reason it is still listed in `DOMAINS` of `PackageBoundariesTest`; since P2b only `ProofReviewRepository.findByCampaignId`
+still uses them (payment's release code read them before the commands carried the facts; it no longer does). They leave in
+P3. `RestProofFacade` is the only class that talks to the proof service.
 
 ## 4. Where the teammates' stories land
 
@@ -166,15 +198,16 @@ reason it is still listed in `DOMAINS` of `PackageBoundariesTest`; they leave wi
 | EEC-53 track payments | `payment` | read side on `PaymentService` / a new controller; `PaymentFacade.payoutStatus` is there for the campaign side |
 | EEC-58 monitor payments | `payment` | admin views over `payment` tables; keep reads inside the package |
 | EEC-100 Whish replacement (the demo gateway is already in `payment/provider`) | `payment/provider` | implement `PaymentProvider`; select it in `payment/config/PaymentConfig` or by a `flavors.whish.mode` condition |
-| EEC-54 disputes | `campaign` | the dispute and its decision live in campaign; the money effect is a new `PaymentFacade` command (settle), and `EscrowReleaseServiceImpl` grows a dispute-decision source |
-| EEC-55 cancellation | `campaign` | the cancel decision in campaign; the refund is a new `PaymentFacade` command (refund) |
-| EEC-57 removal | `campaign` | same: decision in campaign, refund through `PaymentFacade` |
+| EEC-54 disputes | `campaign` | the dispute and its decision live in campaign; the money effect is the `SettleDispute` command (record in `libs/contracts`, section 3.2 of the design), executed by `EscrowCommandService`, which today answers it with `payment.command-rejected`. A rejection already freezes the escrow with `FreezeEscrow`, whose `disputeId` is null until disputes exist |
+| EEC-55 cancellation | `campaign` | the cancel decision in campaign, under its lock, then the `RefundEscrow` command (contract record exists, design S6); campaign must also refuse the transition from an authorized release (`Campaign.isReleaseAuthorized`) |
+| EEC-57 removal | `campaign` | same: decision in campaign, the `RefundEscrow` command |
 | EEC-96 review eligibility | `campaign` | `CampaignReviewService`; reads campaign status and, when needed, `PaymentFacade.escrowStatus` |
 | EEC-73 counter-offer deadline | `campaign` | campaign-local (new campaign column and Timer A) |
 
 A story in one package touches only that package and the other packages' `api`. If it needs something the facade does
 not offer, add a method to the facade (with a test) in the same pull request, and say so in the description: that method
-is a future network call.
+is a future network call. **A change of money is never a facade call: it is a command from campaign or an event from
+payment** (§2.4), written to the outbox in the deciding service's own transaction.
 
 ## 5. Authentication
 

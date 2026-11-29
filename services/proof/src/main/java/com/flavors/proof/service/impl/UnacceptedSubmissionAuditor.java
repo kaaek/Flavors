@@ -12,16 +12,15 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * Makes the known gap of the interim partial saga (EEC-95 P2a) visible: a proof that is SUBMITTED here although the
- * campaign has not accepted it. That happens when the creator's final submit committed but the call to campaign failed
- * and the creator never sent it again. Campaign is "still waiting" when it is ACTIVE or CORRECTIONS_REQUESTED at the
- * very round of that submission (an accepted proof moves it to PROOF_SUBMITTED, and a correction request moves it to
- * the next round).
+ * A backstop for saga S2 (EEC-95 P2b): finds a proof that is SUBMITTED here although the campaign has not accepted it for
+ * longer than the grace period. With the outbox event this is no longer a normal state: the event waits in the outbox and
+ * in the queue until campaign answers, and a refusal is compensated by the {@code campaign.proof-submission-refused}
+ * consumer. It still happens while campaign or the broker is down for longer than the grace, and this makes it visible.
+ * Campaign is "still waiting" when it is ACTIVE or CORRECTIONS_REQUESTED at the very round of that submission (an accepted
+ * proof moves it to PROOF_SUBMITTED, and a correction request moves it to the next round).
  *
- * <p>It only detects and logs ({@code PROOF_SUBMISSION_UNACCEPTED}); there is no automatic repair, because that is what
- * the outbox event of P2b is for. Not detected: a refusal whose compensation failed after the campaign moved on (the
- * error log {@code PROOF_SUBMISSION_NOT_REVERTED} is then the only trace). Reads campaign's table: a temporary
- * cross-read until the data is split.
+ * <p>It only detects and logs ({@code PROOF_SUBMISSION_UNACCEPTED}); the repair is the event itself, which is delivered as
+ * soon as the outage ends. Reads campaign's table: a temporary cross-read until the data is split (P3).
  */
 @Component
 public class UnacceptedSubmissionAuditor {
@@ -73,7 +72,8 @@ public class UnacceptedSubmissionAuditor {
         }
         for (Unaccepted u : found) {
             LOGGER.warn("PROOF_SUBMISSION_UNACCEPTED: submission {} (round {}) of campaign {} was sent at {} but the "
-                    + "campaign is still {}. The creator must send the proof again to complete it.",
+                    + "campaign is still {}. Its event is delivered when campaign and the broker are back; check the "
+                    + "outbox and the campaign.events-in queue if this repeats.",
                     u.submissionId(), u.round(), u.campaignId(), u.submittedAt(), u.campaignStatus());
         }
     }

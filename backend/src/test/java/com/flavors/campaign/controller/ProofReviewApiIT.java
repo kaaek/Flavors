@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import com.flavors.platform.messaging.testing.InProcessBus;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -39,6 +40,9 @@ class ProofReviewApiIT {
 
     @Autowired
     MockMvc mvc;
+
+    @Autowired
+    InProcessBus bus;
 
     @Autowired
     TestProofSubmitter proofs;
@@ -66,6 +70,7 @@ class ProofReviewApiIT {
 
         assertThat(jdbc.queryForObject("SELECT decision FROM proof_review WHERE submission_id = ?", String.class,
                 fixture.submissionId())).isEqualTo(decision.name());
+        bus.drain(); // payment executes campaign's command when it arrives
         assertThat(jdbc.queryForObject("SELECT status FROM escrow_payment WHERE campaign_id = ?", String.class,
                 fixture.campaignId())).isEqualTo(decision == ProofReviewDecision.REJECTED ? "FROZEN" : "HELD");
         assertTimeout(Duration.ofSeconds(5), () -> mvc.perform(get("/api/brand/campaigns/{campaignId}/proof/reviews",

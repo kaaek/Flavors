@@ -18,7 +18,8 @@ import com.flavors.campaign.mapper.ProofReviewMapper;
 import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.campaign.repository.ProofReviewRepository;
 import com.flavors.service.AuditLogger;
-import com.flavors.payment.api.PaymentFacade;
+import com.flavors.campaign.entity.Campaign.ReleaseSource;
+import com.flavors.campaign.messaging.CampaignOutbox;
 import com.flavors.campaign.service.ProofReviewService;
 import java.time.Clock;
 import java.time.Instant;
@@ -39,26 +40,26 @@ public class ProofReviewServiceImpl implements ProofReviewService {
     private final ProofReviewRepository reviews;
     private final ProofReviewMapper mapper;
     private final AuditLogger audit;
-    private final PaymentFacade releases;
+    private final CampaignOutbox outbox;
     private final Clock clock;
 
     @Autowired
     public ProofReviewServiceImpl(CampaignRepository campaigns, ProofFacade submissions,
                                   ProofReviewRepository reviews, ProofReviewMapper mapper, AuditLogger audit,
-                                  PaymentFacade releases) {
-        this(campaigns, submissions, reviews, mapper, audit, releases, Clock.systemUTC());
+                                  CampaignOutbox outbox) {
+        this(campaigns, submissions, reviews, mapper, audit, outbox, Clock.systemUTC());
     }
 
     ProofReviewServiceImpl(CampaignRepository campaigns, ProofFacade submissions,
                            ProofReviewRepository reviews, ProofReviewMapper mapper, AuditLogger audit,
-                           PaymentFacade releases,
+                           CampaignOutbox outbox,
                            Clock clock) {
         this.campaigns = campaigns;
         this.submissions = submissions;
         this.reviews = reviews;
         this.mapper = mapper;
         this.audit = audit;
-        this.releases = releases;
+        this.outbox = outbox;
         this.clock = clock;
     }
 
@@ -80,12 +81,18 @@ public class ProofReviewServiceImpl implements ProofReviewService {
             if (saved.getDecision() != decision || !Objects.equals(saved.getReason(), reason)) {
                 throw new DeliveryProofConflictException("This proof version already has a different decision.");
             }
-            if (saved.getDecision() == ProofReviewDecision.APPROVED) {
-                releases.authorizeApprovedRelease(campaignId, submissionId, saved.getId());
-            } else if (saved.getDecision() == ProofReviewDecision.REJECTED) {
-                releases.freezeEscrowForRejection(campaignId, submissionId, saved.getId());
+            // A replay of an approval repairs a legacy one that never authorized its release (an approval made before
+            // release authorization lived on the campaign). Anything already authorized, and every rejection (its
+            // freeze command was written in the same transaction as the review), changes nothing.
+            if (saved.getDecision() == ProofReviewDecision.APPROVED && !campaign.isReleaseAuthorized()
+                    && campaign.getStatus() == CampaignStatus.PROOF_SUBMITTED) {
+                authorizeApprovedRelease(campaign, submissionId, saved.getId(), saved.getDecidedAt());
             }
             return mapper.toResponse(saved);
+        }
+        if (campaign.isReleaseAuthorized()) {
+            // The release is irrevocable (design section 1.1): nothing can be decided about this proof any more.
+            throw new DeliveryProofConflictException("The release of this campaign's payment is already authorized.");
         }
 
         SubmissionRef latest = latestSubmission(campaignId);
@@ -112,11 +119,60 @@ public class ProofReviewServiceImpl implements ProofReviewService {
         audit.record("PROOF_" + decision.name(), "proof_review", saved.getId(), Map.of(
                 "campaignId", campaignId, "submissionId", submissionId, "round", submission.round()));
         if (decision == ProofReviewDecision.APPROVED) {
-            releases.authorizeApprovedRelease(campaignId, submissionId, saved.getId());
+            authorizeApprovedRelease(campaign, submissionId, saved.getId(), now);
         } else if (decision == ProofReviewDecision.REJECTED) {
-            releases.freezeEscrowForRejection(campaignId, submissionId, saved.getId());
+            // Campaign decided, payment executes: freeze the escrow. The command is written in this transaction.
+            outbox.freezeEscrowForRejection(campaign, saved.getId(), now);
         }
         return mapper.toResponse(saved);
+    }
+
+    /**
+     * Saga S3. Under the campaign lock, in the review's own transaction: nothing may have been rejected, then the release
+     * is authorized (irrevocably) and payment is commanded to execute it.
+     */
+    private void authorizeApprovedRelease(Campaign campaign, long submissionId, long reviewId, Instant now) {
+        if (reviews.findByCampaignId(campaign.getId()).stream()
+                .anyMatch(r -> r.getDecision() == ProofReviewDecision.REJECTED)) {
+            throw new DeliveryProofConflictException("A rejected campaign cannot authorize release.");
+        }
+        if (campaign.getCurrentSubmissionId() != null && campaign.getCurrentSubmissionId() != submissionId) {
+            throw new DeliveryProofConflictException("Only the latest current proof can authorize release.");
+        }
+        outbox.authorizeRelease(campaign, ReleaseSource.APPROVAL, submissionId, reviewId, now);
+        audit.record("ESCROW_RELEASE_AUTHORIZATION_REQUESTED", "campaign", campaign.getId(), Map.of(
+                "submissionId", submissionId, "reviewId", reviewId, "source", ReleaseSource.APPROVAL.name()));
+    }
+
+    /**
+     * Timer C for one campaign (saga S3, trigger B): the brand did not answer within five days, so the release is
+     * authorized without a review row. Runs in its own transaction; the candidate query is only a snapshot, so every rule
+     * is re-checked here under the campaign lock.
+     *
+     * @return false when the campaign is no longer eligible (nothing changed)
+     */
+    @Override
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public boolean authorizeOverdue(long campaignId) {
+        Campaign campaign = campaigns.findByIdForUpdate(campaignId).orElse(null);
+        // Read time after obtaining the lock: the candidate query is only a snapshot.
+        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        if (campaign == null || campaign.getStatus() != CampaignStatus.PROOF_SUBMITTED
+                || campaign.isReleaseAuthorized()
+                || campaign.getProofReviewDeadline() == null || now.isBefore(campaign.getProofReviewDeadline())
+                || campaign.getCurrentSubmissionId() == null || campaign.getCurrentSubmissionRound() == null
+                || campaign.getCurrentSubmissionRound() != campaign.currentProofRound()
+                || reviews.findBySubmissionId(campaign.getCurrentSubmissionId()).isPresent()
+                || reviews.findByCampaignId(campaignId).stream()
+                    .anyMatch(r -> r.getDecision() == ProofReviewDecision.REJECTED)) {
+            return false;
+        }
+        // Ends only this review timer; no synthetic brand review.
+        campaign.recordProofReview(now);
+        outbox.authorizeRelease(campaign, ReleaseSource.TIMER_C, campaign.getCurrentSubmissionId(), null, now);
+        audit.record("ESCROW_RELEASE_AUTHORIZATION_REQUESTED", "campaign", campaignId, Map.of(
+                "submissionId", campaign.getCurrentSubmissionId(), "source", ReleaseSource.TIMER_C.name()));
+        return true;
     }
 
     @Override

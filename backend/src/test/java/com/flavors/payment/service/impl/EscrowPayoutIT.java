@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import com.flavors.platform.messaging.testing.InProcessBus;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -42,6 +43,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
         "flavors.escrow.release-deadline-cron=-"})
 class EscrowPayoutIT {
     @Autowired EscrowPayoutService payouts;
+    @Autowired InProcessBus bus;
     @Autowired ControlledProvider provider;
     @Autowired ProofReviewService reviews;
     @Autowired EscrowReleaseOperationRepository operations;
@@ -446,20 +448,57 @@ class EscrowPayoutIT {
         assertHeld(f);
     }
 
-    @Test
-    void frozenRejectedAndEndedCampaignsNeverReachTheProvider() {
+    @Test // T17 (fixes the old EscrowPayoutServiceImpl:185 drop): confirmed money is recorded even if campaign disagrees later
+    void aProviderConfirmationIsRecordedEvenWhenCampaignStopsConfirmingAfterDispatchAndNothingIsUndone() {
+        Fixture f = fixture();
+        provider.inspectCommittedClaim = () -> jdbc.update("UPDATE campaign SET release_authorized_at = NULL, "
+                + "release_source = NULL, release_review_id = NULL, release_submission_id = NULL WHERE id = ?",
+                f.campaign());
+
+        assertThat(payouts.processOperation(f.operation())).isTrue();
+
+        // The transfer happened, so it is recorded in full: operation, charge, escrow, and the event that tells campaign.
+        assertThat(state(f)).isEqualTo("CONFIRMED");
+        assertThat(paymentState(f)).isEqualTo("SUCCEEDED");
+        assertThat(jdbc.queryForObject("SELECT status FROM escrow_payment WHERE id = ?", String.class, f.escrow()))
+                .isEqualTo("RELEASED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox WHERE type = 'payment.payout-confirmed' "
+                + "AND payload->>'operationId' = ?", Integer.class, Long.toString(f.operation()))).isEqualTo(1);
+        // Campaign cannot apply a confirmation it never authorized: the event is parked and alerted on, never dropped,
+        // and the money is not touched.
+        bus.drain();
+        assertThat(bus.deadLetters()).anySatisfy(dead -> assertThat(new String(dead.getBody()))
+                .contains("\"operationId\":" + f.operation()));
+        assertThat(jdbc.queryForObject("SELECT status FROM campaign WHERE id = ?", String.class, f.campaign()))
+                .isEqualTo("PROOF_SUBMITTED");
+        assertThat(jdbc.queryForObject("SELECT status FROM escrow_payment WHERE id = ?", String.class, f.escrow()))
+                .isEqualTo("RELEASED");
+        bus.reset();
+    }
+
+    @Test // T15: payment's pre-dispatch check with campaign fails closed
+    void aFrozenEscrowOrACampaignThatDoesNotConfirmTheReleaseNeverReachesTheProvider() {
         Fixture frozen = fixture();
         jdbc.update("UPDATE escrow_payment SET status = 'FROZEN' WHERE id = ?", frozen.escrow());
-        Fixture rejected = fixture();
-        jdbc.update("UPDATE proof_review SET decision = 'REJECTED', reason = 'Rejected' WHERE submission_id = ?", rejected.submission());
-        Fixture ended = fixture();
-        jdbc.update("UPDATE campaign SET status = 'COMPLETED' WHERE id = ?", ended.campaign());
-        for (Fixture f : List.of(frozen, rejected, ended)) {
+        Fixture denied = fixture();
+        // Campaign no longer says this release is authorized (it never happens under the irrevocable rule: this is the
+        // check being fail-closed): payment must not dispatch.
+        jdbc.update("UPDATE campaign SET release_authorized_at = NULL, release_source = NULL, "
+                + "release_review_id = NULL, release_submission_id = NULL WHERE id = ?", denied.campaign());
+        Fixture other = fixture();
+        jdbc.update("UPDATE campaign SET release_submission_id = release_submission_id + 1000000 WHERE id = ?",
+                other.campaign());
+        for (Fixture f : List.of(frozen, denied, other)) {
             assertThat(payouts.processOperation(f.operation())).isFalse();
             assertThat(state(f)).isEqualTo("AUTHORIZED");
+            assertThat(operations.findById(f.operation()).orElseThrow().getLeaseToken()).isNull();
         }
         assertThat(provider.submits.get()).isZero();
         assertThat(provider.queries.get()).isZero();
+        // Once campaign confirms again, the very same operation is dispatched later (nothing was consumed).
+        jdbc.update("UPDATE campaign SET release_submission_id = ? WHERE id = ?", other.submission(), other.campaign());
+        assertThat(payouts.processOperation(other.operation())).isTrue();
+        assertConfirmed(other);
     }
 
     @Test
@@ -519,6 +558,9 @@ class EscrowPayoutIT {
         long operation = operations.saveAndFlush(new EscrowReleaseOperation(f.escrow(), f.submission(), null,
                 ReleaseAuthorizationSource.TIMER_C, 20003, Instant.now())).getId();
         testOperationIds.add(operation);
+        // The pre-dispatch check asks campaign: it must have authorized this very release.
+        jdbc.update("UPDATE campaign SET release_authorized_at = now(), release_source = 'TIMER_C', "
+                + "release_submission_id = ? WHERE id = ?", f.submission(), f.campaign());
         Fixture timer = new Fixture(f.brand(), f.campaign(), f.escrow(), f.submission(), operation);
         payouts.processOperation(operation);
         assertConfirmed(timer);
@@ -532,6 +574,7 @@ class EscrowPayoutIT {
         jdbc.update("UPDATE campaign SET proof_review_deadline = (SELECT submitted_at + interval '5 days' "
                 + "FROM proof_submission WHERE id = ?) WHERE id = ?", raw.submission(), raw.campaign());
         deadlineJob.authorizeOverdueReleases();
+        bus.drain(); // payment executes campaign's Timer C AuthorizeRelease
         long id = operations.findByEscrowId(raw.escrow()).orElseThrow().getId();
         testOperationIds.add(id);
         Fixture f = new Fixture(raw.brand(), raw.campaign(), raw.escrow(), raw.submission(), id);
@@ -571,6 +614,7 @@ class EscrowPayoutIT {
     }
 
     private void assertConfirmed(Fixture f) {
+        bus.drain(); // payment.payout-confirmed reaches campaign, which completes
         assertThat(state(f)).isEqualTo("CONFIRMED");
         assertThat(paymentState(f)).isEqualTo("SUCCEEDED");
         assertThat(jdbc.queryForObject("SELECT status FROM escrow_payment WHERE id = ?", String.class, f.escrow())).isEqualTo("RELEASED");
@@ -595,6 +639,7 @@ class EscrowPayoutIT {
     private Fixture fixture() {
         Fixture f = rawFixture();
         reviews.review(f.brand(), f.campaign(), f.submission(), new ProofReviewRequest(ProofReviewDecision.APPROVED, null));
+        bus.drain(); // payment executes campaign's AuthorizeRelease command
         long operationId = operations.findByEscrowId(f.escrow()).orElseThrow().getId();
         testOperationIds.add(operationId);
         return new Fixture(f.brand(), f.campaign(), f.escrow(), f.submission(), operationId);
@@ -615,6 +660,9 @@ class EscrowPayoutIT {
                 + "VALUES (?, 20003, 'test-only', 'HELD', now()) RETURNING id", Long.class, campaign);
         long submission = jdbc.queryForObject("INSERT INTO proof_submission (campaign_id, round, status, submitted_at) "
                 + "VALUES (?, 1, 'SUBMITTED', now()) RETURNING id", Long.class, campaign);
+        // The proof campaign accepted (saga S2): what Timer C and the release authorization are decided on.
+        jdbc.update("UPDATE campaign SET current_submission_id = ?, current_submission_round = 1 WHERE id = ?",
+                submission, campaign);
         return new Fixture(brand, campaign, escrow, submission, 0);
     }
 

@@ -15,7 +15,7 @@ import com.flavors.exception.DeliveryProofConflictException;
 import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.payment.repository.EscrowReleaseOperationRepository;
 import com.flavors.campaign.service.EscrowReleaseProcessingService;
-import com.flavors.payment.service.EscrowReleaseService;
+import com.flavors.platform.messaging.testing.InProcessBus;
 import com.flavors.campaign.service.ProofReviewService;
 import java.sql.Timestamp;
 import java.time.Duration;
@@ -28,6 +28,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -38,7 +39,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(properties = "flavors.escrow.release-deadline-cron=-")
 class EscrowReleaseTimerCIT {
-    @Autowired EscrowReleaseService releases;
+    @Autowired InProcessBus bus;
     @Autowired EscrowReleaseProcessingService processing;
     @Autowired EscrowReleaseDeadlineJob job;
     @Autowired ProofReviewService reviews;
@@ -48,6 +49,12 @@ class EscrowReleaseTimerCIT {
     @Autowired JdbcTemplate jdbc;
     @Autowired TransactionTemplate tx;
     private final List<Long> fixtureIds = new ArrayList<>();
+
+    @BeforeEach
+    void settle() {
+        bus.reset();
+        bus.drain(); // messages left behind by other tests must not leak into this one
+    }
 
     @AfterEach
     void stopFixtureTimers() {
@@ -63,11 +70,17 @@ class EscrowReleaseTimerCIT {
                 Timestamp.class, f.submission()).toInstant();
         Instant deadline = deadline(f);
         assertThat(Duration.between(submitted, deadline)).isEqualTo(Duration.ofDays(5));
-        assertThat(releases.authorizeOverdue(f.campaign())).isFalse();
+        assertThat(reviews.authorizeOverdue(f.campaign())).isFalse();
         assertThat(reviews.findOverdueCampaignIds()).doesNotContain(f.campaign());
         expire(f);
         assertThat(reviews.findOverdueCampaignIds()).contains(f.campaign());
         job.authorizeOverdueReleases();
+        // Campaign has decided (irrevocably) and commanded payment; payment has not executed it until the bus delivers.
+        assertThat(jdbc.queryForObject("SELECT release_source FROM campaign WHERE id = ?", String.class, f.campaign()))
+                .isEqualTo("TIMER_C");
+        assertThat(count(f)).isZero();
+        assertThat(commands(f)).isEqualTo(1);
+        bus.drain();
         EscrowReleaseOperation operation = operation(f);
         assertThat(operation.getAuthorizationSource()).isEqualTo(ReleaseAuthorizationSource.TIMER_C);
         assertThat(operation.getReviewId()).isNull();
@@ -77,9 +90,11 @@ class EscrowReleaseTimerCIT {
         assertThat(operation.getProviderRef()).isNull();
         assertThat(operation.getPaymentTransactionId()).isNull();
         job.authorizeOverdueReleases();
-        assertThat(releases.authorizeOverdue(f.campaign())).isFalse();
+        assertThat(reviews.authorizeOverdue(f.campaign())).isFalse();
+        bus.drain();
         assertThat(operation(f).getAuthorizedAt()).isEqualTo(operation.getAuthorizedAt());
         assertThat(count(f)).isEqualTo(1);
+        assertThat(commands(f)).isEqualTo(1);
         assertThat(deadline(f)).isNull();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM proof_review WHERE submission_id = ?",
                 Integer.class, f.submission())).isZero();
@@ -96,7 +111,8 @@ class EscrowReleaseTimerCIT {
             review(f, decision);
             expire(f); // Simulates a stale candidate or old data with an uncleared deadline.
             assertThat(reviews.findOverdueCampaignIds()).doesNotContain(f.campaign());
-            assertThat(releases.authorizeOverdue(f.campaign())).isFalse();
+            assertThat(reviews.authorizeOverdue(f.campaign())).isFalse();
+            bus.drain();
             if (decision == ProofReviewDecision.APPROVED) {
                 assertThat(operation(f).getAuthorizationSource()).isEqualTo(ReleaseAuthorizationSource.APPROVAL);
             } else {
@@ -113,38 +129,52 @@ class EscrowReleaseTimerCIT {
         Fixture first = fixture();
         review(first, ProofReviewDecision.CORRECTIONS_REQUESTED);
         expire(first);
-        assertThat(releases.authorizeOverdue(first.campaign())).isFalse();
+        assertThat(reviews.authorizeOverdue(first.campaign())).isFalse();
         assertThat(reviews.findOverdueCampaignIds()).doesNotContain(first.campaign());
         long resubmitted = proofs.submit(first.campaign(), "https://example.com/corrected");
         Fixture second = new Fixture(first.brand(), first.creator(), first.campaign(), first.escrow(), resubmitted);
         Instant submitted = jdbc.queryForObject("SELECT submitted_at FROM proof_submission WHERE id = ?",
                 Timestamp.class, second.submission()).toInstant();
         assertThat(Duration.between(submitted, deadline(second))).isEqualTo(Duration.ofDays(5));
-        assertThat(releases.authorizeOverdue(second.campaign())).isFalse();
+        assertThat(reviews.authorizeOverdue(second.campaign())).isFalse();
         expire(second);
-        assertThat(releases.authorizeOverdue(second.campaign())).isTrue();
+        assertThat(reviews.authorizeOverdue(second.campaign())).isTrue();
+        bus.drain();
         assertThat(operation(second).getSubmissionId()).isEqualTo(second.submission());
         assertHeld(second);
     }
 
     @Test
-    void ineligibleEscrowsAndCampaignsAreExcludedWithoutBlockingEligibleWork() {
+    void campaignDecidesAloneAndPaymentRefusesWhatItCannotExecuteWithoutBlockingEligibleWork() {
+        // Timer C is campaign-local now (saga S3): it no longer looks at the escrow. Whether the money can be released is
+        // payment's call when the command arrives, so an escrow that is not HELD gets no operation.
         for (String status : List.of("PENDING", "FROZEN", "RELEASED", "REFUNDED")) {
             Fixture f = fixture();
             expire(f);
             // V5 requires released/refunded money to balance.
             jdbc.update("UPDATE escrow_payment SET status = ?, creator_net_cents = ?, refunded_cents = ? WHERE id = ?",
                     status, status.equals("RELEASED") ? 20000 : 0, status.equals("REFUNDED") ? 20000 : 0, f.escrow());
-            assertThat(releases.authorizeOverdue(f.campaign())).isFalse();
-            assertThat(reviews.findOverdueCampaignIds()).doesNotContain(f.campaign());
+            assertThat(reviews.authorizeOverdue(f.campaign())).isTrue();
+            bus.drain();
+            assertThat(count(f)).isZero();
+            if (status.equals("PENDING")) {
+                // Not rejected and not lost: retried until the hold arrives, then alerted on in the dead-letter queue.
+                assertThat(bus.deadLetters()).isNotEmpty();
+            } else {
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox WHERE type = 'payment.command-rejected' "
+                        + "AND payload->>'campaignId' = ?", Integer.class, Long.toString(f.campaign()))).isEqualTo(1);
+            }
+            bus.reset();
         }
         Fixture ended = fixture();
         expire(ended);
         jdbc.update("UPDATE campaign SET status = 'COMPLETED' WHERE id = ?", ended.campaign());
-        assertThat(releases.authorizeOverdue(ended.campaign())).isFalse();
+        assertThat(reviews.authorizeOverdue(ended.campaign())).isFalse();
         Fixture eligible = fixture();
         expire(eligible);
         assertThat(processing.authorizeOverdueBatch()).isEqualTo(1);
+        bus.drain();
+        assertThat(count(eligible)).isEqualTo(1);
         assertHeld(eligible);
     }
 
@@ -157,6 +187,8 @@ class EscrowReleaseTimerCIT {
         var b = async(start, processing::authorizeOverdueBatch);
         start.countDown();
         assertThat(a.get(20, TimeUnit.SECONDS) + b.get(20, TimeUnit.SECONDS)).isEqualTo(1);
+        assertThat(commands(f)).isEqualTo(1);
+        bus.drain();
         assertThat(count(f)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_log WHERE action = 'ESCROW_RELEASE_AUTHORIZED' "
                 + "AND entity_id = ?", Integer.class, operation(f).getId())).isEqualTo(1);
@@ -176,10 +208,11 @@ class EscrowReleaseTimerCIT {
         await(approved);
         var timer = CompletableFuture.supplyAsync(() -> {
             timerStarted.countDown();
-            return releases.authorizeOverdue(f.campaign());
+            return reviews.authorizeOverdue(f.campaign());
         });
         approval.get(20, TimeUnit.SECONDS);
         assertThat(timer.get(20, TimeUnit.SECONDS)).isFalse();
+        bus.drain();
         assertThat(operation(f).getAuthorizationSource()).isEqualTo(ReleaseAuthorizationSource.APPROVAL);
         assertThat(count(f)).isEqualTo(1);
     }
@@ -189,7 +222,7 @@ class EscrowReleaseTimerCIT {
         Fixture f = fixture();
         expire(f);
         CountDownLatch start = new CountDownLatch(1);
-        var timer = async(start, () -> releases.authorizeOverdue(f.campaign()));
+        var timer = async(start, () -> reviews.authorizeOverdue(f.campaign()));
         var approval = async(start, () -> {
             try {
                 review(f, ProofReviewDecision.APPROVED);
@@ -201,6 +234,8 @@ class EscrowReleaseTimerCIT {
         start.countDown();
         assertThat(timer.get(20, TimeUnit.SECONDS)).isTrue();
         assertThat(approval.get(20, TimeUnit.SECONDS)).isFalse();
+        assertThat(commands(f)).isEqualTo(1);
+        bus.drain();
         assertThat(count(f)).isEqualTo(1);
         assertThat(operation(f).getAuthorizationSource()).isEqualTo(ReleaseAuthorizationSource.TIMER_C);
         assertHeld(f);
@@ -213,25 +248,28 @@ class EscrowReleaseTimerCIT {
         expire(failed);
         expire(healthy);
         jdbc.execute("CREATE FUNCTION step4_fail_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
-                + "IF NEW.action = 'ESCROW_RELEASE_AUTHORIZED' AND NEW.details->>'campaignId' = '"
-                + failed.campaign() + "' THEN RAISE EXCEPTION 'test interruption'; END IF; RETURN NEW; END $$");
+                + "IF NEW.action = 'ESCROW_RELEASE_AUTHORIZATION_REQUESTED' AND NEW.entity_id = "
+                + failed.campaign() + " THEN RAISE EXCEPTION 'test interruption'; END IF; RETURN NEW; END $$");
         jdbc.execute("CREATE TRIGGER step4_fail_audit BEFORE INSERT ON audit_log "
                 + "FOR EACH ROW EXECUTE FUNCTION step4_fail_audit()");
         try {
             assertThat(processing.authorizeOverdueBatch()).isEqualTo(1);
-            assertThat(count(failed)).isZero();
+            // Campaign's decision, its audit row and its command are one transaction: nothing of it survived.
+            assertThat(commands(failed)).isZero();
+            assertThat(jdbc.queryForObject("SELECT release_authorized_at IS NULL FROM campaign WHERE id = ?",
+                    Boolean.class, failed.campaign())).isTrue();
             assertThat(deadline(failed)).isNotNull();
             assertThat(reviews.findOverdueCampaignIds()).contains(failed.campaign()).doesNotContain(healthy.campaign());
-            assertThat(count(healthy)).isEqualTo(1);
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_log WHERE action = 'ESCROW_RELEASE_AUTHORIZED' "
-                    + "AND details->>'campaignId' = ?", Integer.class, Long.toString(failed.campaign()))).isZero();
+            assertThat(commands(healthy)).isEqualTo(1);
         } finally {
             jdbc.execute("DROP TRIGGER step4_fail_audit ON audit_log");
             jdbc.execute("DROP FUNCTION step4_fail_audit()");
         }
         assertThat(processing.authorizeOverdueBatch()).isEqualTo(1);
-        assertThat(count(failed)).isEqualTo(1);
         assertThat(processing.authorizeOverdueBatch()).isZero();
+        bus.drain();
+        assertThat(count(failed)).isEqualTo(1);
+        assertThat(count(healthy)).isEqualTo(1);
         assertHeld(failed);
         assertHeld(healthy);
     }
@@ -248,6 +286,7 @@ class EscrowReleaseTimerCIT {
         assertThat(processing.authorizeOverdueBatch()).isEqualTo(100);
         assertThat(processing.authorizeOverdueBatch()).isEqualTo(1);
         assertThat(processing.authorizeOverdueBatch()).isZero();
+        bus.drain();
         for (Fixture f : fixtures) {
             assertThat(count(f)).isEqualTo(1);
         }
@@ -270,6 +309,12 @@ class EscrowReleaseTimerCIT {
 
     private EscrowReleaseOperation operation(Fixture f) {
         return operations.findByEscrowId(f.escrow()).orElseThrow();
+    }
+
+    /** AuthorizeRelease commands campaign wrote for this campaign (one per authorization). */
+    private int commands(Fixture f) {
+        return jdbc.queryForObject("SELECT count(*) FROM outbox WHERE type = 'payment.cmd.authorize-release' "
+                + "AND payload->>'campaignId' = ?", Integer.class, Long.toString(f.campaign()));
     }
 
     private int count(Fixture f) {

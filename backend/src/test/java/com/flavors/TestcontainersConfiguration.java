@@ -14,8 +14,9 @@ import org.testcontainers.utility.DockerImageName;
  */
 @TestConfiguration(proxyBeanMethods = false)
 // Registration calls the identity service and campaign reads proof over HTTP; every test context gets a stand-in
-// for each (neither is running here).
-@Import({FakeIdentityConfiguration.class, com.flavors.proof.FakeProofConfiguration.class})
+// for each (neither is running here), and one for the message broker (the money flow runs on the outbox).
+@Import({FakeIdentityConfiguration.class, com.flavors.proof.FakeProofConfiguration.class,
+        com.flavors.support.InProcessBusConfiguration.class})
 public class TestcontainersConfiguration {
 
     @Bean

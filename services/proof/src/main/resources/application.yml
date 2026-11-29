@@ -62,16 +62,16 @@ management:
         readiness:
           include: readinessState,db
   health:
-    # This service publishes no events yet, so the broker is not a dependency.
+    # The broker is not a readiness dependency: a message waits in the outbox until it is back (nothing is lost), and a
+    # broker outage must not make the platform restart a healthy service.
     rabbit:
       enabled: false
 
 flavors:
   platform:
     outbox:
-      # No outbox/inbox tables exist in the shared database yet (the monolith's schema has none) and this
-      # service emits no events in Phase 1, so the relay stays off.
-      relay-enabled: false
+      # Publishes proof.submission-submitted (saga S2). The outbox and inbox tables are the shared database's (V14).
+      relay-enabled: true
     revocation:
       # Hear identity's "logins revoked" events (suspension, password reset) over RabbitMQ, so a revoked token is
       # refused at once instead of when it expires. Off, only expiry (5 minutes) ends it.
@@ -89,6 +89,9 @@ flavors:
     # Campaign (still the monolith) is called for the proof context and to accept a final submission.
     base-url: ${FLAVORS_CAMPAIGN_URL:http://backend:8080}
   proof:
+    # How long the creator's "send proof" request waits for campaign's answer (the accepted event) before it returns the
+    # state as it is. The answer is an event now; this only keeps the page from showing a stale status after the click.
+    submit-wait: ${FLAVORS_PROOF_SUBMIT_WAIT:PT3S}
     reconcile:
       # Logs final submissions that campaign has not accepted (see UnacceptedSubmissionAuditor).
       interval: ${FLAVORS_PROOF_RECONCILE_INTERVAL:PT5M}

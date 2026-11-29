@@ -5,6 +5,11 @@ spring:
     username: ${PGUSER:flavors}
     password: ${PGPASSWORD:flavors}
 
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    username: ${RABBITMQ_USER:flavors}
+    password: ${RABBITMQ_PASSWORD:flavors-dev-pw}
+
 flavors:
   platform:
     security:

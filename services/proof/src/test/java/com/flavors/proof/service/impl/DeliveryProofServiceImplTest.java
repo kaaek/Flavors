@@ -3,16 +3,18 @@ package com.flavors.proof.service.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.flavors.contracts.events.v1.ProofSubmissionSubmittedV1;
+import com.flavors.platform.outbox.OutboxWriter;
 import com.flavors.proof.dto.ProofDraftRequest;
 import com.flavors.campaign.api.CampaignFacade;
 import com.flavors.campaign.api.ProofCampaign;
@@ -58,9 +60,10 @@ class DeliveryProofServiceImplTest {
     private final ProofFileRepository files = mock(ProofFileRepository.class);
     private final ProofFileStorage storage = mock(ProofFileStorage.class);
     private final AuditLogger audit = mock(AuditLogger.class);
+    private final OutboxWriter outbox = mock(OutboxWriter.class);
     private final DeliveryProofServiceImpl service = new DeliveryProofServiceImpl(campaigns, submissions, links,
-            files, storage, new DeliveryProofMapper(), audit, TransactionOperations.withoutTransaction(),
-            Clock.fixed(NOW, ZoneOffset.UTC));
+            files, storage, new DeliveryProofMapper(), audit, outbox, TransactionOperations.withoutTransaction(),
+            Clock.fixed(NOW, ZoneOffset.UTC), Duration.ZERO);
     private ProofSubmission draft;
 
     @BeforeEach
@@ -84,9 +87,6 @@ class DeliveryProofServiceImplTest {
         }
         when(campaigns.proofCampaignForBrand(9L, 42L)).thenReturn(proofCampaign);
         when(campaigns.proofCampaign(42L)).thenReturn(proofCampaign);
-        when(campaigns.acceptProofSubmission(eq(42L), eq(1), any(), any()))
-                .thenReturn(new ProofCampaign(42L, null, CampaignStatus.PROOF_SUBMITTED, 9L, 7L, 1,
-                        NOW.plus(Duration.ofDays(5)), screenshotsRequired));
     }
 
     @AfterEach
@@ -95,14 +95,30 @@ class DeliveryProofServiceImplTest {
     }
 
     @Test
-    void finalSubmissionUsesTheSubmissionTimeForTheFiveDayDeadline() {
+    void finalSubmissionStoresTheProofAndWritesTheEventForCampaignInTheSameTransaction() {
         when(links.findBySubmissionIdOrderById(5L)).thenReturn(List.of(new ProofLink(5, "https://example.com/post")));
 
         service.submit(7, 42, null, List.of());
 
         assertThat(draft.getStatus()).isEqualTo(ProofSubmissionStatus.SUBMITTED);
         assertThat(draft.getSubmittedAt()).isEqualTo(NOW);
-        verify(campaigns).acceptProofSubmission(42L, 1, NOW, NOW.plus(Duration.ofDays(5)));
+        // Campaign decides and starts Timer C when it accepts; proof only tells it what was sent (saga S2).
+        verify(outbox).write(eq(ProofSubmissionSubmittedV1.TYPE), eq(1), eq("proof_submission"), eq("5"), isNull(),
+                eq(new ProofSubmissionSubmittedV1(42L, 5L, 1, 7L, NOW)));
+    }
+
+    @Test
+    void aRefusedSubmissionGoesBackToADraftWithItsEvidenceAndSendingTwiceIsHarmless() {
+        draft.submit(NOW);
+        when(submissions.findById(5L)).thenReturn(Optional.of(draft));
+
+        service.compensateRefusedSubmission(5L, "The campaign was cancelled.");
+        service.compensateRefusedSubmission(5L, "The campaign was cancelled.");
+
+        assertThat(draft.getStatus()).isEqualTo(ProofSubmissionStatus.DRAFT);
+        assertThat(draft.getSubmittedAt()).isNull();
+        verify(audit, times(1)).record(eq("PROOF_SUBMISSION_REVERTED"), eq("proof_submission"), eq(5L), any());
+        verify(files, never()).deleteAll(any());
     }
 
     @Test
@@ -122,7 +138,7 @@ class DeliveryProofServiceImplTest {
                 .isInstanceOf(InvalidDeliveryProofException.class)
                 .hasMessageContaining("at least one screenshot");
         assertThat(draft.getStatus()).isEqualTo(ProofSubmissionStatus.DRAFT);
-        verify(campaigns, never()).acceptProofSubmission(anyLong(), anyInt(), any(), any());
+        verifyNoInteractions(outbox);
     }
 
     @Test
@@ -133,7 +149,8 @@ class DeliveryProofServiceImplTest {
 
         assertThat(service.submit(7, 42, null, List.of()).screenshotsRequired()).isTrue();
         assertThat(draft.getStatus()).isEqualTo(ProofSubmissionStatus.SUBMITTED);
-        verify(campaigns).acceptProofSubmission(42L, 1, NOW, NOW.plus(Duration.ofDays(5)));
+        verify(outbox).write(eq(ProofSubmissionSubmittedV1.TYPE), eq(1), eq("proof_submission"), eq("5"), isNull(),
+                any(ProofSubmissionSubmittedV1.class));
     }
 
     @Test
@@ -149,7 +166,7 @@ class DeliveryProofServiceImplTest {
                 .isInstanceOf(DeliveryProofNotFoundException.class);
         assertThatThrownBy(() -> service.download(7, Role.CREATOR, 8))
                 .isInstanceOf(DeliveryProofNotFoundException.class);
-        verifyNoInteractions(storage, links, audit);
+        verifyNoInteractions(storage, links, audit, outbox);
         verify(submissions, never()).saveAndFlush(any());
     }
 
@@ -161,7 +178,7 @@ class DeliveryProofServiceImplTest {
                 .isInstanceOf(DeliveryProofConflictException.class);
         assertThatThrownBy(() -> service.submit(7, 42, null, List.of()))
                 .isInstanceOf(DeliveryProofConflictException.class);
-        verifyNoInteractions(storage, submissions, links, files, audit);
+        verifyNoInteractions(storage, submissions, links, files, audit, outbox);
     }
 
     @Test

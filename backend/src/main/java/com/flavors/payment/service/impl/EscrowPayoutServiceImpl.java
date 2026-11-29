@@ -5,24 +5,22 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import com.flavors.payment.provider.PayoutRequest;
 import com.flavors.payment.provider.PayoutResult;
-import com.flavors.campaign.entity.Campaign;
 import com.flavors.payment.entity.EscrowPayment;
 import com.flavors.payment.entity.EscrowReleaseOperation;
 import com.flavors.payment.entity.PaymentTransaction;
-import com.flavors.campaign.api.CampaignStatus;
+import com.flavors.campaign.api.CampaignFacade;
+import com.flavors.campaign.api.ReleaseAuthorizationState;
 import com.flavors.payment.api.EscrowStatus;
 import com.flavors.payment.enums.PaymentTransactionStatus;
 import com.flavors.payment.enums.PaymentTransactionType;
 import com.flavors.payment.api.PayoutStatus;
-import com.flavors.campaign.enums.ProofReviewDecision;
-import com.flavors.proof.enums.ProofSubmissionStatus;
+import com.flavors.contracts.events.v1.PaymentEscrowReleasedV1;
+import com.flavors.contracts.events.v1.PaymentPayoutConfirmedV1;
+import com.flavors.platform.outbox.OutboxWriter;
 import com.flavors.payment.enums.ReleaseAuthorizationSource;
-import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.payment.repository.EscrowPaymentRepository;
 import com.flavors.payment.repository.EscrowReleaseOperationRepository;
 import com.flavors.payment.repository.PaymentTransactionRepository;
-import com.flavors.campaign.repository.ProofReviewRepository;
-import com.flavors.proof.repository.ProofSubmissionRepository;
 import com.flavors.service.AuditLogger;
 import com.flavors.payment.service.EscrowPayoutService;
 import com.flavors.payment.provider.PayoutProvider;
@@ -49,33 +47,29 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
     private static final Duration LEASE = Duration.ofMinutes(2);
     private static final int REVIEW_THRESHOLD = 10;
     private static final Duration MAX_BACKOFF = Duration.ofHours(1);
-    private final CampaignRepository campaigns;
+    private final CampaignFacade campaigns;
     private final EscrowPaymentRepository escrows;
     private final EscrowReleaseOperationRepository operations;
     private final PaymentTransactionRepository transactions;
-    private final ProofSubmissionRepository submissions;
-    private final ProofReviewRepository reviews;
     private final AuditLogger audit;
+    private final OutboxWriter outbox;
     private final PayoutProvider provider;
     private final TransactionOperations tx;
     private final Clock clock;
 
     @Autowired
-    public EscrowPayoutServiceImpl(CampaignRepository campaigns, EscrowPaymentRepository escrows,
+    public EscrowPayoutServiceImpl(CampaignFacade campaigns, EscrowPaymentRepository escrows,
             EscrowReleaseOperationRepository operations, PaymentTransactionRepository transactions,
-            ProofSubmissionRepository submissions, ProofReviewRepository reviews, AuditLogger audit,
-            PayoutProvider provider, TransactionOperations tx) {
-        this(campaigns, escrows, operations, transactions, submissions, reviews, audit, provider,
-                tx, Clock.systemUTC());
+            AuditLogger audit, OutboxWriter outbox, PayoutProvider provider, TransactionOperations tx) {
+        this(campaigns, escrows, operations, transactions, audit, outbox, provider, tx, Clock.systemUTC());
     }
 
-    EscrowPayoutServiceImpl(CampaignRepository campaigns, EscrowPaymentRepository escrows,
+    EscrowPayoutServiceImpl(CampaignFacade campaigns, EscrowPaymentRepository escrows,
             EscrowReleaseOperationRepository operations, PaymentTransactionRepository transactions,
-            ProofSubmissionRepository submissions, ProofReviewRepository reviews, AuditLogger audit,
-            PayoutProvider provider, TransactionOperations tx, Clock clock) {
+            AuditLogger audit, OutboxWriter outbox, PayoutProvider provider, TransactionOperations tx, Clock clock) {
         this.campaigns = campaigns; this.escrows = escrows; this.operations = operations;
-        this.transactions = transactions; this.submissions = submissions; this.reviews = reviews;
-        this.audit = audit; this.provider = provider; this.tx = tx; this.clock = clock;
+        this.transactions = transactions; this.audit = audit; this.outbox = outbox;
+        this.provider = provider; this.tx = tx; this.clock = clock;
     }
 
     /** Records a payout claim prepared under a database lock.
@@ -106,10 +100,22 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
         var snapshot = operations.findById(operationId).orElse(null);
         if (snapshot == null || snapshot.getStatus() == PayoutStatus.CONFIRMED) return false;
         var escrow = escrows.findById(snapshot.getEscrowId()).orElseThrow();
+        // Pre-dispatch check (saga S4, fail closed): before money can leave, campaign must still say this release is
+        // authorized, and for the same submission and review. Only a dispatch needs it: a query moves no money. Nothing is
+        // leased yet, so a "no" leaves the operation exactly as it was and the next run asks again. Authorization is
+        // irrevocable on campaign (nothing can revoke it after this answer), so the answer cannot go stale.
+        boolean dispatching = snapshot.getStatus() == PayoutStatus.AUTHORIZED
+                || (snapshot.getStatus() == PayoutStatus.FAILED && snapshot.isRetryable());
+        Long creatorId = null;
+        if (dispatching) {
+            creatorId = authorizedCreator(escrow.getCampaignId(), snapshot);
+            if (creatorId == null) return false;
+        }
+        Long payee = creatorId;
         UUID token = UUID.randomUUID();
         // Database locks and lease token prevent duplicate preparation.
         // The provider uses the stable operation key.
-        Preparation claim = tx.execute(s ->prepare(escrow.getCampaignId(), snapshot.getEscrowId(), operationId, token));
+        Preparation claim = tx.execute(s ->prepare(escrow.getCampaignId(), snapshot.getEscrowId(), operationId, token, payee));
         if (claim == null) return false;
         // Never replay a cached preparation as an external action. Verify its live lease after commit.
         if (!Boolean.TRUE.equals(tx.execute(s -> ownsClaim(claim)))) return false;
@@ -128,12 +134,38 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
         return applied;
         }
 
-    private Preparation prepare(long campaignId, long escrowId, long operationId, UUID token) {
-        Campaign campaign = campaigns.findByIdForUpdate(campaignId).orElseThrow();
+    /**
+     * Asks campaign whether this release is still authorized. Returns who is paid, or null when payment must not
+     * dispatch: campaign says no, says something else, or does not answer.
+     */
+    private Long authorizedCreator(long campaignId, EscrowReleaseOperation operation) {
+        ReleaseAuthorizationState state;
+        try {
+            state = campaigns.releaseAuthorization(campaignId);
+        } catch (RuntimeException e) {
+            LOGGER.warn("Payout {} not dispatched: campaign {} did not confirm the authorization ({}); retried later.",
+                    operation.getId(), campaignId, e.getClass().getSimpleName());
+            return null;
+        }
+        boolean same = state.authorized() && state.creatorId() != null
+                && operation.getAuthorizationSource().name().equals(state.source())
+                && Objects.equals(operation.getSubmissionId(), state.submissionId())
+                && Objects.equals(operation.getReviewId(), state.reviewId())
+                && operation.getOriginalAmountCents() == state.agreedPriceCents();
+        if (!same) {
+            LOGGER.warn("Payout {} not dispatched: campaign {} does not confirm this release (authorized={}); "
+                    + "retried later.", operation.getId(), campaignId, state.authorized());
+            return null;
+        }
+        return state.creatorId();
+    }
+
+    private Preparation prepare(long campaignId, long escrowId, long operationId, UUID token, Long creatorId) {
+        // Payment's lock order: escrow, then the operation, then the payment transaction.
+        EscrowPayment escrow = escrows.findByIdForUpdate(escrowId).orElseThrow();
         EscrowReleaseOperation operation = operations.findByEscrowIdForUpdate(escrowId).orElseThrow();
-        EscrowPayment escrow = escrows.findById(escrowId).orElseThrow();
         Instant now = now();
-        if (!Objects.equals(operation.getId(), operationId) || !eligible(campaign, escrow, operation)
+        if (!Objects.equals(operation.getId(), operationId) || !eligible(escrow, operation)
                 || operation.getStatus() == PayoutStatus.CONFIRMED
                 || (operation.getLeaseUntil() != null && operation.getLeaseUntil().isAfter(now))
                 || (operation.getNextAttemptAt() != null && operation.getNextAttemptAt().isAfter(now))
@@ -147,7 +179,9 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
         }
         // No real beneficiary onboarding exists. Only the simulator may obtain a synthetic destination.
         if (!provider.simulated()) return null;
-        String destination = "simulated-creator:" + campaign.getCreatorId();
+        // A dispatch was checked with campaign first, which also named the payee; a query reuses the pinned destination.
+        String destination = dispatch ? "simulated-creator:" + creatorId : operation.getDestinationRef();
+        if (destination == null || (dispatch && creatorId == null)) return null;
         if (operation.getDestinationRef() != null && !operation.getDestinationRef().equals(destination)) return null;
         PaymentTransaction payment;
         if (operation.getPaymentTransactionId() == null) {
@@ -171,18 +205,22 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
     }
 
     private boolean ownsClaim(Preparation claim) {
-        Campaign campaign = campaigns.findByIdForUpdate(claim.campaignId()).orElseThrow();
+        var escrow = escrows.findByIdForUpdate(claim.escrowId()).orElseThrow();
         var operation = operations.findByEscrowIdForUpdate(claim.escrowId()).orElseThrow();
-        var escrow = escrows.findById(claim.escrowId()).orElseThrow();
         return matchesClaim(operation, claim) && operation.getLeaseUntil().isAfter(now())
-                && eligible(campaign, escrow, operation);
+                && eligible(escrow, operation);
     }
 
+    /**
+     * Records what the provider answered for a claim this process holds. The result is recorded whenever the lease and the
+     * operation's identity match: the eligibility is NOT re-run here (EEC-95 P2b, design S4 and T17). The old code dropped
+     * a provider CONFIRMED when eligibility had lapsed, so money that had left was not recorded.
+     */
     private boolean apply(Preparation claim, PayoutResult result) {
-        Campaign campaign = campaigns.findByIdForUpdate(claim.campaignId()).orElseThrow();
+        var escrow = escrows.findByIdForUpdate(claim.escrowId()).orElseThrow();
         var operation = operations.findByEscrowIdForUpdate(claim.escrowId()).orElseThrow();
-        var escrow = escrows.findById(claim.escrowId()).orElseThrow();
-        if (!matchesClaim(operation, claim) || !eligible(campaign, escrow, operation)) return false;
+        if (!matchesClaim(operation, claim)) return false;
+        long campaignId = claim.campaignId();
         Instant now = now();
         var payment = transactions.findById(operation.getPaymentTransactionId()).orElseThrow();
         validatePayment(payment, operation);
@@ -197,11 +235,25 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
                 operation.confirm(result.providerRef(), now);
                 payment.recordPayoutReference(result.providerRef());
                 payment.succeed();
-                escrow.release(operation.getFeeCents(), operation.getCreatorNetCents(), now);
-                campaign.completeAfterPayout(now);
-                audit.record("PAYOUT_CONFIRMED", "escrow_release_operation", operation.getId(), details(campaign.getId(), operation));
-                audit.record("ESCROW_RELEASED", "escrow_payment", escrow.getId(), details(campaign.getId(), operation));
-                audit.record("CAMPAIGN_COMPLETED", "campaign", campaign.getId(), details(campaign.getId(), operation));
+                audit.record("PAYOUT_CONFIRMED", "escrow_release_operation", operation.getId(), details(campaignId, operation));
+                outbox.write(PaymentPayoutConfirmedV1.TYPE, PaymentPayoutConfirmedV1.VERSION, "escrow_payment",
+                        String.valueOf(escrow.getId()), null, new PaymentPayoutConfirmedV1(campaignId, escrow.getId(),
+                                operation.getId(), "FULL_RELEASE", operation.getFeeCents(),
+                                operation.getCreatorNetCents(), now));
+                if (escrow.getStatus() == EscrowStatus.HELD) {
+                    escrow.release(operation.getFeeCents(), operation.getCreatorNetCents(), now);
+                    audit.record("ESCROW_RELEASED", "escrow_payment", escrow.getId(), details(campaignId, operation));
+                    outbox.write(PaymentEscrowReleasedV1.TYPE, PaymentEscrowReleasedV1.VERSION, "escrow_payment",
+                            String.valueOf(escrow.getId()), null, new PaymentEscrowReleasedV1(campaignId, escrow.getId(),
+                                    operation.getFeeCents(), operation.getCreatorNetCents(), 0, now));
+                } else {
+                    // The money left although the escrow is not HELD (it cannot happen while campaign's authorization is
+                    // irrevocable). The confirmation is recorded and campaign is told; the state is not forced.
+                    LOGGER.error("ALERT: payout {} of campaign {} was confirmed while escrow {} is {}.",
+                            operation.getId(), campaignId, escrow.getId(), escrow.getStatus());
+                    audit.record("PAYOUT_CONFIRMED_ESCROW_STATE_UNEXPECTED", "escrow_payment", escrow.getId(),
+                            details(campaignId, operation));
+                }
             }
             case PENDING -> {
                 operation.recordSubmitted(result.providerRef(), now);
@@ -225,7 +277,7 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
                             "PAYOUT_NOT_FOUND_RETRY_SCHEDULED",
                             "escrow_release_operation",
                             operation.getId(),
-                            details(campaign.getId(), operation));
+                            details(campaignId, operation));
                 } else {
                     // A payout with an existing provider reference
                     // must not automatically be dispatched again.
@@ -241,7 +293,7 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
                             "PAYOUT_NEEDS_REVIEW",
                             "escrow_release_operation",
                             operation.getId(),
-                            details(campaign.getId(), operation));
+                            details(campaignId, operation));
                 }
             }
             case FAILED -> {
@@ -261,7 +313,7 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
                     "PAYOUT_NEEDS_REVIEW",
                     "escrow_release_operation",
                     operation.getId(),
-                    details(campaign.getId(), operation));
+                    details(campaignId, operation));
 
             LOGGER.warn(
                     "Payout operation {} requires manual review: definitive failure.",
@@ -280,7 +332,7 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
                     "PAYOUT_NEEDS_REVIEW",
                     "escrow_release_operation",
                     operation.getId(),
-                    details(campaign.getId(), operation));
+                    details(campaignId, operation));
 
             LOGGER.warn(
                     "Payout operation {} requires manual review after {} reconciliation attempts.",
@@ -290,27 +342,17 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
 
         if (operation.getStatus() != PayoutStatus.CONFIRMED) {
             audit.record("PAYOUT_" + operation.getStatus().name(), "escrow_release_operation", operation.getId(),
-                    details(campaign.getId(), operation));
+                    details(campaignId, operation));
         }
         return true;
     }
 
-    private boolean eligible(Campaign campaign, EscrowPayment escrow, EscrowReleaseOperation operation) {
-        if (campaign.getStatus() != CampaignStatus.PROOF_SUBMITTED || escrow.getStatus() != EscrowStatus.HELD
-                || escrow.getAmountCents() != operation.getOriginalAmountCents()
-                || !Objects.equals(campaign.getAgreedPriceCents(), operation.getOriginalAmountCents())) return false;
-        var latest = submissions.findFirstByCampaignIdAndStatusOrderByRoundDesc(campaign.getId(), ProofSubmissionStatus.SUBMITTED)
-                .orElse(null);
-        if (latest == null || !Objects.equals(latest.getId(), operation.getSubmissionId())
-                || latest.getRound() != campaign.currentProofRound()
-                || reviews.findByCampaignId(campaign.getId()).stream().anyMatch(r -> r.getDecision() == ProofReviewDecision.REJECTED)) {
-            return false;
-        }
-        var review = reviews.findBySubmissionId(latest.getId());
-        return operation.getAuthorizationSource() == ReleaseAuthorizationSource.TIMER_C ? review.isEmpty()
-                : review.filter(r -> Objects.equals(r.getId(), operation.getReviewId())
-                        && r.getDecision() == ProofReviewDecision.APPROVED
-                        && Objects.equals(r.getDecidedBy(), campaign.getBrandId())).isPresent();
+    /**
+     * Payment's own eligibility, from its own tables only: the operation exists (it is created only by an irrevocable
+     * campaign command), the escrow still holds exactly the snapshotted amount. Campaign's say-so is the pre-dispatch check.
+     */
+    private boolean eligible(EscrowPayment escrow, EscrowReleaseOperation operation) {
+        return escrow.getStatus() == EscrowStatus.HELD && escrow.getAmountCents() == operation.getOriginalAmountCents();
     }
 
     private boolean matchesClaim(EscrowReleaseOperation operation, Preparation claim) {
@@ -373,10 +415,7 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
                 operations.findById(operationId).orElseThrow();
 
         EscrowPayment escrow =
-                escrows.findById(snapshot.getEscrowId()).orElseThrow();
-
-        Campaign campaign =
-                campaigns.findByIdForUpdate(escrow.getCampaignId()).orElseThrow();
+                escrows.findByIdForUpdate(snapshot.getEscrowId()).orElseThrow();
 
         EscrowReleaseOperation operation =
                 operations.findByEscrowIdForUpdate(escrow.getId()).orElseThrow();
@@ -394,7 +433,7 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
                 "escrow_release_operation",
                 operation.getId(),
                 Map.of(
-                        "campaignId", campaign.getId(),
+                        "campaignId", escrow.getCampaignId(),
                         "operationId", operation.getId(),
                         "escrowId", escrow.getId(),
                         "evidenceReference", evidenceReference,

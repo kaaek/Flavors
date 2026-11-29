@@ -2,6 +2,7 @@ package com.flavors.platform.outbox;
 
 import java.time.Clock;
 import org.springframework.amqp.core.TopicExchange;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
@@ -25,8 +26,8 @@ public class OutboxAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    OutboxWriter outboxWriter(JdbcTemplate jdbc, JsonMapper json, Clock clock) {
-        return new OutboxWriter(jdbc, json, clock);
+    OutboxWriter outboxWriter(JdbcTemplate jdbc, JsonMapper json, ObjectProvider<Clock> clock) {
+        return new OutboxWriter(jdbc, json, clock.getIfAvailable(Clock::systemUTC));
     }
 
     /** One topic exchange for all domain events; declared by Spring's RabbitAdmin on first connect. */

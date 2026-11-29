@@ -319,6 +319,8 @@ On Railway, the variables are set per environment (staging, production).
 | `MAIL_AUTH` | Enable SMTP authentication | `false` |
 | `MAIL_STARTTLS` | Enable SMTP STARTTLS | `false` |
 | `FLAVORS_MAIL_FROM` | From address for password-reset email | `no-reply@flavors.local` |
+| `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD`, `RABBITMQ_VHOST` (or `SPRING_RABBITMQ_*`) | The message broker. **Required since EEC-95 P2b** for payments, proof submission and payouts to complete: campaign, proof and payment exchange commands and events through it (Architecture.md §22). Locally `docker compose up -d rabbitmq` (root `docker-compose.yml`, `flavors` / `flavors-dev-pw`, management UI on 15672) | `localhost`, `5672`; the `dev` profile uses `flavors` / `flavors-dev-pw` |
+| `FLAVORS_PROOF_SUBMIT_WAIT` | How long the creator's "send proof" request waits for campaign's answer before it returns the state as it is (proof service) | `PT3S` |
 | `FLAVORS_PROOF_STORAGE_TYPE` | Delivery-proof screenshot storage adapter (read by the **proof service**, `services/proof`, since EEC-95 P2a) | `filesystem` in dev/tests; `s3` elsewhere |
 | `FLAVORS_PROOF_STORAGE_PATH` | Local proof screenshot directory; used only by the `filesystem` adapter | `./data/proof-files` |
 | `FLAVORS_PROOF_STORAGE_BUCKET` | Railway Bucket's globally unique S3 name (`BUCKET`, not `RAILWAY_BUCKET_NAME`) | (required for `s3`) |

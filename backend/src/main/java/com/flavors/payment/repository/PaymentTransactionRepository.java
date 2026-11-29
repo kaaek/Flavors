@@ -1,7 +1,6 @@
 package com.flavors.payment.repository;
 
 import com.flavors.payment.entity.PaymentTransaction;
-import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.payment.enums.PaymentTransactionStatus;
 import com.flavors.payment.enums.PaymentTransactionType;
 import java.time.Instant;
@@ -35,12 +34,14 @@ public interface PaymentTransactionRepository extends JpaRepository<PaymentTrans
         Optional<Long> findChargeCampaignIdByProviderRef(
                 @Param("reference") String reference);
 
-    /** Payments still PENDING on campaigns that are waiting for payment, created before {@code before}. */
-    @Query("select t.providerRef from PaymentTransaction t, EscrowPayment e, Campaign c "
-            + "where t.escrowId = e.id and e.campaignId = c.id and c.status = :campaignStatus "
-            + "and t.status = :status and t.providerRef is not null and t.createdAt <= :before "
-            + "order by t.id")
-    List<String> findReferencesToReconcile(@Param("campaignStatus") CampaignStatus campaignStatus,
-                                           @Param("status") PaymentTransactionStatus status,
-                                           @Param("before") Instant before);
+    /**
+     * Charges the provider may have settled that payment has not applied yet: still PENDING, with a reference, created
+     * before {@code before}. Payment-local since EEC-95 P2b (it used to join campaign): a campaign that closed its payment
+     * window had its open charges failed by the {@code ClosePaymentWindow} command, so abandoned attempts do not pile up.
+     */
+    @Query("select t.providerRef from PaymentTransaction t "
+            + "where t.type = com.flavors.payment.enums.PaymentTransactionType.CHARGE and t.status = :status "
+            + "and t.providerRef is not null and t.createdAt <= :before and t.createdAt >= :since order by t.id")
+    List<String> findReferencesToReconcile(@Param("status") PaymentTransactionStatus status,
+                                           @Param("before") Instant before, @Param("since") Instant since);
 }

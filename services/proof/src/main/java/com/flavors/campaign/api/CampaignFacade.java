@@ -6,7 +6,8 @@ import java.time.Instant;
  * What the proof service asks of the campaign service. In the monolith this was an in-process facade that took the
  * campaign's row lock for the caller's transaction; since EEC-95 P2a it is implemented by an HTTP client
  * ({@code RestCampaignFacade}) over campaign's internal API ({@code InternalCampaignsV1}), so no lock and no
- * transaction span the two services. Same method names and records as the monolith's {@code CampaignFacade}.
+ * transaction span the two services. The final submit is not a call: it is the {@code proof.submission-submitted} event
+ * (saga S2), and campaign's answer comes back as an event too. Same method names and records as the monolith's {@code CampaignFacade}.
  */
 public interface CampaignFacade {
 
@@ -23,14 +24,4 @@ public interface CampaignFacade {
 
     /** @throws com.flavors.exception.DeliveryProofNotFoundException if there is no such campaign */
     ProofCampaign proofCampaign(long campaignId);
-
-    /**
-     * Asks campaign to accept the final proof of {@code round}: it locks itself, re-checks that it still accepts proof,
-     * moves to PROOF_SUBMITTED and starts Timer C. Idempotent for a round it already accepted.
-     *
-     * @return the campaign as it is now
-     * @throws com.flavors.exception.DeliveryProofConflictException if campaign refused (it moved on): nothing changed
-     * @throws CampaignUnavailableException if campaign did not answer: the outcome is unknown, repeat the call
-     */
-    ProofCampaign acceptProofSubmission(long campaignId, int round, Instant submittedAt, Instant reviewDeadline);
 }

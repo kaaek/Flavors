@@ -25,6 +25,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import com.flavors.platform.messaging.testing.InProcessBus;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -46,6 +47,9 @@ class DeliveryProofServiceImplIT {
     }
 
     private static final byte[] PNG = TestImages.png(2, 2);
+
+    @Autowired
+    InProcessBus bus;
 
     @Autowired
     DeliveryProofService proofs;
@@ -78,9 +82,12 @@ class DeliveryProofServiceImplIT {
         Fixture fixture = newFixture();
         Instant before = Instant.now();
 
-        DeliveryProofResponse submitted = proofs.submit(fixture.creatorId(), fixture.campaignId(),
+        proofs.submit(fixture.creatorId(), fixture.campaignId(),
                 new ProofDraftRequest(List.of("https://www.instagram.com/p/example/"), null),
                 List.of(png("proof.png")));
+        // Campaign (the fake) decides when the event reaches it (saga S2), then the page shows the result.
+        bus.drain();
+        DeliveryProofResponse submitted = proofs.getForCreator(fixture.creatorId(), fixture.campaignId());
 
         assertThat(submitted.campaignStatus()).isEqualTo(CampaignStatus.PROOF_SUBMITTED);
         assertThat(submitted.reviewDeadline()).isBetween(before.plus(Duration.ofDays(5)),
@@ -132,8 +139,10 @@ class DeliveryProofServiceImplIT {
     @Test // FR-F5.1
     void screenshotsAreOptionalUnlessTheAgreementRequiresThem() {
         Fixture optional = newFixture();
-        DeliveryProofResponse withoutScreenshots = proofs.submit(optional.creatorId(), optional.campaignId(),
+        proofs.submit(optional.creatorId(), optional.campaignId(),
                 new ProofDraftRequest(List.of("https://example.com/post"), null), List.of());
+        bus.drain();
+        DeliveryProofResponse withoutScreenshots = proofs.getForCreator(optional.creatorId(), optional.campaignId());
         assertThat(withoutScreenshots.screenshotsRequired()).isFalse();
         assertThat(withoutScreenshots.campaignStatus()).isEqualTo(CampaignStatus.PROOF_SUBMITTED);
 
@@ -146,8 +155,10 @@ class DeliveryProofServiceImplIT {
                 .hasMessageContaining("at least one screenshot");
         assertCampaignStillActiveWithoutProof(required.campaignId());
 
-        DeliveryProofResponse withScreenshot = proofs.submit(required.creatorId(), required.campaignId(),
+        proofs.submit(required.creatorId(), required.campaignId(),
                 new ProofDraftRequest(List.of("https://example.com/post"), null), List.of(png("proof.png")));
+        bus.drain();
+        DeliveryProofResponse withScreenshot = proofs.getForCreator(required.creatorId(), required.campaignId());
         assertThat(withScreenshot.campaignStatus()).isEqualTo(CampaignStatus.PROOF_SUBMITTED);
         assertThat(withScreenshot.submissions()).singleElement()
                 .satisfies(version -> assertThat(version.files()).hasSize(1));

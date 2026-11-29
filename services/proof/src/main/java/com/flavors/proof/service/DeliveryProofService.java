@@ -23,4 +23,10 @@ public interface DeliveryProofService {
     DeliveryProofResponse getForAdmin(long campaignId);
 
     ProofFileContent download(long userId, Role role, long fileId);
+
+    /**
+     * Saga S2 compensation: campaign refused a sent submission, so it goes back to DRAFT (evidence kept). Safe to repeat.
+     * Called by the consumer of {@code campaign.proof-submission-refused}, inside its inbox transaction.
+     */
+    void compensateRefusedSubmission(long submissionId, String reason);
 }

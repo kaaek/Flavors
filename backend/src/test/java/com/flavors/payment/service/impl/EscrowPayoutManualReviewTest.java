@@ -2,18 +2,14 @@
 package com.flavors.payment.service.impl;
 
 import com.flavors.dto.CurrentUser;
-import com.flavors.campaign.entity.Campaign;
 import com.flavors.payment.entity.EscrowPayment;
 import com.flavors.payment.entity.EscrowReleaseOperation;
 import com.flavors.payment.api.EscrowStatus;
 import com.flavors.payment.api.PayoutStatus;
 import com.flavors.enums.Role;
-import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.payment.repository.EscrowPaymentRepository;
 import com.flavors.payment.repository.EscrowReleaseOperationRepository;
 import com.flavors.payment.repository.PaymentTransactionRepository;
-import com.flavors.campaign.repository.ProofReviewRepository;
-import com.flavors.proof.repository.ProofSubmissionRepository;
 import com.flavors.service.AuditLogger;
 import com.flavors.payment.provider.PayoutProvider;
 import java.time.Instant;
@@ -31,7 +27,6 @@ import static org.mockito.Mockito.*;
 
 class EscrowPayoutManualReviewTest {
 
-    private final CampaignRepository campaigns = mock(CampaignRepository.class);
     private final EscrowPaymentRepository escrows = mock(EscrowPaymentRepository.class);
     private final EscrowReleaseOperationRepository operations =
             mock(EscrowReleaseOperationRepository.class);
@@ -39,13 +34,12 @@ class EscrowPayoutManualReviewTest {
 
     private final EscrowPayoutServiceImpl service =
             new EscrowPayoutServiceImpl(
-                    campaigns,
+                    mock(com.flavors.campaign.api.CampaignFacade.class),
                     escrows,
                     operations,
                     mock(PaymentTransactionRepository.class),
-                    mock(ProofSubmissionRepository.class),
-                    mock(ProofReviewRepository.class),
                     audit,
+                    mock(com.flavors.platform.outbox.OutboxWriter.class),
                     mock(PayoutProvider.class),
                     mock(TransactionOperations.class)
             );
@@ -67,7 +61,6 @@ class EscrowPayoutManualReviewTest {
     private void eligiblePayout() {
         EscrowReleaseOperation operation = mock(EscrowReleaseOperation.class);
         EscrowPayment escrow = mock(EscrowPayment.class);
-        Campaign campaign = mock(Campaign.class);
 
         when(operation.getId()).thenReturn(42L);
         when(operation.getEscrowId()).thenReturn(10L);
@@ -79,12 +72,9 @@ class EscrowPayoutManualReviewTest {
         when(escrow.getCampaignId()).thenReturn(20L);
         when(escrow.getStatus()).thenReturn(EscrowStatus.HELD);
 
-        when(campaign.getId()).thenReturn(20L);
-
         when(operations.findById(42L)).thenReturn(Optional.of(operation));
         when(escrows.findById(10L)).thenReturn(Optional.of(escrow));
-        when(campaigns.findByIdForUpdate(20L))
-                .thenReturn(Optional.of(campaign));
+        when(escrows.findByIdForUpdate(10L)).thenReturn(Optional.of(escrow));
         when(operations.findByEscrowIdForUpdate(10L))
                 .thenReturn(Optional.of(operation));
     }

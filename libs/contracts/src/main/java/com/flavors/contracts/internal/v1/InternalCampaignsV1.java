@@ -3,35 +3,30 @@ package com.flavors.contracts.internal.v1;
 import java.time.Instant;
 
 /**
- * The campaign's internal API for the proof service (EEC-95 P2a). Same protection as {@link InternalUsersV1}: never
- * routed by the gateway, guarded by the shared {@code X-Flavors-Internal-Key}.
+ * The campaign's internal API (EEC-95). Same protection as {@link InternalUsersV1}: never routed by the gateway,
+ * guarded by the shared {@code X-Flavors-Internal-Key}. Money-flow design section 3.5.
  *
  * <pre>
- * GET  /internal/campaigns/{id}/proof-context   -> 200 ProofContext | 404
- *      what the proof service needs to know about a campaign: owner, status, open proof round (a plain read)
- * POST /internal/campaigns/{id}/proof-submitted  ProofSubmitted -> 200 ProofContext | 404 | 409 problem
- *      "The creator sent the final proof for this round." Campaign takes its row lock, re-checks that it still accepts
- *      proof (ACTIVE or CORRECTIONS_REQUESTED, and the round is the open one), and only then moves to PROOF_SUBMITTED
- *      and starts Timer C. Idempotent: a repeat for a round the campaign already accepted answers 200 and changes
- *      nothing (key = campaignId + round, also sent as the {@code Idempotency-Key} header {@code <campaignId>:<round>}).
- *      409 means the campaign moved on (cancelled, expired, another round, ...): the proof service must put its
- *      submission back to a draft.
+ * GET  /internal/campaigns/{id}/proof-context          -> 200 ProofContext | 404                       (proof; a read)
+ * GET  /internal/campaigns/{id}/payability?brandId=    -> 200 Payability | 404                         (payment; a read, no lock)
+ *      "May this brand pay for this campaign now?" 404 when it is not this brand's campaign. No lock is held: the answer can
+ *      be stale by the time the charge is paid, which is harmless, because activation is where the decision is made.
+ * POST /internal/campaigns/{id}/activation  Activation -> 200 ActivationResult | 404                   (payment; idempotent per charge)
+ *      "This charge was paid." Campaign locks its row and decides: ACTIVATED, ALREADY_ACTIVATED (a repeat for the same
+ *      charge) or REFUSED. A refusal is permanent: campaign status only moves forward and the payment deadline never moves.
+ * GET  /internal/campaigns/{id}/release-authorization  -> 200 ReleaseAuthorization | 404              (payment; a read)
+ *      Payment's last check before it dispatches a payout. It must answer authorized=true with the same source and
+ *      submission or review; anything else, a timeout or an outage included, means payment does not dispatch (fail closed).
  * </pre>
  *
- * INTERIM (EEC-95 P2a): this call is a partial saga, replaced by the outbox event {@code proof.submission-submitted}
- * (saga design S2) in P2b.
+ * The interim {@code POST /internal/campaigns/{id}/proof-submitted} call of EEC-95 P2a is gone: the final submit is now the
+ * {@code proof.submission-submitted} event (saga S2).
  */
 public final class InternalCampaignsV1 {
 
     public static final String KEY_HEADER = InternalUsersV1.KEY_HEADER;
-    public static final String IDEMPOTENCY_HEADER = "Idempotency-Key";
 
     private InternalCampaignsV1() {
-    }
-
-    /** The idempotency key of a proof-submitted call. */
-    public static String proofSubmittedKey(long campaignId, int round) {
-        return campaignId + ":" + round;
     }
 
     /** @param status a {@code CampaignStatus} name, for example {@code ACTIVE} */
@@ -39,7 +34,36 @@ public final class InternalCampaignsV1 {
                                int currentProofRound, Instant proofReviewDeadline, boolean screenshotsRequired) {
     }
 
-    /** @param round the proof round being submitted; reviewDeadline is Timer C's due time */
-    public record ProofSubmitted(int round, Instant submittedAt, Instant reviewDeadline) {
+    /**
+     * @param payable            true only in AWAITING_PAYMENT inside the payment window
+     * @param status             a {@code CampaignStatus} name
+     * @param agreedPriceCents   what the escrow must hold
+     * @param campaignVersion    the campaign's {@code state_version}
+     */
+    public record Payability(boolean payable, String status, Long agreedPriceCents, Instant paymentDeadline,
+                             long brandId, Long creatorId, String name, long campaignVersion) {
+    }
+
+    /** @param chargeTransactionId payment's id of the paid charge, the idempotency key; amountCents what was paid */
+    public record Activation(long chargeTransactionId, long amountCents) {
+    }
+
+    /**
+     * @param outcome {@code ACTIVATED}, {@code ALREADY_ACTIVATED} or {@code REFUSED}
+     * @param reason  for REFUSED: {@code NOT_AWAITING_PAYMENT}, {@code WINDOW_CLOSED}, {@code OTHER_CHARGE_ACTIVATED} or
+     *                {@code AMOUNT_MISMATCH}; otherwise null
+     */
+    public record ActivationResult(String outcome, String reason, String status, long campaignVersion) {
+    }
+
+    /**
+     * @param authorized  true once campaign made the release irrevocable
+     * @param source      {@code APPROVAL} or {@code TIMER_C} (null when not authorized)
+     * @param submissionId the proof submission the release is for
+     * @param reviewId    the approving review (null for TIMER_C)
+     * @param creatorId   who the money is paid to (payment derives the payout destination from it)
+     */
+    public record ReleaseAuthorization(boolean authorized, String source, Long submissionId, Long reviewId,
+                                       Long creatorId, long agreedPriceCents, long campaignVersion) {
     }
 }

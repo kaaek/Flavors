@@ -103,6 +103,35 @@ public class Campaign {
     @Column(nullable = false)
     private short correctionRoundsUsed;
 
+    // ---- EEC-95 P2b money-flow columns (V15): what campaign decided, so payment only has to execute --------------------
+
+    /** +1 on every status change and every money-intent change; commands and events carry it (stale ones are dropped). */
+    @Column(nullable = false)
+    private long stateVersion;
+
+    /** The charge whose payment activated the campaign (activation is idempotent per charge). */
+    private Long activatedChargeTxnId;
+
+    /** Release authorization is irrevocable: once set, the campaign refuses everything except COMPLETED. */
+    private Instant releaseAuthorizedAt;
+
+    @Enumerated(EnumType.STRING)
+    @Column(length = 20)
+    private ReleaseSource releaseSource;
+
+    private Long releaseReviewId;
+
+    private Long releaseSubmissionId;
+
+    /** The final proof campaign accepted (saga S2), and its round. */
+    private Long currentSubmissionId;
+
+    private Short currentSubmissionRound;
+
+    @Enumerated(EnumType.STRING)
+    @Column(length = 20)
+    private MoneyOutcome moneyOutcome;
+
     @ElementCollection
     @CollectionTable(name = "campaign_branch", joinColumns = @JoinColumn(name = "campaign_id"))
     @Column(name = "branch_id", nullable = false)
@@ -217,6 +246,7 @@ public class Campaign {
         }
         this.status = CampaignStatus.EXPIRED;
         this.updatedAt = now;
+        this.stateVersion++;
     }
 
     /** True while the brand may still pay: Timer B has not run out. */
@@ -372,10 +402,91 @@ public class Campaign {
         return correctionRoundsUsed + 1;
     }
 
-    public void markProofSubmitted(Instant submittedAt, Instant reviewDeadline) {
+    /** Saga S2: the proof service sent the final proof of the open round and campaign accepts it. Timer C starts now. */
+    public void acceptProofSubmission(long submissionId, int round, Instant now, Instant reviewDeadline) {
         status = CampaignStatus.PROOF_SUBMITTED;
         proofReviewDeadline = reviewDeadline;
-        updatedAt = submittedAt;
+        currentSubmissionId = submissionId;
+        currentSubmissionRound = (short) round;
+        updatedAt = now;
+        stateVersion++;
+    }
+
+    /** Where a release may be authorized from. */
+    public enum ReleaseSource { APPROVAL, TIMER_C }
+
+    /** How the money ended. REFUNDED and SPLIT are set by the cancellation and dispute stories (EEC-54, 55, 57). */
+    public enum MoneyOutcome { RELEASED, REFUNDED, SPLIT }
+
+    /**
+     * Saga S3: the release is authorized, irrevocably. Only COMPLETED may follow (design section 1.1).
+     *
+     * @param reviewId the approving review; null for Timer C
+     */
+    public void authorizeRelease(ReleaseSource source, long submissionId, Long reviewId, Instant now) {
+        if (releaseAuthorizedAt != null) {
+            throw new IllegalStateException("The release is already authorized.");
+        }
+        releaseAuthorizedAt = now;
+        releaseSource = source;
+        releaseSubmissionId = submissionId;
+        releaseReviewId = reviewId;
+        updatedAt = now;
+        stateVersion++;
+    }
+
+    /** True once a release was authorized: campaign refuses cancel, dispute, correction and removal from here. */
+    public boolean isReleaseAuthorized() {
+        return releaseAuthorizedAt != null;
+    }
+
+    /** Raises the version after a money-intent change that is not a status change (a rejection that freezes the escrow). */
+    public void bumpStateVersion(Instant now) {
+        stateVersion++;
+        updatedAt = now;
+    }
+
+    /** Saga S1: the paid charge activated the campaign. */
+    public void activate(Instant now, long chargeTransactionId) {
+        activate(now);
+        activatedChargeTxnId = chargeTransactionId;
+        stateVersion++;
+    }
+
+    public long getStateVersion() {
+        return stateVersion;
+    }
+
+    public Long getActivatedChargeTxnId() {
+        return activatedChargeTxnId;
+    }
+
+    public Instant getReleaseAuthorizedAt() {
+        return releaseAuthorizedAt;
+    }
+
+    public ReleaseSource getReleaseSource() {
+        return releaseSource;
+    }
+
+    public Long getReleaseReviewId() {
+        return releaseReviewId;
+    }
+
+    public Long getReleaseSubmissionId() {
+        return releaseSubmissionId;
+    }
+
+    public Long getCurrentSubmissionId() {
+        return currentSubmissionId;
+    }
+
+    public Short getCurrentSubmissionRound() {
+        return currentSubmissionRound;
+    }
+
+    public MoneyOutcome getMoneyOutcome() {
+        return moneyOutcome;
     }
 
     public Instant getProofReviewDeadline() {
@@ -402,7 +513,9 @@ public class Campaign {
         }
         status = CampaignStatus.COMPLETED;
         proofReviewDeadline = null;
+        moneyOutcome = MoneyOutcome.RELEASED;
         updatedAt = now;
+        stateVersion++;
     }
 
     /** The brand responded. UC-F7.2/UC-F8.1 own completion/dispute transitions after their effects succeed. */

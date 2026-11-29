@@ -13,7 +13,6 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
@@ -37,8 +36,7 @@ class RestCampaignFacadeTest {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
             requests.add(exchange.getRequestMethod() + " " + exchange.getRequestURI() + " key="
-                    + exchange.getRequestHeaders().getFirst(InternalCampaignsV1.KEY_HEADER) + " idem="
-                    + exchange.getRequestHeaders().getFirst(InternalCampaignsV1.IDEMPOTENCY_HEADER) + " body="
+                    + exchange.getRequestHeaders().getFirst(InternalCampaignsV1.KEY_HEADER) + " body="
                     + new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             Reply r = reply.get();
             byte[] body = r.body().getBytes(StandardCharsets.UTF_8);
@@ -69,7 +67,7 @@ class RestCampaignFacadeTest {
         ProofCampaign campaign = facade.proofCampaign(42);
 
         assertThat(campaign).isEqualTo(new ProofCampaign(42, "Summer", CampaignStatus.ACTIVE, 9L, 7L, 2, null, true));
-        assertThat(requests).containsExactly("GET /internal/campaigns/42/proof-context key=secret-key idem=null body=");
+        assertThat(requests).containsExactly("GET /internal/campaigns/42/proof-context key=secret-key body=");
     }
 
     @Test
@@ -85,31 +83,16 @@ class RestCampaignFacadeTest {
     }
 
     @Test
-    void acceptSendsTheRoundWithItsIdempotencyKey() {
-        reply.set(new Reply(200, CONTEXT.replace("\"ACTIVE\"", "\"PROOF_SUBMITTED\"")));
-        Instant at = Instant.parse("2026-11-29T10:00:00Z");
-
-        ProofCampaign accepted = facade.acceptProofSubmission(42, 2, at, at.plusSeconds(3600));
-
-        assertThat(accepted.status()).isEqualTo(CampaignStatus.PROOF_SUBMITTED);
-        assertThat(requests).singleElement().satisfies(request -> {
-            assertThat(request).startsWith("POST /internal/campaigns/42/proof-submitted key=secret-key idem=42:2");
-            assertThat(request).contains("\"round\":2").contains("2026-11-29T10:00:00Z");
-        });
-    }
-
-    @Test
     void aRefusalIsAConflictANotFoundIsNotFoundAndEverythingElseIsUnavailable() {
-        reply.set(new Reply(409, "{\"detail\":\"The campaign no longer accepts proof for round 2 (it is CANCELLED).\"}"));
-        assertThatThrownBy(() -> facade.acceptProofSubmission(42, 2, Instant.now(), Instant.now()))
+        reply.set(new Reply(409, "{\"detail\":\"The campaign is CANCELLED.\"}"));
+        assertThatThrownBy(() -> facade.proofCampaign(42))
                 .isInstanceOf(DeliveryProofConflictException.class).hasMessageContaining("CANCELLED");
 
         reply.set(new Reply(404, "{}"));
         assertThatThrownBy(() -> facade.proofCampaign(42)).isInstanceOf(DeliveryProofNotFoundException.class);
 
         reply.set(new Reply(503, "{}"));
-        assertThatThrownBy(() -> facade.acceptProofSubmission(42, 2, Instant.now(), Instant.now()))
-                .isInstanceOf(CampaignUnavailableException.class);
+        assertThatThrownBy(() -> facade.proofCampaign(42)).isInstanceOf(CampaignUnavailableException.class);
         reply.set(new Reply(401, "{}"));
         assertThatThrownBy(() -> facade.proofCampaign(42)).isInstanceOf(CampaignUnavailableException.class);
     }
@@ -118,8 +101,6 @@ class RestCampaignFacadeTest {
     void anUnreachableCampaignIsUnavailable() {
         server.stop(0);
 
-        assertThatThrownBy(() -> facade.acceptProofSubmission(42, 2, Instant.now(), Instant.now()))
-                .isInstanceOf(CampaignUnavailableException.class);
         assertThatThrownBy(() -> facade.proofCampaign(42)).isInstanceOf(CampaignUnavailableException.class);
     }
 }

@@ -687,27 +687,38 @@ Non-party and unknown ids answer 404 (NF-1). A campaign that can't be paid now (
   expiry is refused (409). Timer B is unchanged: it never calls the provider.
 - **Confirming a payment** (`reconcile`): the callback, the return and the sweep only ask Flavors to check the status. The
   provider's answer is what counts. A payment that is already `SUCCEEDED` needs no provider call. Otherwise the status is queried
-  outside any transaction, then applied under the campaign row lock (the same lock as EEC-43, `findByIdForUpdate`). `PAID` in the
-  window marks the attempt `SUCCEEDED`, the escrow `HELD` (`held_at`) and the campaign `ACTIVE`, and notifies both sides
-  (`ESCROW_HELD`). `FAILED` marks the attempt `FAILED` and leaves the campaign `AWAITING_PAYMENT` (EX-F7.1.1: the brand retries with
+  outside any transaction, then applied. **Since EEC-95 P2b payment never changes the campaign and takes no campaign lock** (saga S1
+  of [EEC-95-money-flow-design.md](EEC-95-money-flow-design.md)): for a `PAID` answer it asks campaign to activate
+  (`CampaignFacade.activate`, `POST /internal/campaigns/{id}/activation`), and **campaign decides under its own row lock** (the same
+  lock as EEC-43, `findByIdForUpdate`): `ACTIVATED`, `ALREADY_ACTIVATED` (idempotent per charge) or `REFUSED` (not awaiting payment,
+  window closed, another charge already activated it, amount mismatch). Payment then records the answer once on the charge
+  (`payment_transaction.activation_outcome`, V15), under its own lock on the escrow row. `ACTIVATED` marks the attempt `SUCCEEDED`,
+  the escrow `HELD` (`held_at`), and notifies both sides (`ESCROW_HELD`, event `payment.escrow-held`); campaign has become `ACTIVE`
+  and wrote `campaign.activated`, which also lets payment repair a hold whose commit was lost. If campaign does not answer, the
+  charge stays `PENDING`, the callback still answers 200, the return page says "pending" and the sweep asks again. `FAILED` marks the attempt `FAILED` and leaves the campaign `AWAITING_PAYMENT` (EX-F7.1.1: the brand retries with
   a new key). A repeat or a concurrent answer finds the payment already recorded and changes nothing (TC-F7.1.4, EX-F7.1.3).
 - **Timer B** (`PaymentDeadlineExpirationJob` → `expireOverduePayments`, `flavors.payment.deadline-expiration-cron`, default every
-  minute, zone `Asia/Beirut`): expires `AWAITING_PAYMENT` campaigns whose `payment_deadline` has passed and whose escrow is not `HELD`.
-  It works strictly on the deadline and never asks the provider, so it runs even when Whish is down. Open attempts are marked
-  `FAILED`, both sides get `CAMPAIGN_PAYMENT_EXPIRED`, and the audit log has `PAYMENT_WINDOW_EXPIRED`. Each campaign runs in its own
-  transaction, under the same lock, so a payment and Timer B can't both win. A payment confirmed before the deadline is held by the
-  normal reconcile path (callback, return or sweep) and Timer B then leaves the campaign alone.
-- **Reconciliation sweep** (`PaymentReconciliationJob`, every 5 minutes): asks the provider about payments still `PENDING` for
-  campaigns that are still `AWAITING_PAYMENT`, once they are two minutes old. This covers a callback that never arrived.
-- **Late charges:** a payment confirmed at or after the deadline (or on a campaign that is no longer waiting) is recorded as
-  `SUCCEEDED` and logs `PAYMENT_NOT_HELD`. In demo mode, the same transaction records a full `REFUND` and `PAYMENT_REFUNDED`
+  minute, zone `Asia/Beirut`): expires `AWAITING_PAYMENT` campaigns whose `payment_deadline` has passed. It is campaign's own
+  decision (P2b): it works strictly on the deadline and never asks the provider, so it runs even when Whish is down. Both sides get
+  `CAMPAIGN_PAYMENT_EXPIRED`, the audit log has `PAYMENT_WINDOW_EXPIRED`, and the `ClosePaymentWindow` command tells payment to mark
+  the open attempts `FAILED`. Each campaign runs in its own transaction, under the campaign row lock that activation also takes, so
+  a payment and Timer B can't both win: a charge paid after Timer B is refused at activation (below), and one activated before it
+  makes Timer B leave the campaign alone.
+- **Reconciliation sweep** (`PaymentReconciliationJob`, every 5 minutes): asks the provider about charges still `PENDING`, once
+  they are two minutes old (and younger than ten days: Timer B's `ClosePaymentWindow` fails the abandoned ones). It no longer joins
+  the campaign (P2b). This covers a callback that never arrived, and a campaign that was down when it did.
+- **Late charges:** a payment confirmed at or after the deadline (or on a campaign that is no longer waiting) is refused by campaign
+  at activation, recorded as `SUCCEEDED` and logs `PAYMENT_NOT_HELD` (with the refusal reason; event
+  `payment.charge-received-not-held`). In demo mode, the same transaction records a full `REFUND` and `PAYMENT_REFUNDED`
   and marks the escrow `REFUNDED` without activating the campaign. Timer B can still expire it. For Whish, the escrow stays
   `PENDING` and the payer is told the charge was received without being held (`payment=received`).
 - **Escrow is a Flavors ledger state.** The current Whish integration is collection-only; it implements no hold, refund or payout API. `HELD` means Flavors has recorded
   money that Whish collected. Creator payout capability is unconfirmed while the virtual account application is pending.
   EEC-45's proposed release/payout design is in section 20; account approval alone will not establish payout API access.
-- **Schema:** none added. `escrow_payment` and `payment_transaction` (V5) hold it all: the provider reference is unique,
-  so one confirmation matches one payment.
+- **Schema:** `escrow_payment` and `payment_transaction` (V5) hold it all: the provider reference is unique, so one
+  confirmation matches one payment. V15 (EEC-95 P2b) adds `payment_transaction.activation_outcome` and `activation_refused_reason`
+  (campaign's decision about a paid charge, written once) and `escrow_payment.last_campaign_version` (commands from campaign are
+  applied only if newer than the last one).
 - **Pages:** brand `/brand/campaigns/:id` shows **Awaiting payment** with the time left (TC-F7.1.5), the Pay button (a new
   `Idempotency-Key` per click, then a redirect to the checkout), the escrow status, and the return notices. Creator
   `/creator/campaigns/:id` shows the escrow status and that she is waiting for the brand. Both pages check again every 30 seconds
@@ -771,16 +782,19 @@ campaigns, tracked redemptions, and reviews. The browser never receives JPA enti
 ## 18. Campaign delivery proof (UC-F5.1, EEC-46) - built
 
 > **Since EEC-95 P2a this section describes the proof service (`services/proof`), no longer a package of the monolith**
-> (`docs/Microservices-Proof.md`). Same endpoints, rules and class names; what changed: campaign is reached over its
-> internal HTTP API, so the final submit is no longer one transaction with the campaign (below), and the campaign row lock
-> is not held while editing. This is an **interim partial saga**, to be replaced by the outbox event flow (saga S2) in P2b.
+> (`docs/Microservices-Proof.md`). Same endpoints, rules and class names; what changed: campaign is another service, so the
+> final submit is no longer one transaction with the campaign, and the campaign row lock is not held while editing. **Since
+> P2b the final submit is saga S2 of the money-flow design**: proof commits the submission together with the outbox event
+> `proof.submission-submitted`, campaign accepts or refuses it under its own lock and answers with an event, and proof
+> compensates a refusal.
 
 The creator can prepare one draft for the campaign's current round, replace its links/screenshots, and submit it once.
 The campaign must be `ACTIVE`, or `CORRECTIONS_REQUESTED` for a later round. Submitting commits the submission in the
-proof service and then asks campaign to accept it (`POST /internal/campaigns/{id}/proof-submitted`: campaign locks itself,
-re-checks the state and round, moves to `PROOF_SUBMITTED` and sets Timer C to five days from the submission; idempotent).
-If campaign cannot be reached the creator gets 503 and sending again replays the call; if campaign refuses, the
-submission goes back to a draft and she gets 409. A proof holds at most 10 links. Screenshots are optional unless the
+proof service together with the event `proof.submission-submitted`; campaign consumes it under its row lock, re-checks the state
+and round, moves to `PROOF_SUBMITTED` and sets Timer C to five days from its acceptance (a few seconds after the submit), then
+answers with `campaign.proof-submission-accepted`. The creator's request waits up to three seconds for that answer, so her page
+normally shows the result at once; if campaign or the broker is slow or down the event simply waits (nothing is lost, no 503,
+sending again is not needed). If campaign refuses (it moved on), the submission goes back to a draft. A proof holds at most 10 links. Screenshots are optional unless the
 brand ticked **Ask for screenshots with the proof** on the campaign form (`campaign.screenshots_required`, V9, frozen with
 the other terms when the campaign is sent); then a final submission needs at least one (FR-F5.1). There may be at most
 five, each at most 5 MiB; the declared content type must match a PNG, JPEG, GIF or WebP signature, and the file must be
@@ -843,7 +857,7 @@ a complete, undamaged image of at most 25 megapixels (see image checks below). S
 - Since P2a these tests run in `services/proof` against a stand-in for campaign (`FakeCampaignConfiguration`), plus
   `ProofSubmissionSagaIT` (success, campaign unreachable then replay, campaign refuses then proof compensates, duplicate
   accept), `RestCampaignFacadeTest`, `InternalProofApiIT`; campaign's side is `InternalCampaignApiIT` and
-  `CampaignFacadeImplTest`, and campaign's client is `RestProofFacadeTest`.
+  `CampaignEventHandlersIT`, and campaign's client is `RestProofFacadeTest`; the saga itself is `ProofSubmissionSagaIT`.
 - Tests: `DeliveryProofControllerTest`, `DeliveryProofServiceImplTest` (including required and optional screenshots),
   `ProofImageValidatorTest` (real images of each type; cut off anywhere, damaged chunks, damaged data with valid
   checksums, broken WebP headers, header-only WebP files, too many pixels, the 25-megapixel edge),
@@ -997,6 +1011,21 @@ Both are under `/api/brand/**` (BRAND only, CSRF on the PUT). Another brand's ca
   status refreshed on an open page).
 
 ## 20. Escrow release and creator payout (UC-F7.2, EEC-45) — simulation built, real payouts blocked
+
+> **Since EEC-95 P2b the release is a saga between campaign and payment** ([EEC-95-money-flow-design.md](EEC-95-money-flow-design.md)
+> S3 to S5; `docs/package-boundaries.md` §2.4). *Campaign decides, payment executes.* The steps below describe how it was built;
+> read them with these changes: `EscrowReleaseService` is gone. **Approval** (in the review's transaction) and **Timer C**
+> (`ProofReviewService.authorizeOverdue`, campaign-local) now authorize the release *on the campaign row* (V15: `release_*`
+> columns, `state_version`), irrevocably, and write the `AuthorizeRelease` command to the outbox; **payment executes it**
+> (`EscrowCommandService`, under its own escrow lock) by creating the same V10 operation with the same 15% snapshot. A
+> **rejection** writes `FreezeEscrow`, and payment freezes. Payment checks with campaign (`CampaignFacade.releaseAuthorization`)
+> right before it dispatches a payout, records every confirmed transfer unconditionally (the old drop of a confirmation when
+> eligibility lapsed is fixed), and tells campaign with `payment.payout-confirmed`, which completes the campaign once. Campaign
+> and payment no longer share a transaction: a release is visible in payment (and the campaign `COMPLETED`) a few seconds
+> after the decision. The recovery of legacy approved reviews is SQL in V15 plus the replay of an approval. The test classes named below
+> as `EscrowReleaseTimerCTest`, `EscrowReleaseServiceImplTest` and `EscrowReleaseServiceImplIT` became
+> `ProofReviewServiceImplTest` (Timer C rules), `EscrowCommandServiceImplTest` and `ReleaseSagaIT`; `EscrowReleaseTimerCIT`
+> and `EscrowFreezingIT` run the same scenarios through the message flow.
 
 The updated sprint boundary and implementation contract are documented in
 [EEC-45-release-payout-design.md](EEC-45-release-payout-design.md). Step 2 adds V10's durable release
@@ -1238,3 +1267,57 @@ reset ending logins, admin MFA with the `mfa` claim, the internal registration A
 the monolith. Its tests build the schema from the monolith's migrations. `backend`: `JwtResourceServerIT`,
 `RestIdentityClientTest`, and the registration ITs, which use a stand-in for identity.
 
+
+## 22. Messaging between campaign, proof and payment (EEC-95 P2b) — built
+
+The money flow no longer runs in one transaction. Each service decides under its own lock, writes what it decided to its own
+`outbox` table in the same transaction, and a relay publishes it to RabbitMQ; each consumer applies a message once, through its
+own `inbox` table. The sagas, the states and the 28 design tests are in
+[EEC-95-money-flow-design.md](EEC-95-money-flow-design.md); the message list and who executes each one is in
+[package-boundaries.md](package-boundaries.md) §2.4. Code: `libs/contracts` (the versioned records, `Exchanges`, `MessageIds`)
+and `libs/platform` (`outbox`, `inbox`, `messaging`).
+
+**Topology** (`MessagingTopology`; declared by each service on its first connection, so nothing is set up by hand):
+
+| Exchange | Type | Carries |
+|---|---|---|
+| `flavors.events` | topic | facts that happened; the routing key is the type, for example `payment.escrow-held` |
+| `flavors.commands` | topic | requests to the one service that executes them: `payment.cmd.authorize-release`, `.freeze-escrow`, `.close-payment-window`, `.refund-escrow`, `.settle-dispute`. The relay sends a type containing `.cmd.` here |
+| `flavors.retry` | direct | parks a message in a TTL queue (`<queue>.retry.5s`, `.30s`, `.2m`) that expires back into its queue: retry with backoff |
+| `flavors.dlx` | direct | where a message ends after `flavors.platform.messaging.max-attempts` (default 10) deliveries: `<queue>.dlq` |
+
+Queues, all quorum and durable: `payment.commands` and `payment.events-in` and `campaign.events-in` (each read by one consumer at
+a time, so a campaign's messages are applied in the order they were written), and `proof.events-in`. A consumer
+(`EventConsumer`) decodes the envelope, sets the correlation id (`x-correlation-id`, the gateway's request id) so the audit rows
+and the messages it writes carry it, runs the handler inside the inbox transaction, and on a failure or a "not yet" parks the
+message in the retry queue and acknowledges the original, so one stuck message never blocks a queue. A command that cannot be
+applied *yet* (a release for an escrow whose hold lags) throws `RetryLaterException`; after the attempts it is in the DLQ and
+the log line `ALERT:` says so.
+
+**Guarantees.** At-least-once delivery from the outbox (a row is marked published only after the broker's confirm, in order,
+under an advisory lock so replicas take turns), exactly-once effect through the inbox (`(consumer, message_id)`), deterministic
+ids for commands (`MessageIds.commandId`, a UUIDv5 of campaign, type and version) so writing the same command twice writes it
+once, and a `state_version` on every command (`campaign.state_version`, `escrow_payment.last_campaign_version`) so payment drops a
+stale one. Nothing is lost while the broker is down: the rows wait in `outbox` (`SELECT count(*) FROM outbox WHERE published_at
+IS NULL`) and drain in order afterwards (design T28, `MessagingIT`).
+
+**Operating it.** RabbitMQ is **required** for payments, proof submission and payouts to complete (without it every decision is
+still recorded and its message waits, but nothing is held, released or completed). Compose and Kubernetes have it
+(`deploy/compose/docker-compose.yml`, `deploy/k8s/base/rabbitmq.yaml`, management UI on 15672); the root `docker-compose.yml`
+has one for `./mvnw spring-boot:run`; Railway needs a RabbitMQ service and the `RABBITMQ_*` variables. Look at the dead-letter
+queues (`rabbitmqctl list_queues name messages | grep dlq`) and at unpublished outbox rows. Tests do not need a broker: the
+monolith's and the proof service's tests carry the outbox rows to the consumers with `InProcessBus`
+(`libs/platform`, `messaging.testing`); `MessagingIT` and `deploy/compose/e2e/money_flow_e2e.py` use the real thing.
+
+**Schema (V15).** `campaign`: `state_version`, `activated_charge_txn_id`, `release_authorized_at`, `release_source`,
+`release_review_id`, `release_submission_id` (the irrevocable authorization), `current_submission_id`, `current_submission_round`,
+`money_outcome`; `escrow_payment.last_campaign_version`; `payment_transaction.activation_outcome` and
+`activation_refused_reason`. No new campaign status. The migration also fills them for existing rows (the one-time recovery the
+design asks for).
+
+**Behaviour that changed on purpose.** The proof submit and the payment, release and freeze steps are eventually consistent: a few
+seconds after a click the other side catches up (the proof request waits up to three seconds for the answer; campaign's status
+trails the escrow by seconds after a payout). A rejection keeps freezing the escrow and leaving the campaign `PROOF_SUBMITTED`: the
+dispute row and `DISPUTED` status of the design belong to EEC-54, so the `FreezeEscrow` command's `disputeId` is null for now.
+A charge that campaign refuses is recorded as received and not held, exactly as before; its automatic return exists for the demo
+gateway only (no refund capability exists for the others, design decision Q2).

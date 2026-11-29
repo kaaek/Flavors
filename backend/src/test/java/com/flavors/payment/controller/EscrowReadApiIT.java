@@ -17,7 +17,7 @@ import com.flavors.payment.entity.PaymentTransaction;
 import com.flavors.payment.repository.EscrowReleaseOperationRepository;
 import com.flavors.payment.repository.PaymentTransactionRepository;
 import com.flavors.payment.service.EscrowPayoutService;
-import com.flavors.payment.service.EscrowReleaseService;
+import com.flavors.platform.messaging.testing.InProcessBus;
 import com.flavors.campaign.service.ProofReviewService;
 import java.time.Instant;
 import java.util.UUID;
@@ -42,7 +42,7 @@ class EscrowReadApiIT {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired ProofReviewService reviews;
-    @Autowired EscrowReleaseService releases;
+    @Autowired InProcessBus bus;
     @Autowired EscrowPayoutService payouts;
     @Autowired EscrowReleaseOperationRepository operations;
     @Autowired PaymentTransactionRepository transactions;
@@ -53,9 +53,11 @@ class EscrowReadApiIT {
     void owningBrandAndCreatorReadTheSameSnapshotAndAccurateProgress(PayoutStatus status) throws Exception {
         Fixture f = fixture();
         reviews.review(f.brand(), f.campaign(), f.submission(), new ProofReviewRequest(ProofReviewDecision.APPROVED, null));
+        bus.drain();
         long id = operations.findByEscrowId(f.escrow()).orElseThrow().getId();
         if (status == PayoutStatus.CONFIRMED) {
             assertThat(payouts.processOperation(id)).isTrue();
+            bus.drain();
         } else if (status != PayoutStatus.AUTHORIZED) {
             tx.executeWithoutResult(s -> {
                 var op = operations.findById(id).orElseThrow();
@@ -104,7 +106,8 @@ class EscrowReadApiIT {
     void timerCAuthorizationAndFrozenRejectionAreVisibleWithoutAPayoutClaim() throws Exception {
         Fixture timer = fixture();
         jdbc.update("UPDATE campaign SET proof_review_deadline = now() - interval '1 second' WHERE id = ?", timer.campaign());
-        assertThat(releases.authorizeOverdue(timer.campaign())).isTrue();
+        assertThat(reviews.authorizeOverdue(timer.campaign())).isTrue();
+        bus.drain();
         mvc.perform(get(path(timer, Role.CREATOR)).with(user(principal(timer, Role.CREATOR))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.authorizationSource").value("TIMER_C"))
                 .andExpect(jsonPath("$.payoutStatus").value("AUTHORIZED"))
@@ -112,6 +115,7 @@ class EscrowReadApiIT {
         Fixture rejected = fixture();
         reviews.review(rejected.brand(), rejected.campaign(), rejected.submission(),
                 new ProofReviewRequest(ProofReviewDecision.REJECTED, "Missing"));
+        bus.drain();
         mvc.perform(get(path(rejected, Role.CREATOR)).with(user(principal(rejected, Role.CREATOR))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("FROZEN"))
                 .andExpect(jsonPath("$.payoutStatus").isEmpty());
@@ -150,6 +154,9 @@ class EscrowReadApiIT {
                 + "VALUES (?, 20003, 'collection', 'HELD', now()) RETURNING id", Long.class, campaign);
         long submission = jdbc.queryForObject("INSERT INTO proof_submission (campaign_id, round, status, submitted_at) "
                 + "VALUES (?, 1, 'SUBMITTED', now()) RETURNING id", Long.class, campaign);
+        // The proof campaign accepted (saga S2): what Timer C is decided on.
+        jdbc.update("UPDATE campaign SET current_submission_id = ?, current_submission_round = 1 WHERE id = ?",
+                submission, campaign);
         return new Fixture(brand, creator, campaign, escrow, submission);
     }
     private long userId(String role) {

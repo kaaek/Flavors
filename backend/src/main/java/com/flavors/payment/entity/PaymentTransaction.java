@@ -44,6 +44,13 @@ public class PaymentTransaction {
     @Column(length = 200)
     private String idempotencyKey;
 
+    /** Campaign's answer to "this charge was paid" (V15): {@code ACTIVATED} or {@code REFUSED}; null until asked. */
+    @Column(length = 20)
+    private String activationOutcome;
+
+    @Column(length = 40)
+    private String activationRefusedReason;
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -83,6 +90,23 @@ public class PaymentTransaction {
             throw new IllegalStateException("Invalid or conflicting payout reference.");
         }
         providerRef = reference;
+    }
+
+    /** Written once, never re-asked: campaign's decision about this paid charge (money-flow design S1). */
+    public void recordActivation(boolean activated, String refusedReason) {
+        if (activationOutcome != null) {
+            throw new IllegalStateException("The activation of charge " + id + " was already recorded.");
+        }
+        activationOutcome = activated ? "ACTIVATED" : "REFUSED";
+        activationRefusedReason = activated ? null : refusedReason;
+    }
+
+    public String getActivationOutcome() {
+        return activationOutcome;
+    }
+
+    public String getActivationRefusedReason() {
+        return activationRefusedReason;
     }
 
     public Long getId() {

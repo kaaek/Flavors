@@ -2,3 +2,4 @@ com.flavors.platform.config.PlatformAutoConfiguration
 com.flavors.platform.security.PlatformSecurityConfiguration
 com.flavors.platform.outbox.OutboxAutoConfiguration
 com.flavors.platform.revocation.RevocationAutoConfiguration
+com.flavors.platform.messaging.MessagingAutoConfiguration

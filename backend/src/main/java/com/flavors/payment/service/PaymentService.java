@@ -7,8 +7,9 @@ import java.time.Duration;
 import java.util.Optional;
 
 /**
- * Paying for a campaign and holding the money in escrow (UC-F7.1). The campaign is only ever changed under its
- * row lock, the same lock the creator's answers take (EEC-43), so a payment and Timer B cannot both win.
+ * Paying for a campaign and holding the money in escrow (UC-F7.1). Payment never changes the campaign: it asks campaign
+ * to activate and campaign decides under its own row lock, the lock the creator's answers and Timer B take (EEC-43), so a
+ * payment and Timer B cannot both win (EEC-95 P2b, saga S1).
  */
 public interface PaymentService {
 
@@ -23,11 +24,18 @@ public interface PaymentService {
     PaymentStartResponse startPayment(long brandId, long campaignId, String idempotencyKey);
 
     /**
-     * Asks the provider for the payment's status and applies it: a paid payment is held and the campaign goes
-     * ACTIVE, a failed one is recorded and the campaign stays AWAITING_PAYMENT. Calling it again changes nothing
-     * (EX-F7.1.3). Empty when no payment has this reference.
+     * Asks the provider for the payment's status and applies it: a paid payment is offered to campaign, which decides;
+     * when it activates, the payment is held, otherwise it is recorded as received but not held. A failed one is recorded
+     * and the campaign stays AWAITING_PAYMENT. Calling it again changes nothing (EX-F7.1.3). Empty when no payment has
+     * this reference.
      */
     Optional<PaymentResult> reconcile(String reference);
+
+    /**
+     * Repairs a hold that did not commit: campaign activated for this charge (the {@code campaign.activated} event), but
+     * payment has not recorded it. Idempotent.
+     */
+    void repairActivatedCharge(long chargeTransactionId);
 
     /** The reconciliation sweep: re-checks payments that are still PENDING and older than {@code olderThan}. */
     int reconcileOpenPayments(Duration olderThan);
