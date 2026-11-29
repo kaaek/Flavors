@@ -1321,3 +1321,34 @@ trails the escrow by seconds after a payout). A rejection keeps freezing the esc
 dispute row and `DISPUTED` status of the design belong to EEC-54, so the `FreezeEscrow` command's `disputeId` is null for now.
 A charge that campaign refuses is recorded as received and not held, exactly as before; its automatic return exists for the demo
 gateway only (no refund capability exists for the others, design decision Q2).
+
+## Creator service (EEC-101)
+
+`services/creator` owns creator registration and status, admin creator review, creator discovery and
+portfolios, social accounts, and both storefront endpoints. It writes `creator_profile`, `social_account`,
+`social_post_metric` and `portfolio_feature` in the shared PostgreSQL database. Backend Flyway continues to
+manage the schema and creator's runtime Flyway is disabled. Backend campaign code retains read-only profile
+and account mappings for creator display, approval checks, and connected-account eligibility.
+
+### Temporary shared-database reads
+
+| Source tables | Caller | Read and purpose |
+| --- | --- | --- |
+| `app_user` | `RegistrationActivation` | `IdentityRegistrationReadRepository.statusOf` checks whether identity activated the user after two unsuccessful activation responses. User creation, activation and pending-user deletion use identity's internal API. |
+| `app_user` | `CreatorReviewServiceImpl` | `IdentityReviewReadRepository.findEmail` looks up the email shown with creator-review details. |
+| `app_user`, `saved_creator` | `CreatorSearchServiceImpl.search` | `CreatorSearchRepository.search` filters for active accounts and checks the requesting brand's saved flag. Both joins also apply to pagination totals. |
+| `app_user` | `CreatorSearchServiceImpl.facets` | `CreatorSearchRepository.facets` filters for active accounts before selecting distinct, ordered categories and locations. |
+| `campaign` | `PortfolioServiceImpl.featureCampaign` | `PortfolioReadRepository.findCompletedCampaign` checks that the completed campaign belongs to the creator and reads its name. |
+| `campaign` | `PortfolioServiceImpl` portfolio reads and updates | `PortfolioReadRepository.completedCampaignsForCreator` lists eligible completed campaigns in descending ID order. |
+| `campaign` | `PortfolioViewServiceImpl` | `PortfolioReadRepository.completedCampaignsById` loads completed featured campaigns with agreed prices in descending ID order. |
+| `redemption` | `PortfolioViewServiceImpl` | `PortfolioReadRepository.totalsByCampaign` groups redemption counts, pre-discount bill totals, and discount totals by featured campaign for verified results and ROI. |
+| `review`, `campaign` | `PortfolioViewServiceImpl` | `PortfolioReadRepository.reviewsForCreator` returns reviews of the creator's campaigns newest first, including reviews of unfeatured campaigns. |
+| `app_user` | `StorefrontService` | `IdentityRegistrationReadRepository.statusOf` checks the account is active before serving a storefront. |
+| `offer`, `campaign` | `StorefrontService` | `StorefrontReadRepository.findPublicCandidates` selects unexpired offers on the creator's active campaigns in descending offer ID order. |
+| `redemption` | `StorefrontService` | `StorefrontReadRepository.countRedemptions` counts uses of a capped offer to exclude exhausted offers. |
+| `campaign` | `StorefrontService` | `StorefrontReadRepository.campaignBrandId` resolves the surviving offer's brand. A missing campaign still yields the storefront 404. |
+| `branch`, `offer_branch` | `StorefrontService` | `StorefrontReadRepository.offerBranches` selects the campaign brand's branches in ascending ID order, honoring the all-branches or selected-branches rule. |
+| `brand` | `StorefrontService` | `StorefrontReadRepository.brandName` looks up the business name, with the existing `Restaurant` fallback. |
+
+Backend's development OpenAPI document lists backend endpoints only after extraction. Creator currently
+provides neither its own OpenAPI document nor an aggregated document.

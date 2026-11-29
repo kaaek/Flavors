@@ -89,10 +89,6 @@ flavors:
       # Hear identity's "logins revoked" events (needs RabbitMQ). Off, a suspended user or a reset password
       # is only refused when the access token expires (5 minutes).
       enabled: ${FLAVORS_REVOCATION_ENABLED:false}
-  identity:
-    # Registration calls identity's internal API (never routed by the gateway) to create and activate accounts.
-    base-url: ${FLAVORS_IDENTITY_URL:http://identity:8080}
-    internal-key: ${FLAVORS_INTERNAL_KEY:}
   internal:
     # Shared key of the internal service-to-service APIs (/internal/**, never routed by the gateway). Campaign's own
     # internal API is guarded by it (the proof service calls it); empty means that API answers 503, never open.

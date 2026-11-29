@@ -1,12 +1,14 @@
 package com.flavors.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.flavors.TestcontainersConfiguration;
+import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -29,8 +31,10 @@ class SecurityIT {
     MockMvc mvc;
 
     @Test
-    void oldAdminSessionWithoutMfaAuthorityCannotReadAdminApis() throws Exception {
-        mvc.perform(get("/api/admin/creators").with(user("old-admin").roles("ADMIN")))
+    void oldAdminSessionWithoutMfaAuthorityCannotUseAdminApis() throws Exception {
+        mvc.perform(post("/api/admin/payouts/1/review-evidence")
+                        .with(user("old-admin").roles("ADMIN"))
+                        .cookie(new Cookie("XSRF-TOKEN", "token")).header("X-XSRF-TOKEN", "token"))
                 .andExpect(status().isForbidden());
     }
 

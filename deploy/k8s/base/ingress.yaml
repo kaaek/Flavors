@@ -111,7 +111,11 @@ spec:
             pathType: ImplementationSpecific
             backend:
               service: { name: creator, port: { number: 8080 } }
-          - path: /api/public/storefront(/|$)
+          - path: /api/public/storefronts/[^/]+$
+            pathType: ImplementationSpecific
+            backend:
+              service: { name: creator, port: { number: 8080 } }
+          - path: /api/creator/storefront$
             pathType: ImplementationSpecific
             backend:
               service: { name: creator, port: { number: 8080 } }
@@ -131,7 +135,20 @@ spec:
             pathType: ImplementationSpecific
             backend:
               service: { name: notification, port: { number: 8080 } }
-          - path: /(api|actuator|v3|swagger-ui)(/|$)
+          # Keep these separate so their regex lengths do not outrank service routes.
+          - path: /api(/|$)
+            pathType: ImplementationSpecific
+            backend:
+              service: { name: backend, port: { number: 8080 } }
+          - path: /actuator(/|$)
+            pathType: ImplementationSpecific
+            backend:
+              service: { name: backend, port: { number: 8080 } }
+          - path: /v3(/|$)
+            pathType: ImplementationSpecific
+            backend:
+              service: { name: backend, port: { number: 8080 } }
+          - path: /swagger-ui(/|$)
             pathType: ImplementationSpecific
             backend:
               service: { name: backend, port: { number: 8080 } }

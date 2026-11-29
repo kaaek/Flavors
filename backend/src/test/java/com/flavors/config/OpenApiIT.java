@@ -3,6 +3,7 @@ package com.flavors.config;
 import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.flavors.TestcontainersConfiguration;
@@ -27,7 +28,8 @@ class OpenApiIT {
         mvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("Flavors API")))
-                .andExpect(content().string(containsString("/api/creator/portfolio")));
+                .andExpect(jsonPath("$.paths['/api/brand/campaigns']").exists())
+                .andExpect(jsonPath("$.paths['/api/creator/portfolio']").doesNotExist());
     }
 
     @Test
