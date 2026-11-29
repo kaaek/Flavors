@@ -1534,3 +1534,24 @@ as the rest of the authorization); the new tables `escrow_refund_operation` (two
 **Frontend.** The brand's and the creator's campaign pages show the dispute (why, deadlines, both sides' evidence, an evidence
 form while the three days last, and the decision once made). The admin has "Disputes" in the top bar: the list, and a review page
 with the terms, the proof, the evidence, the share input with a live preview and a two-step confirmation (the decision is final).
+
+## 25. Admin payment monitoring (UC-F23.1, EEC-58)
+
+The Payments navigation item opens a read-only view for admins who have completed MFA. It includes one row per
+escrow-backed campaign and includes campaigns currently awaiting payment even when no attempt has been recorded.
+It shows charge failures, incomplete attempts, the recorded escrow amount, and the expected campaign amount when no
+escrow exists. An unpaid campaign in `AWAITING_PAYMENT` still shows "Awaiting payment" after a failed attempt, with
+the charge failure shown separately. Campaign decisions and confirmed money outcomes appear alongside the escrow and operation states,
+so an open dispute, an approved but unfinished settlement, and a completed split stay distinguishable. Confirmed
+creator payouts and refunds are shown separately from the original escrow and the authorized amounts.
+
+| Route | Result |
+|---|---|
+| `GET /api/admin/payments?page=0&size=20&status=REFUND_PENDING` | A page of campaign rows, sorted by descending campaign ID. The status filter is optional. |
+| `GET /api/admin/payments/{campaignId}?page=0&size=20` | The current row and a transaction page sorted by descending transaction ID, including failed attempts. A campaign outside the list's scope returns 404. |
+
+Both pages use zero-based indices, cap size at 100, and return `content`, `page`, `size`, `totalElements` and `totalPages`.
+The browser refreshes the selected list page, filter and open history page every 30 seconds. See
+[package boundaries](package-boundaries.md#paymentapipaymentmonitoring-eec-58) for the composition and filtering design.
+On the merged EEC-55 flow a cancellation can request a refund before payment has an operation to display. Until the
+cancellation refund handler lands, this remains visible as a request with no recorded operation.

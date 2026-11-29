@@ -7,6 +7,8 @@ import com.flavors.TestcontainersConfiguration;
 import com.flavors.campaign.dto.CancelCampaignResponse;
 import com.flavors.campaign.dto.CancellationOptionsResponse;
 import com.flavors.campaign.dto.PostingExtensionResponse;
+import com.flavors.campaign.entity.Campaign.MoneyOutcome;
+import com.flavors.campaign.service.AdminPaymentMonitoringService;
 import com.flavors.campaign.service.CampaignCancellationService;
 import com.flavors.campaign.service.CampaignCancellationService.Side;
 import com.flavors.exception.CampaignCancellationException;
@@ -48,6 +50,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 class CampaignCancellationServiceIT {
 
     @Autowired CampaignCancellationService cancellations;
+    @Autowired AdminPaymentMonitoringService monitoring;
     @Autowired JdbcTemplate jdbc;
     @Autowired TransactionTemplate tx;
     @Autowired OutboxWriter outbox;
@@ -154,10 +157,18 @@ class CampaignCancellationServiceIT {
         assertThat(notifications("CAMPAIGN_CANCELLED", f)).isEqualTo(2);
         // The refund has not been confirmed yet: the outcome is not final.
         assertThat(moneyOutcome(f)).isNull();
+        var pendingPayment = monitoring.get(f.campaign(), 0, 20).payment();
+        assertThat(pendingPayment.paymentStatus()).isEqualTo(AdminPaymentMonitoringService.Status.REFUND_PENDING);
+        assertThat(pendingPayment.moneyOutcome()).isNull();
+        assertThat(pendingPayment.escrow().refunds().authorizedCount()).isZero();
 
         // Payment refunds and confirms (stood in for): campaign records how the money ended, once.
         assertThat(payment.refund(f.campaign(), f.escrow())).isEqualTo(1);
         assertThat(moneyOutcome(f)).isEqualTo("REFUNDED");
+        var confirmedPayment = monitoring.get(f.campaign(), 0, 20).payment();
+        assertThat(confirmedPayment.moneyOutcome()).isEqualTo(MoneyOutcome.REFUNDED);
+        assertThat(confirmedPayment.paymentStatus()).isEqualTo(AdminPaymentMonitoringService.Status.REFUNDED);
+        assertThat(confirmedPayment.refundPending()).isFalse();
         assertThat(status(f)).isEqualTo("CANCELLED");
         assertThat(audits("CAMPAIGN_REFUND_CONFIRMED", f)).isEqualTo(1);
         assertThat(notifications("ESCROW_REFUNDED", f)).isEqualTo(2);
