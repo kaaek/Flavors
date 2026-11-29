@@ -378,15 +378,28 @@ services:
     profiles: ["payment", "services"]
     image: flavors/payment:dev
     build:
-      context: ../../services/payment      # does not exist yet (Phase 1)
+      context: ../..
+      dockerfile: services/payment/Dockerfile
     depends_on:
-      payment-db: { condition: service_healthy }
+      monolith-db: { condition: service_healthy }
+      backend: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
     environment:
       <<: *service-env
-      SPRING_DATASOURCE_URL: jdbc:postgresql://payment-db:5432/payment
-      SPRING_DATASOURCE_USERNAME: payment
-      SPRING_DATASOURCE_PASSWORD: payment-dev-pw
+      PGHOST: monolith-db
+      PGPORT: "5432"
+      PGDATABASE: monolith
+      PGUSER: monolith
+      PGPASSWORD: monolith-dev-pw
+      FLAVORS_CAMPAIGN_URL: http://backend:8080
+      FLAVORS_INTERNAL_KEY: dev-internal-key
+      FLAVORS_PAYOUT_MODE: ${FLAVORS_PAYOUT_MODE:-disabled}
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health/readiness HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
 
   offer:
     <<: *service-defaults
