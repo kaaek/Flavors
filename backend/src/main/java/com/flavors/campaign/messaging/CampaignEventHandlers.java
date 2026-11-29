@@ -137,39 +137,24 @@ public class CampaignEventHandlers {
     }
 
     /**
-     * Saga S6 (EEC-55). Payment returned the held escrow to the brand after a cancellation: the campaign is already
-     * {@code CANCELLED}; this records how the money ended ({@code money_outcome = REFUNDED}), once, and tells both sides.
-     * Anything it cannot apply is parked (fails, is retried, ends in the dead-letter queue with an alert), never ignored:
-     * the money has moved.
-     *
-     * <p>The other refund reason, {@code REMOVED_BY_ADMIN}, belongs to the admin-removal story (EEC-57): it adds its case
-     * to this switch when it lands. Until then such an event is parked.
+     * Sagas S6 and S7. Records the confirmed refund after cancellation or admin removal and notifies both parties.
+     * Invalid confirmations are retried and dead-lettered for investigation because the money has already moved.
      */
     public void onEscrowRefunded(EventEnvelope<PaymentEscrowRefundedV1> event) {
         PaymentEscrowRefundedV1 refunded = event.payload();
         Campaign campaign = campaigns.findByIdForUpdate(refunded.campaignId()).orElseThrow(() ->
                 new IllegalStateException("Refund confirmed for unknown campaign " + refunded.campaignId()));
-        switch (refunded.reason()) {
-            case "CANCELLED_BEFORE_WORK", "NO_PROOF_BY_DEADLINE" -> confirmCancellationRefund(campaign, refunded);
+        CampaignStatus expectedStatus = switch (refunded.reason()) {
+            case "CANCELLED_BEFORE_WORK", "NO_PROOF_BY_DEADLINE" -> CampaignStatus.CANCELLED;
+            case "REMOVED_BY_ADMIN" -> CampaignStatus.REMOVED;
             default -> throw new IllegalStateException("A refund of reason " + refunded.reason() + " (escrow "
                     + refunded.escrowId() + ") has no handler for campaign " + campaign.getId()
                     + ". The money has moved; this needs a person.");
-        }
-    }
-
-    private void confirmCancellationRefund(Campaign campaign, PaymentEscrowRefundedV1 refunded) {
-        if (campaign.getMoneyOutcome() == Campaign.MoneyOutcome.REFUNDED && campaign.getStatus() == CampaignStatus.CANCELLED) {
-            return; // the same fact again: nothing changes
-        }
-        if (campaign.getStatus() != CampaignStatus.CANCELLED || campaign.getMoneyOutcome() != null
-                || campaign.getAgreedPriceCents() == null || campaign.getAgreedPriceCents() != refunded.refundedCents()) {
-            throw new IllegalStateException("A refund of " + refunded.refundedCents() + " cents (reason "
-                    + refunded.reason() + ", escrow " + refunded.escrowId() + ") cannot be applied to campaign "
-                    + campaign.getId() + " in state " + campaign.getStatus() + " with money outcome "
-                    + campaign.getMoneyOutcome() + ". The money has moved; this needs a person.");
-        }
+        };
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
-        campaign.confirmCancellationRefund(now);
+        if (!campaign.confirmEscrowRefund(expectedStatus, refunded.refundedCents(), now)) {
+            return;
+        }
         audit.record("CAMPAIGN_REFUND_CONFIRMED", "campaign", campaign.getId(), Map.of(
                 "escrowId", refunded.escrowId(), "refundedCents", refunded.refundedCents(),
                 "reason", refunded.reason(), "refundedAt", refunded.refundedAt().toString()));

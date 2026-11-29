@@ -1,21 +1,28 @@
 package com.flavors.payment.service.impl;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 import com.flavors.TestcontainersConfiguration;
 import com.flavors.campaign.service.AdminCampaignService;
 import com.flavors.contracts.commands.v1.RefundEscrowV1;
 import com.flavors.contracts.events.v1.PaymentEscrowRefundedV1;
+import com.flavors.dto.OfferRequest;
+import com.flavors.dto.StorefrontResponse.LiveOffer;
+import com.flavors.enums.OfferState;
 import com.flavors.platform.messaging.testing.InProcessBus;
-
+import com.flavors.platform.outbox.OutboxWriter;
+import com.flavors.service.OfferService;
+import com.flavors.service.impl.StorefrontService;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
-
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
-
-import static org.assertj.core.api.Assertions.assertThat;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(properties = "flavors.whish.mode=demo")
@@ -30,6 +37,18 @@ class AdminRemovalRefundSagaIT {
     @Autowired
     InProcessBus bus;
 
+    @Autowired
+    OfferService offers;
+
+    @Autowired
+    StorefrontService storefronts;
+
+    @Autowired
+    OutboxWriter outbox;
+
+    @Autowired
+    TransactionTemplate tx;
+
     @BeforeEach
     void settle() {
         bus.reset();
@@ -37,11 +56,11 @@ class AdminRemovalRefundSagaIT {
     }
 
     @Test
-    void adminRemovalRefundsEscrowAndConfirmsCampaignOutcome() {
-
+    void adminRemovalRefundsEscrowConfirmsCampaignOutcomeAndEndsTheLiveOffer() {
         long brand = user("BRAND");
         long creator = user("CREATOR");
         long admin = user("ADMIN");
+        String storefrontSlug = "removal-" + creator;
 
         jdbc.update("""
                 INSERT INTO brand
@@ -52,19 +71,26 @@ class AdminRemovalRefundSagaIT {
         jdbc.update("""
                 INSERT INTO creator_profile
                     (user_id, display_name, food_category,
-                     location, price_min_cents, price_max_cents)
-                VALUES (?, 'Creator', 'Food', 'Beirut', 0, 0)
-                """, creator);
+                     location, price_min_cents, price_max_cents, verification_status, storefront_slug)
+                VALUES (?, 'Creator', 'Food', 'Beirut', 0, 0, 'APPROVED', ?)
+                """, creator, storefrontSlug);
 
         long campaign = jdbc.queryForObject("""
                 INSERT INTO campaign
                     (brand_id, creator_id, name, status,
                      price_offered_cents, agreed_price_cents,
                      start_date, last_posting_date)
-                VALUES (?, ?, 'Removal refund', 'ACTIVE',
+                VALUES (?, ?, 'Removal refund', 'AWAITING_PAYMENT',
                         20000, 20000, current_date, current_date)
                 RETURNING id
                 """, Long.class, brand, creator);
+
+        long offer = offers.save(brand, campaign, new OfferRequest(
+                20, LocalDate.now().plusDays(7), null, null, null, true, null, null, null, null)).id();
+        jdbc.update("UPDATE campaign SET status = 'ACTIVE' WHERE id = ?", campaign);
+        assertThat(offers.get(brand, campaign).orElseThrow().state()).isEqualTo(OfferState.LIVE);
+        assertThat(storefronts.publicStorefront(storefrontSlug).offers()).extracting(LiveOffer::id)
+                .containsExactly(offer);
 
         long escrow = jdbc.queryForObject("""
                 INSERT INTO escrow_payment
@@ -113,6 +139,9 @@ class AdminRemovalRefundSagaIT {
         assertThat(escrowStatus(escrow))
                 .isEqualTo("REFUNDED");
 
+        assertThat(offers.get(brand, campaign).orElseThrow().state()).isEqualTo(OfferState.ENDED);
+        assertThat(storefronts.publicStorefront(storefrontSlug).offers()).isEmpty();
+
         assertThat(jdbc.queryForObject("""
                 SELECT refunded_cents
                 FROM escrow_payment
@@ -154,7 +183,9 @@ class AdminRemovalRefundSagaIT {
                 """, Integer.class, campaign))
                 .isEqualTo(1);
 
-        // Redeliver the refund command and confirmation.
+        assertRefundNotifications(campaign, brand, creator);
+
+        // Redeliver the refund command and confirmation, then replay the fact with a fresh message ID.
         bus.redeliver(messageId(
                 campaign, RefundEscrowV1.TYPE));
 
@@ -171,6 +202,11 @@ class AdminRemovalRefundSagaIT {
                 campaign, PaymentEscrowRefundedV1.TYPE))
                 .isEqualTo(1);
 
+        tx.executeWithoutResult(status -> outbox.write(PaymentEscrowRefundedV1.TYPE, PaymentEscrowRefundedV1.VERSION,
+                "escrow_payment", Long.toString(escrow), null,
+                new PaymentEscrowRefundedV1(campaign, escrow, 20_000L, "REMOVED_BY_ADMIN", Instant.now())));
+        bus.drain();
+
         assertThat(jdbc.queryForObject("""
                 SELECT count(*)
                 FROM audit_log
@@ -180,7 +216,14 @@ class AdminRemovalRefundSagaIT {
                 """, Integer.class, campaign))
                 .isEqualTo(1);
 
+        assertRefundNotifications(campaign, brand, creator);
         assertThat(bus.deadLetters()).isEmpty();
+        assertThat(bus.parked()).isEmpty();
+    }
+
+    private void assertRefundNotifications(long campaign, long brand, long creator) {
+        assertThat(jdbc.queryForList("SELECT user_id FROM notification WHERE campaign_id = ? "
+                + "AND type = 'ESCROW_REFUNDED'", Long.class, campaign)).containsExactlyInAnyOrder(brand, creator);
     }
 
     private String campaignStatus(long campaign) {
@@ -228,8 +271,8 @@ class AdminRemovalRefundSagaIT {
     private long user(String role) {
         return jdbc.queryForObject("""
                 INSERT INTO app_user
-                    (email, password_hash, role)
-                VALUES (?, 'x', ?)
+                    (email, password_hash, role, status)
+                VALUES (?, 'x', ?, 'ACTIVE')
                 RETURNING id
                 """, Long.class,
                 UUID.randomUUID() + "@example.com",

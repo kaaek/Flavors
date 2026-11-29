@@ -11,7 +11,6 @@ import com.flavors.contracts.commands.v1.SettleDisputeV1;
 import com.flavors.contracts.events.v1.CampaignActivatedV1;
 import com.flavors.platform.outbox.OutboxWriter;
 import java.time.Instant;
-import com.flavors.contracts.commands.v1.RefundEscrowV1;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 
@@ -86,6 +85,12 @@ public class CampaignOutbox {
                 campaign.getAgreedPriceCents(), cancellationId, campaign.getStateVersion()));
     }
 
+    /** Saga S7: return the full escrow after admin removal of a funded campaign. */
+    public void refundRemovedCampaign(Campaign campaign) {
+        write(campaign, RefundEscrowV1.TYPE, RefundEscrowV1.VERSION, new RefundEscrowV1(campaign.getId(),
+                "REMOVED_BY_ADMIN", campaign.getAgreedPriceCents(), null, campaign.getStateVersion()));
+    }
+
     /** Saga S1: this charge activated the campaign. Payment uses it to repair a hold that did not commit. */
     public void activated(Campaign campaign, long chargeTransactionId, Instant now) {
         outbox.write(CampaignActivatedV1.TYPE, CampaignActivatedV1.VERSION, "campaign", String.valueOf(campaign.getId()),
@@ -99,18 +104,4 @@ public class CampaignOutbox {
                 payload);
     }
 
-    public void refundRemovedCampaign(Campaign campaign) {
-        write(
-            campaign,
-            RefundEscrowV1.TYPE,
-            RefundEscrowV1.VERSION,
-            new RefundEscrowV1(
-                campaign.getId(),
-                "REMOVED_BY_ADMIN",
-                campaign.getAgreedPriceCents(),
-                null,
-                campaign.getStateVersion()
-            )
-        );
-    }
 }

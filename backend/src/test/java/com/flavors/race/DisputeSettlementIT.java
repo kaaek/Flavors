@@ -9,10 +9,14 @@ import com.flavors.campaign.dto.DisputeEvidenceRequest;
 import com.flavors.campaign.dto.DisputeResponse;
 import com.flavors.campaign.dto.ProofReviewRequest;
 import com.flavors.campaign.enums.ProofReviewDecision;
+import com.flavors.campaign.service.AdminCampaignService;
 import com.flavors.campaign.service.CampaignCancellationService;
 import com.flavors.campaign.service.CampaignCancellationService.Side;
 import com.flavors.campaign.service.DisputeService;
 import com.flavors.campaign.service.ProofReviewService;
+import com.flavors.contracts.commands.v1.RefundEscrowV1;
+import com.flavors.contracts.events.v1.PaymentCommandRejectedV1;
+import com.flavors.contracts.events.v1.PaymentEscrowRefundedV1;
 import com.flavors.exception.CampaignCancellationException;
 import com.flavors.exception.DisputeConflictException;
 import com.flavors.exception.DisputeNotFoundException;
@@ -20,9 +24,11 @@ import com.flavors.exception.ValidationFailedException;
 import com.flavors.payment.service.EscrowPayoutService;
 import com.flavors.payment.service.EscrowSettlementService;
 import com.flavors.platform.messaging.testing.InProcessBus;
+import com.flavors.platform.outbox.OutboxWriter;
 import com.flavors.proof.TestProofSubmitter;
 import com.flavors.support.LockChoreography;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -32,12 +38,16 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
  * UC-F8.1 / EEC-54 end to end, saga S5 (a dispute opens and the payment freezes) and S8 (the admin decides, payment pays
@@ -57,12 +67,14 @@ class DisputeSettlementIT {
     private static final long ESCROW_CENTS = 20_000;
 
     @Autowired ProofReviewService reviews;
+    @Autowired AdminCampaignService adminCampaigns;
     @Autowired DisputeService disputes;
     @Autowired CampaignCancellationService cancellations;
     @Autowired EscrowPayoutService payouts;
     @Autowired EscrowSettlementService settlements;
     @Autowired TestProofSubmitter proofs;
     @Autowired InProcessBus bus;
+    @Autowired OutboxWriter outbox;
     @Autowired JdbcTemplate jdbc;
     @Autowired TransactionTemplate tx;
 
@@ -198,6 +210,93 @@ class DisputeSettlementIT {
                 .isInstanceOf(CampaignCancellationException.class).hasMessageContaining("already in the dispute process");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM dispute WHERE campaign_id = ?", Integer.class, f.campaign()))
                 .isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"OPEN", "DECIDED"})
+    void adminRemovalRefusesADisputeAwaitingSettlement(String disputeStatus) {
+        Fixture f = rejectedCampaign();
+        long dispute = disputeOf(f);
+        bus.drain();
+        if (disputeStatus.equals("DECIDED")) {
+            disputes.decide(f.admin(), dispute, 60);
+            bus.drain();
+        }
+
+        Map<String, Object> before = disputeRow(dispute);
+        assertThat(before).containsEntry("status", disputeStatus).containsEntry("settled_at", null);
+        List<Map<String, Object>> settlement = settlementRows(f);
+        assertThat(settlement).hasSize(disputeStatus.equals("DECIDED") ? 1 : 0)
+                .allSatisfy(row -> assertThat(row).containsEntry("settled_at", null));
+        List<Map<String, Object>> releases = jdbc.queryForList(
+                "SELECT * FROM escrow_release_operation WHERE escrow_id = ?", f.escrow());
+        List<Map<String, Object>> refunds = refundRows(f);
+        assertThat(escrowStatus(f)).isEqualTo("FROZEN");
+        assertThat(commands(RefundEscrowV1.TYPE, f)).isZero();
+
+        assertThatThrownBy(() -> adminCampaigns.remove(f.campaign(), f.admin(), "Rules violation"))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        failure -> assertThat(failure.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+        bus.drain();
+
+        assertThat(campaignStatus(f)).isEqualTo("DISPUTED");
+        assertThat(commands(RefundEscrowV1.TYPE, f)).isZero();
+        assertThat(disputeRow(dispute)).isEqualTo(before);
+        assertThat(escrowStatus(f)).isEqualTo("FROZEN");
+        assertThat(settlementRows(f)).isEqualTo(settlement);
+        assertThat(jdbc.queryForList("SELECT * FROM escrow_release_operation WHERE escrow_id = ?", f.escrow()))
+                .isEqualTo(releases);
+        assertThat(refundRows(f)).isEqualTo(refunds);
+        assertThat(bus.deadLetters()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aGeneralRefundCannotTakeTheFrozenBalance(boolean settlementAuthorized) {
+        Fixture f = rejectedCampaign();
+        long dispute = disputeOf(f);
+        bus.drain();
+        if (settlementAuthorized) {
+            // A zero-percent decision reserves the whole balance without creating a release operation.
+            disputes.decide(f.admin(), dispute, 0);
+            bus.drain();
+        }
+        assertThat(escrowStatus(f)).isEqualTo("FROZEN");
+        List<Map<String, Object>> settlement = settlementRows(f);
+        List<Map<String, Object>> refunds = refundRows(f);
+        assertThat(settlement).hasSize(settlementAuthorized ? 1 : 0);
+        assertThat(refunds).hasSize(settlementAuthorized ? 1 : 0)
+                .allSatisfy(row -> assertThat(row).containsEntry("status", "AUTHORIZED"));
+        long version = jdbc.queryForObject("SELECT last_campaign_version FROM escrow_payment WHERE id = ?",
+                Long.class, f.escrow());
+
+        tx.executeWithoutResult(s -> outbox.write(RefundEscrowV1.TYPE, RefundEscrowV1.VERSION,
+                "campaign", Long.toString(f.campaign()), version + 1,
+                new RefundEscrowV1(f.campaign(), "REMOVED_BY_ADMIN", ESCROW_CENTS, null, version + 1)));
+        bus.drain();
+
+        assertThat(jdbc.queryForList("SELECT payload->>'reason' FROM outbox WHERE type = ? AND aggregate_id = ?",
+                String.class, PaymentCommandRejectedV1.TYPE, Long.toString(f.campaign())))
+                .containsExactly("ESCROW_RESERVED_FOR_DISPUTE");
+        assertThat(jdbc.queryForMap("SELECT status, refunded_cents, last_campaign_version FROM escrow_payment "
+                + "WHERE id = ?", f.escrow())).containsEntry("status", "FROZEN").containsEntry("refunded_cents", 0L)
+                .containsEntry("last_campaign_version", version);
+        assertThat(commands(PaymentEscrowRefundedV1.TYPE, f)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM payment_transaction WHERE escrow_id = ? AND type = 'REFUND'",
+                Integer.class, f.escrow())).isZero();
+        assertThat(settlementRows(f)).isEqualTo(settlement);
+        assertThat(refundRows(f)).isEqualTo(refunds);
+
+        if (!settlementAuthorized) {
+            disputes.decide(f.admin(), dispute, 0);
+            bus.drain();
+        }
+        assertThat(refund(f)).isTrue();
+        bus.drain();
+        assertThat(escrowStatus(f)).isEqualTo("REFUNDED");
+        assertThat(campaignStatus(f)).isEqualTo("COMPLETED");
+        assertThat(bus.deadLetters()).isEmpty();
+        assertThat(bus.parked()).isEmpty();
     }
 
     // ---- TC-F8.1.3: 0% is a full refund ---------------------------------------------------------------------------------
@@ -621,6 +720,18 @@ class DisputeSettlementIT {
 
     private long disputeOf(Fixture f) {
         return jdbc.queryForObject("SELECT id FROM dispute WHERE campaign_id = ?", Long.class, f.campaign());
+    }
+
+    private Map<String, Object> disputeRow(long dispute) {
+        return jdbc.queryForMap("SELECT * FROM dispute WHERE id = ?", dispute);
+    }
+
+    private List<Map<String, Object>> settlementRows(Fixture f) {
+        return jdbc.queryForList("SELECT * FROM escrow_dispute_settlement WHERE escrow_id = ?", f.escrow());
+    }
+
+    private List<Map<String, Object>> refundRows(Fixture f) {
+        return jdbc.queryForList("SELECT * FROM escrow_refund_operation WHERE escrow_id = ?", f.escrow());
     }
 
     private String campaignStatus(Fixture f) {

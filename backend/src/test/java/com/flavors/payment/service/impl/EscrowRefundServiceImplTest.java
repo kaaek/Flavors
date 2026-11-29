@@ -1,22 +1,29 @@
 package com.flavors.payment.service.impl;
 
 import com.flavors.contracts.commands.v1.RefundEscrowV1;
+import com.flavors.contracts.events.v1.PaymentEscrowRefundedV1;
 import com.flavors.payment.api.EscrowStatus;
+import com.flavors.payment.entity.EscrowDisputeSettlement;
 import com.flavors.payment.entity.EscrowPayment;
+import com.flavors.payment.entity.EscrowRefundOperation;
 import com.flavors.payment.entity.EscrowReleaseOperation;
 import com.flavors.payment.entity.PaymentTransaction;
 import com.flavors.payment.enums.PaymentTransactionStatus;
 import com.flavors.payment.enums.PaymentTransactionType;
 import com.flavors.payment.provider.DemoPaymentProvider;
-import com.flavors.platform.outbox.OutboxWriter;
-import com.flavors.contracts.events.v1.PaymentEscrowRefundedV1;
+import com.flavors.payment.repository.EscrowDisputeSettlementRepository;
 import com.flavors.payment.repository.EscrowPaymentRepository;
+import com.flavors.payment.repository.EscrowRefundOperationRepository;
 import com.flavors.payment.repository.EscrowReleaseOperationRepository;
 import com.flavors.payment.repository.PaymentTransactionRepository;
+import com.flavors.payment.service.RefundRejectedException;
 import com.flavors.platform.messaging.RetryLaterException;
+import com.flavors.platform.outbox.OutboxWriter;
 import com.flavors.service.AuditLogger;
 
+import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 
@@ -30,6 +37,8 @@ import static org.mockito.ArgumentMatchers.*;
 
 class EscrowRefundServiceImplTest {
 
+    private static final Instant NOW = Instant.parse("2026-11-29T10:00:00Z");
+
     private final EscrowPaymentRepository escrows =
             mock(EscrowPaymentRepository.class);
 
@@ -38,6 +47,9 @@ class EscrowRefundServiceImplTest {
 
     private final PaymentTransactionRepository transactions =
             mock(PaymentTransactionRepository.class);
+
+    private final EscrowDisputeSettlementRepository settlements = mock(EscrowDisputeSettlementRepository.class);
+    private final EscrowRefundOperationRepository refunds = mock(EscrowRefundOperationRepository.class);
 
     private final DemoPaymentProvider provider =
             mock(DemoPaymentProvider.class);
@@ -48,10 +60,8 @@ class EscrowRefundServiceImplTest {
     private final AuditLogger audit =
             mock(AuditLogger.class);
 
-    private final EscrowRefundServiceImpl service =
-        new EscrowRefundServiceImpl(
-                escrows, releases, transactions,
-                provider, audit, outbox);
+    private final EscrowRefundServiceImpl service = new EscrowRefundServiceImpl(escrows, releases, settlements,
+            refunds, transactions, provider, audit, outbox, Clock.fixed(NOW, ZoneOffset.UTC));
 
     private EscrowPayment escrow;
 
@@ -59,11 +69,11 @@ class EscrowRefundServiceImplTest {
     void setUp() {
 
         escrow = new EscrowPayment(
-                42L, 20000L, "DEMO", Instant.now());
+                42L, 20000L, "DEMO", NOW.minusSeconds(60));
 
         ReflectionTestUtils.setField(escrow, "id", 5L);
 
-        escrow.hold(Instant.now());
+        escrow.hold(NOW.minusSeconds(30));
 
         when(escrows.findByCampaignIdForUpdate(42L))
                 .thenReturn(Optional.of(escrow));
@@ -161,7 +171,8 @@ class EscrowRefundServiceImplTest {
                         event.campaignId() == 42L
                         && event.escrowId() == 5L
                         && event.refundedCents() == 20000L
-                        && event.reason().equals("REMOVED_BY_ADMIN")));
+                        && event.reason().equals("REMOVED_BY_ADMIN")
+                        && event.refundedAt().equals(NOW)));
     }
 
     @Test
@@ -238,5 +249,41 @@ class EscrowRefundServiceImplTest {
                 .isZero();
 
         verifyNoInteractions(provider, transactions, audit);
+    }
+
+    @Test
+    void unknownReasonIsRejectedWithoutLockingTheEscrow() {
+        assertThatThrownBy(() -> service.refundEscrow(new RefundEscrowV1(42L, "UNKNOWN", 20_000, null, 3)))
+                .isInstanceOf(RefundRejectedException.class).hasMessage("UNSUPPORTED_REFUND_REASON");
+        verifyNoInteractions(escrows, provider, transactions, audit, outbox);
+    }
+
+    @Test
+    void aFrozenEscrowIsReservedForTheDisputeBeforeSettlement() {
+        escrow.freeze(NOW);
+        assertDisputeReservation(EscrowStatus.FROZEN);
+    }
+
+    @Test
+    void anExistingSettlementPreventsAGeneralRefund() {
+        when(settlements.findByEscrowId(5L)).thenReturn(Optional.of(mock(EscrowDisputeSettlement.class)));
+        assertDisputeReservation(EscrowStatus.HELD);
+    }
+
+    @Test
+    void anExistingRefundOperationPreventsAGeneralRefund() {
+        when(refunds.existsByEscrowIdAndReason(5L, EscrowRefundOperation.DISPUTE_REMAINDER)).thenReturn(true);
+        assertDisputeReservation(EscrowStatus.HELD);
+    }
+
+    private void assertDisputeReservation(EscrowStatus expectedStatus) {
+        escrow.acceptCampaignVersion(2L);
+
+        assertThatThrownBy(() -> service.refundEscrow(command(20_000, 3)))
+                .isInstanceOf(RefundRejectedException.class).hasMessage("ESCROW_RESERVED_FOR_DISPUTE");
+
+        assertThat(escrow.getStatus()).isEqualTo(expectedStatus);
+        assertThat(escrow.getLastCampaignVersion()).isEqualTo(2L);
+        verifyNoInteractions(provider, transactions, audit, outbox);
     }
 }
