@@ -128,6 +128,29 @@ public class EscrowPayment {
     }
 
     /**
+     * Saga S8 (EEC-54): both halves of a decided dispute are confirmed. FROZEN to RELEASED when the creator got a share,
+     * to REFUNDED when she got nothing (0%: the brand is refunded in full). The amounts add up to the whole escrow
+     * ({@code fee + net + refunded = amount}), so no cent is created or lost.
+     */
+    public void settle(long fee, long net, long refunded, Instant now) {
+        if (status != EscrowStatus.FROZEN || fee < 0 || net < 0 || refunded < 0
+                || Math.addExact(Math.addExact(fee, net), refunded) != getAmountCents()
+                || feeCents != 0 || creatorNetCents != 0 || refundedCents != 0) {
+            throw new IllegalStateException("A dispute settlement needs the whole frozen balance, split exactly.");
+        }
+        feeCents = fee;
+        creatorNetCents = net;
+        refundedCents = refunded;
+        updatedAt = Objects.requireNonNull(now);
+        if (net + fee > 0) {
+            releasedAt = now;
+            status = EscrowStatus.RELEASED;
+        } else {
+            status = EscrowStatus.REFUNDED;
+        }
+    }
+
+    /**
      * Commands are level-triggered and versioned: one is applied only when its campaign version is higher than the last
      * applied. Returns false for a stale one (the caller acks and drops it).
      */
@@ -156,6 +179,18 @@ public class EscrowPayment {
 
     public EscrowStatus getStatus() {
         return status;
+    }
+
+    public long getFeeCents() {
+        return feeCents;
+    }
+
+    public long getCreatorNetCents() {
+        return creatorNetCents;
+    }
+
+    public long getRefundedCents() {
+        return refundedCents;
     }
 
     public long getAmountCents() {

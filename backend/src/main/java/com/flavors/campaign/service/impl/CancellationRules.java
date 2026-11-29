@@ -34,7 +34,7 @@ final class CancellationRules {
      * @param closePaymentWindow   tell payment to close the brand's open payment attempts (cancelled before payment)
      * @param warnCanceller        the canceller gets a profile warning (FR-F9.2)
      * @param workStartedBecause   {@code START_DATE_PASSED} or {@code PROOF_SUBMITTED}, for the audit entry
-     * @param message              why a request is blocked, or what routes it to the dispute process
+     * @param message              why a request is blocked, or what the dispute process will do with it
      */
     record Plan(Kind kind, CancellationStage stage, CancellationOutcome outcome, boolean warnCanceller,
                 String refundReason, boolean closePaymentWindow, String workStartedBecause, String message) {
@@ -50,8 +50,8 @@ final class CancellationRules {
 
         static Plan needsDispute(String because) {
             return new Plan(Kind.NEEDS_DISPUTE, CancellationStage.WORK_STARTED, CancellationOutcome.DISPUTE_OPENED, false,
-                    null, false, because, "Work on this campaign has started, so a cancellation goes through the dispute "
-                    + "process. The dispute process is not available yet; nothing was cancelled.");
+                    null, false, because, "Work on this campaign has started, so cancelling it opens a dispute: the "
+                    + "payment stays frozen and an admin decides how it is shared.");
         }
     }
 

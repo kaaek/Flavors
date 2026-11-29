@@ -100,8 +100,9 @@ public class CampaignCancellationServiceImpl implements CampaignCancellationServ
         CancelCampaignResponse response = idempotency.execute("campaign-cancel:" + userId, idempotencyKey,
                 "campaign:" + campaignId, () -> decide(side, userId, campaignId), CancelCampaignResponse.class);
         if (response.disputeRequired()) {
+            // Only reachable when no gateway takes the request (the real one, DisputeOpener, always does).
             throw new CancellationRequiresDisputeException("Work on this campaign has started, so a cancellation goes "
-                    + "through the dispute process. The dispute process is not available yet, so nothing was cancelled. "
+                    + "through the dispute process, which could not take it now, so nothing was cancelled. "
                     + "Your request was recorded.");
         }
         return response;
@@ -166,8 +167,10 @@ public class CampaignCancellationServiceImpl implements CampaignCancellationServ
     }
 
     /**
-     * Work started (FR-F9.3). The dispute process is EEC-54's: the gateway opens the dispute when it exists. Until then the
-     * request is recorded (audit) and answered "dispute required", which the caller turns into a 409.
+     * Work started (FR-F9.3, EX-F8.1.1). The dispute process (EEC-54) takes the request: the gateway opens the dispute
+     * (status DISPUTED, the payment frozen), and the cancellation is recorded as WORK_STARTED / DISPUTE_OPENED. A gateway
+     * that cannot take it leaves the request recorded (audit) and answered "dispute required", which the caller turns into
+     * a 409.
      */
     private CancelCampaignResponse routeToDispute(Campaign campaign, Side side, long userId, CampaignStatus before,
                                                   CancellationRules.Plan plan, Instant now) {
@@ -208,8 +211,9 @@ public class CampaignCancellationServiceImpl implements CampaignCancellationServ
             case CANCEL -> new CancellationOptionsResponse(true, plan.stage().name(), plan.outcome().name(),
                     plan.warnCanceller(), null, canExtend, campaign.isPostingExtensionUsed(),
                     campaign.getLastPostingDate(), cancelled);
-            case NEEDS_DISPUTE -> new CancellationOptionsResponse(false, plan.stage().name(),
-                    CancelCampaignResponse.DISPUTE_REQUIRED, false, plan.message(), canExtend,
+            // Cancelling is allowed: it opens a dispute (the message says so), it does not cancel the campaign itself.
+            case NEEDS_DISPUTE -> new CancellationOptionsResponse(true, plan.stage().name(),
+                    plan.outcome().name(), false, plan.message(), canExtend,
                     campaign.isPostingExtensionUsed(), campaign.getLastPostingDate(), cancelled);
             case BLOCKED -> new CancellationOptionsResponse(false, null, null, false, plan.message(), false,
                     campaign.isPostingExtensionUsed(), campaign.getLastPostingDate(), cancelled);

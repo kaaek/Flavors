@@ -68,7 +68,8 @@ public class RestCampaignFacade implements CampaignFacade {
         var result = call(() -> http.get().uri("/internal/campaigns/{id}/release-authorization", campaignId)
                 .retrieve().body(InternalCampaignsV1.ReleaseAuthorization.class));
         return new ReleaseAuthorizationState(result.authorized(), result.source(), result.submissionId(),
-                result.reviewId(), result.creatorId(), result.agreedPriceCents(), result.campaignVersion());
+                result.reviewId(), result.creatorId(), result.agreedPriceCents(), result.campaignVersion(),
+                result.disputeId(), result.creatorSharePercent());
     }
 
     @Override

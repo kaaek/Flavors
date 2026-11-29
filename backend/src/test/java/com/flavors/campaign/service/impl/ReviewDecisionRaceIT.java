@@ -60,6 +60,7 @@ class ReviewDecisionRaceIT {
     @Autowired ProofReviewMapper mapper;
     @Autowired AuditLogger audit;
     @Autowired CampaignOutbox outbox;
+    @Autowired DisputeOpener disputeOpener;
     @Autowired PlatformTransactionManager tm;
     @Autowired InProcessBus bus;
     @Autowired JdbcTemplate jdbc;
@@ -92,7 +93,7 @@ class ReviewDecisionRaceIT {
     void theFirstDecisionInTheLockQueueWinsAndTheOthersChangeNothing(Order order) throws Exception {
         Fixture f = fixture();
         ProofReviewServiceImpl lateTimerC = new ProofReviewServiceImpl(campaigns, proof, reviewRepository, mapper, audit,
-                outbox, Clock.fixed(Instant.now().plus(Duration.ofDays(6)), ZoneOffset.UTC));
+                outbox, disputeOpener, Clock.fixed(Instant.now().plus(Duration.ofDays(6)), ZoneOffset.UTC));
         TransactionTemplate newTx = new TransactionTemplate(tm);
         newTx.setPropagationBehavior(TransactionTemplate.PROPAGATION_REQUIRES_NEW);
 

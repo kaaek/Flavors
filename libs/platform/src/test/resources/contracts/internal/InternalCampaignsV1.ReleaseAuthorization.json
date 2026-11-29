@@ -1,9 +1,11 @@
 {
   "authorized": true,
-  "source": "APPROVAL",
+  "source": "DISPUTE_DECISION",
   "submissionId": 21,
   "reviewId": 71,
   "creatorId": 7,
   "agreedPriceCents": 65000,
-  "campaignVersion": 5
+  "campaignVersion": 5,
+  "disputeId": 61,
+  "creatorSharePercent": 60
 }

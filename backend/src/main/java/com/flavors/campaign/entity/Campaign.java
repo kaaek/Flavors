@@ -423,7 +423,7 @@ public class Campaign {
     /** Where a release may be authorized from. */
     public enum ReleaseSource { APPROVAL, TIMER_C }
 
-    /** How the money ended. REFUNDED and SPLIT are set by the cancellation and dispute stories (EEC-54, 55, 57). */
+    /** How the money ended. REFUNDED is set by cancellation (EEC-55) and removal (EEC-57) too; SPLIT only by a dispute (EEC-54). */
     public enum MoneyOutcome { RELEASED, REFUNDED, SPLIT }
 
     /**
@@ -494,6 +494,47 @@ public class Campaign {
         }
         moneyOutcome = MoneyOutcome.REFUNDED;
         bumpStateVersion(now);
+    }
+
+    /**
+     * Saga S5 (EEC-54): the brand rejected the work, or a cancellation came after work started. The campaign is DISPUTED
+     * (no new status) and the money intent changes (freeze), so the version goes up; the caller writes
+     * {@code FreezeEscrow} with it. Refused once the release is authorized: that is irrevocable (design Q5).
+     */
+    public void openDispute(Instant now) {
+        if (isReleaseAuthorized()) {
+            throw new IllegalStateException("The release is already authorized: no dispute can be opened.");
+        }
+        if (status != CampaignStatus.ACTIVE && status != CampaignStatus.PROOF_SUBMITTED
+                && status != CampaignStatus.CORRECTIONS_REQUESTED) {
+            throw new IllegalStateException("A dispute cannot be opened from " + status + ".");
+        }
+        status = CampaignStatus.DISPUTED;
+        proofReviewDeadline = null;
+        updatedAt = now;
+        stateVersion++;
+    }
+
+    /** Saga S8: the admin decided; the money intent changes (settle), so the version goes up. The status stays DISPUTED. */
+    public void decideDispute(Instant now) {
+        if (status != CampaignStatus.DISPUTED) {
+            throw new IllegalStateException("Only a disputed campaign can have its dispute decided.");
+        }
+        bumpStateVersion(now);
+    }
+
+    /**
+     * Saga S8: payment confirmed the settlement. A decided and settled dispute goes to COMPLETED for any share, with the
+     * money outcome {@code SPLIT} (a share between 1 and 99), {@code RELEASED} (100) or {@code REFUNDED} (0): design Q4(a).
+     */
+    public void completeAfterDispute(MoneyOutcome outcome, Instant now) {
+        if (status != CampaignStatus.DISPUTED || moneyOutcome != null) {
+            throw new IllegalStateException("Only a disputed campaign without a money outcome can be settled.");
+        }
+        status = CampaignStatus.COMPLETED;
+        moneyOutcome = Objects.requireNonNull(outcome);
+        updatedAt = now;
+        stateVersion++;
     }
 
     /** Saga S1: the paid charge activated the campaign. */

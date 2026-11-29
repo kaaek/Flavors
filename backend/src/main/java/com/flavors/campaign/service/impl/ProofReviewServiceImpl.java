@@ -9,6 +9,7 @@ import com.flavors.campaign.entity.ProofReview;
 import com.flavors.proof.api.ProofFacade;
 import com.flavors.proof.api.SubmissionRef;
 import com.flavors.campaign.api.CampaignStatus;
+import com.flavors.campaign.enums.DisputeOrigin;
 import com.flavors.campaign.enums.ProofReviewDecision;
 import com.flavors.enums.Role;
 import com.flavors.exception.DeliveryProofConflictException;
@@ -41,18 +42,19 @@ public class ProofReviewServiceImpl implements ProofReviewService {
     private final ProofReviewMapper mapper;
     private final AuditLogger audit;
     private final CampaignOutbox outbox;
+    private final DisputeOpener disputes;
     private final Clock clock;
 
     @Autowired
     public ProofReviewServiceImpl(CampaignRepository campaigns, ProofFacade submissions,
                                   ProofReviewRepository reviews, ProofReviewMapper mapper, AuditLogger audit,
-                                  CampaignOutbox outbox) {
-        this(campaigns, submissions, reviews, mapper, audit, outbox, Clock.systemUTC());
+                                  CampaignOutbox outbox, DisputeOpener disputes) {
+        this(campaigns, submissions, reviews, mapper, audit, outbox, disputes, Clock.systemUTC());
     }
 
     ProofReviewServiceImpl(CampaignRepository campaigns, ProofFacade submissions,
                            ProofReviewRepository reviews, ProofReviewMapper mapper, AuditLogger audit,
-                           CampaignOutbox outbox,
+                           CampaignOutbox outbox, DisputeOpener disputes,
                            Clock clock) {
         this.campaigns = campaigns;
         this.submissions = submissions;
@@ -60,6 +62,7 @@ public class ProofReviewServiceImpl implements ProofReviewService {
         this.mapper = mapper;
         this.audit = audit;
         this.outbox = outbox;
+        this.disputes = disputes;
         this.clock = clock;
     }
 
@@ -112,7 +115,7 @@ public class ProofReviewServiceImpl implements ProofReviewService {
             }
             campaign.requestProofCorrections(now);
         } else {
-            // Clear Timer C. Approval authorizes release; rejection freezes funds. Neither creates a dispute or payout.
+            // Clear Timer C. Approval authorizes release; a rejection opens a dispute and freezes the funds.
             campaign.recordProofReview(now);
         }
         ProofReview saved = reviews.saveAndFlush(new ProofReview(submissionId, decision, reason, brandId, now));
@@ -121,8 +124,9 @@ public class ProofReviewServiceImpl implements ProofReviewService {
         if (decision == ProofReviewDecision.APPROVED) {
             authorizeApprovedRelease(campaign, submissionId, saved.getId(), now);
         } else if (decision == ProofReviewDecision.REJECTED) {
-            // Campaign decided, payment executes: freeze the escrow. The command is written in this transaction.
-            outbox.freezeEscrowForRejection(campaign, saved.getId(), now);
+            // UC-F8.1, FR-F8.1: a rejection opens a dispute. Campaign decided, payment executes: the dispute, the DISPUTED
+            // status and the FreezeEscrow command are written in this transaction (saga S5).
+            disputes.open(campaign, DisputeOrigin.REJECTION, brandId, saved.getId(), now);
         }
         return mapper.toResponse(saved);
     }

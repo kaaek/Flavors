@@ -8,6 +8,7 @@ import com.flavors.contracts.commands.v1.RefundEscrowV1;
 import com.flavors.contracts.commands.v1.SettleDisputeV1;
 import com.flavors.contracts.events.v1.CampaignActivatedV1;
 import com.flavors.payment.service.EscrowCommandService;
+import com.flavors.payment.service.EscrowSettlementService;
 import com.flavors.payment.service.PaymentService;
 import com.flavors.platform.messaging.EventConsumer;
 import com.flavors.platform.messaging.MessagingTopology;
@@ -45,7 +46,8 @@ public class PaymentMessaging {
     }
 
     @Bean
-    EventConsumer paymentCommandConsumer(EventConsumer.Factory factory, EscrowCommandService commands) {
+    EventConsumer paymentCommandConsumer(EventConsumer.Factory factory, EscrowCommandService commands,
+                                         EscrowSettlementService settlements) {
         return factory.forQueue(COMMANDS_QUEUE, "payment.cmd.*")
                 .on(AuthorizeReleaseV1.TYPE, AuthorizeReleaseV1.class,
                         event -> commands.authorizeRelease(event.messageId(), event.payload()))
@@ -56,8 +58,9 @@ public class PaymentMessaging {
                 // Contract only: campaign never sends these yet (cancellation, removal and disputes do not exist).
                 .on(RefundEscrowV1.TYPE, RefundEscrowV1.class, event -> commands.rejectUnsupported(event.messageId(),
                         RefundEscrowV1.TYPE, event.payload().campaignId(), "REFUND_NOT_IMPLEMENTED"))
-                .on(SettleDisputeV1.TYPE, SettleDisputeV1.class, event -> commands.rejectUnsupported(event.messageId(),
-                        SettleDisputeV1.TYPE, event.payload().campaignId(), "SETTLEMENT_NOT_IMPLEMENTED"))
+                // EEC-54: the admin's decision on a dispute (saga S8): payment pays the share and refunds the rest.
+                .on(SettleDisputeV1.TYPE, SettleDisputeV1.class,
+                        event -> settlements.settleDispute(event.messageId(), event.payload()))
                 .build();
     }
 

@@ -7,6 +7,7 @@ import com.flavors.contracts.commands.v1.AuthorizeReleaseV1;
 import com.flavors.contracts.commands.v1.ClosePaymentWindowV1;
 import com.flavors.contracts.commands.v1.FreezeEscrowV1;
 import com.flavors.contracts.commands.v1.RefundEscrowV1;
+import com.flavors.contracts.commands.v1.SettleDisputeV1;
 import com.flavors.contracts.events.v1.CampaignActivatedV1;
 import com.flavors.platform.outbox.OutboxWriter;
 import java.time.Instant;
@@ -44,14 +45,26 @@ public class CampaignOutbox {
     }
 
     /**
-     * Saga S5: the brand rejected the proof; payment freezes the escrow. Raises the campaign's version, since a rejection
-     * changes no status but is a money-intent change.
+     * Saga S5 (EEC-54): a dispute opened (the brand rejected the proof, or a cancellation came after work started); payment
+     * freezes the escrow. The caller already opened the dispute on the campaign ({@code Campaign.openDispute} raised the
+     * version), so the command carries the version that goes with the DISPUTED status.
+     *
+     * @param origin   {@code REJECTION} or {@code CANCELLATION}
+     * @param reviewId the rejecting review; null for a cancellation
      */
-    public void freezeEscrowForRejection(Campaign campaign, long reviewId, Instant now) {
-        campaign.bumpStateVersion(now);
-        // No dispute exists yet (EEC-54): the command's disputeId stays null and a rejection only freezes the escrow.
-        write(campaign, FreezeEscrowV1.TYPE, FreezeEscrowV1.VERSION, new FreezeEscrowV1(campaign.getId(), "REJECTION",
-                null, reviewId, campaign.getStateVersion()));
+    public void freezeEscrowForDispute(Campaign campaign, String origin, long disputeId, Long reviewId) {
+        write(campaign, FreezeEscrowV1.TYPE, FreezeEscrowV1.VERSION, new FreezeEscrowV1(campaign.getId(), origin,
+                disputeId, reviewId, campaign.getStateVersion()));
+    }
+
+    /**
+     * Saga S8 (EEC-54): the admin decided the creator's share; payment pays it (less the 15% fee, on the share only) and
+     * returns the rest. The caller already decided the dispute on the campaign (the version went up).
+     */
+    public void settleDispute(Campaign campaign, long disputeId, int creatorSharePercent, long adminId,
+                              Instant decidedAt) {
+        write(campaign, SettleDisputeV1.TYPE, SettleDisputeV1.VERSION, new SettleDisputeV1(campaign.getId(), disputeId,
+                creatorSharePercent, adminId, decidedAt, campaign.getStateVersion()));
     }
 
     /** Saga S1b: Timer B (or a cancellation before payment) ended the payment window; payment closes its open attempts. */

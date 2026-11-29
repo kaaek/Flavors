@@ -117,6 +117,11 @@ public class CampaignEventHandlers {
         if (campaign.getStatus() == CampaignStatus.COMPLETED) {
             return; // the same fact again: nothing changes
         }
+        if ("DISPUTE_SHARE".equals(confirmed.kind()) && campaign.getStatus() == CampaignStatus.DISPUTED) {
+            // EEC-54: the creator's half of a decided dispute reached her. The campaign completes on
+            // payment.dispute-settled, when the brand's half (if any) is confirmed too (DisputeEventHandlers).
+            return;
+        }
         if (!"FULL_RELEASE".equals(confirmed.kind()) || campaign.getStatus() != CampaignStatus.PROOF_SUBMITTED
                 || !campaign.isReleaseAuthorized()) {
             throw new IllegalStateException("A confirmed payout of kind " + confirmed.kind() + " (operation "
