@@ -148,6 +148,16 @@ public class GlobalExceptionHandler {
         return problem(HttpStatus.NOT_FOUND, "Delivery proof not found", e.getMessage());
     }
 
+    @ExceptionHandler(DisputeNotFoundException.class)
+    ResponseEntity<ProblemDetail> disputeNotFound(DisputeNotFoundException e) {
+        return problem(HttpStatus.NOT_FOUND, "Dispute not found", e.getMessage());
+    }
+
+    @ExceptionHandler(DisputeConflictException.class)
+    ResponseEntity<ProblemDetail> disputeConflict(DisputeConflictException e) {
+        return problem(HttpStatus.CONFLICT, "Dispute cannot be changed", e.getMessage());
+    }
+
     @ExceptionHandler(DeliveryProofConflictException.class)
     ResponseEntity<ProblemDetail> deliveryProofConflict(DeliveryProofConflictException e) {
         return problem(HttpStatus.CONFLICT, "Delivery proof cannot be changed", e.getMessage());

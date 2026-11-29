@@ -16,6 +16,10 @@ export function whatCancelDoes(viewer: Viewer, options: CancellationOptions): st
         : `Work has not started. If you cancel, the brand is refunded in full.${warning}`
     case 'NO_PROOF_BY_DEADLINE':
       return 'No proof arrived by the last posting date. You can cancel and get a full refund.'
+    case 'WORK_STARTED':
+      return options.canCancel
+        ? 'Work has started, so cancelling does not cancel the campaign. It opens a dispute: the payment stays frozen, both sides can add evidence for three days, and an admin decides how the payment is shared.'
+        : (options.blockedReason ?? 'This campaign cannot be cancelled.')
     default:
       return options.blockedReason ?? 'This campaign cannot be cancelled.'
   }

@@ -59,7 +59,8 @@ public class InternalCampaignController {
     InternalCampaignsV1.ReleaseAuthorization releaseAuthorization(@PathVariable long campaignId) {
         ReleaseAuthorizationState state = campaigns.releaseAuthorization(campaignId);
         return new InternalCampaignsV1.ReleaseAuthorization(state.authorized(), state.source(), state.submissionId(),
-                state.reviewId(), state.creatorId(), state.agreedPriceCents(), state.campaignVersion());
+                state.reviewId(), state.creatorId(), state.agreedPriceCents(), state.campaignVersion(), state.disputeId(),
+                state.creatorSharePercent());
     }
 
     private static InternalCampaignsV1.ProofContext contextOf(ProofCampaign campaign) {

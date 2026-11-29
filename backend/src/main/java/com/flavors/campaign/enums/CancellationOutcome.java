@@ -6,6 +6,6 @@ public enum CancellationOutcome {
     NO_CHARGE,
     /** The held escrow goes back to the brand in full; payment executes the refund. */
     FULL_REFUND,
-    /** The cancellation opened a dispute (EEC-54; not reachable until the dispute process exists). */
+    /** The cancellation opened a dispute instead of cancelling (work had started, EEC-54). */
     DISPUTE_OPENED
 }

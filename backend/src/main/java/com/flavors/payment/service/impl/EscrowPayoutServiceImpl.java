@@ -23,6 +23,8 @@ import com.flavors.payment.repository.EscrowReleaseOperationRepository;
 import com.flavors.payment.repository.PaymentTransactionRepository;
 import com.flavors.service.AuditLogger;
 import com.flavors.payment.service.EscrowPayoutService;
+import com.flavors.payment.service.EscrowSettlementService;
+import com.flavors.util.Money;
 import com.flavors.payment.provider.PayoutProvider;
 import java.time.Clock;
 import java.time.Duration;
@@ -56,20 +58,37 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
     private final PayoutProvider provider;
     private final TransactionOperations tx;
     private final Clock clock;
+    /** EEC-54: finishes a decided dispute when the payout of the creator's share is the last half to confirm. */
+    private final EscrowSettlementService settlements;
 
     @Autowired
     public EscrowPayoutServiceImpl(CampaignFacade campaigns, EscrowPaymentRepository escrows,
             EscrowReleaseOperationRepository operations, PaymentTransactionRepository transactions,
+            AuditLogger audit, OutboxWriter outbox, PayoutProvider provider, TransactionOperations tx,
+            EscrowSettlementService settlements) {
+        this(campaigns, escrows, operations, transactions, audit, outbox, provider, tx, Clock.systemUTC(), settlements);
+    }
+
+    /** Without the settlement service: a payout of a dispute's share cannot finish (it fails loudly). */
+    public EscrowPayoutServiceImpl(CampaignFacade campaigns, EscrowPaymentRepository escrows,
+            EscrowReleaseOperationRepository operations, PaymentTransactionRepository transactions,
             AuditLogger audit, OutboxWriter outbox, PayoutProvider provider, TransactionOperations tx) {
-        this(campaigns, escrows, operations, transactions, audit, outbox, provider, tx, Clock.systemUTC());
+        this(campaigns, escrows, operations, transactions, audit, outbox, provider, tx, Clock.systemUTC(), null);
     }
 
     EscrowPayoutServiceImpl(CampaignFacade campaigns, EscrowPaymentRepository escrows,
             EscrowReleaseOperationRepository operations, PaymentTransactionRepository transactions,
             AuditLogger audit, OutboxWriter outbox, PayoutProvider provider, TransactionOperations tx, Clock clock) {
+        this(campaigns, escrows, operations, transactions, audit, outbox, provider, tx, clock, null);
+    }
+
+    EscrowPayoutServiceImpl(CampaignFacade campaigns, EscrowPaymentRepository escrows,
+            EscrowReleaseOperationRepository operations, PaymentTransactionRepository transactions,
+            AuditLogger audit, OutboxWriter outbox, PayoutProvider provider, TransactionOperations tx, Clock clock,
+            EscrowSettlementService settlements) {
         this.campaigns = campaigns; this.escrows = escrows; this.operations = operations;
         this.transactions = transactions; this.audit = audit; this.outbox = outbox;
-        this.provider = provider; this.tx = tx; this.clock = clock;
+        this.provider = provider; this.tx = tx; this.clock = clock; this.settlements = settlements;
     }
 
     /** Records a payout claim prepared under a database lock.
@@ -151,7 +170,12 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
                 && operation.getAuthorizationSource().name().equals(state.source())
                 && Objects.equals(operation.getSubmissionId(), state.submissionId())
                 && Objects.equals(operation.getReviewId(), state.reviewId())
-                && operation.getOriginalAmountCents() == state.agreedPriceCents();
+                && Objects.equals(operation.getDisputeId(), state.disputeId())
+                && (operation.getAuthorizationSource() == ReleaseAuthorizationSource.DISPUTE_DECISION
+                        // A dispute pays the creator's share of the agreed price (the percent campaign's admin chose).
+                        ? state.creatorSharePercent() != null && operation.getOriginalAmountCents()
+                                == Money.ofCents(state.agreedPriceCents()).percent(state.creatorSharePercent()).cents()
+                        : operation.getOriginalAmountCents() == state.agreedPriceCents());
         if (!same) {
             LOGGER.warn("Payout {} not dispatched: campaign {} does not confirm this release (authorized={}); "
                     + "retried later.", operation.getId(), campaignId, state.authorized());
@@ -236,11 +260,19 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
                 payment.recordPayoutReference(result.providerRef());
                 payment.succeed();
                 audit.record("PAYOUT_CONFIRMED", "escrow_release_operation", operation.getId(), details(campaignId, operation));
+                boolean disputeShare = operation.getAuthorizationSource() == ReleaseAuthorizationSource.DISPUTE_DECISION;
                 outbox.write(PaymentPayoutConfirmedV1.TYPE, PaymentPayoutConfirmedV1.VERSION, "escrow_payment",
                         String.valueOf(escrow.getId()), null, new PaymentPayoutConfirmedV1(campaignId, escrow.getId(),
-                                operation.getId(), "FULL_RELEASE", operation.getFeeCents(),
-                                operation.getCreatorNetCents(), now));
-                if (escrow.getStatus() == EscrowStatus.HELD) {
+                                operation.getId(), disputeShare ? "DISPUTE_SHARE" : "FULL_RELEASE",
+                                operation.getFeeCents(), operation.getCreatorNetCents(), now));
+                if (disputeShare) {
+                    // The creator's half of a decided dispute is confirmed. The escrow gets its final amounts, once, when
+                    // the refund half (if any) is confirmed too (saga S8, race R17): whichever finishes last settles.
+                    if (settlements == null) {
+                        throw new IllegalStateException("A dispute payout needs the settlement service.");
+                    }
+                    settlements.finalizeIfComplete(escrow);
+                } else if (escrow.getStatus() == EscrowStatus.HELD) {
                     escrow.release(operation.getFeeCents(), operation.getCreatorNetCents(), now);
                     audit.record("ESCROW_RELEASED", "escrow_payment", escrow.getId(), details(campaignId, operation));
                     outbox.write(PaymentEscrowReleasedV1.TYPE, PaymentEscrowReleasedV1.VERSION, "escrow_payment",
@@ -352,6 +384,11 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
      * campaign command), the escrow still holds exactly the snapshotted amount. Campaign's say-so is the pre-dispatch check.
      */
     private boolean eligible(EscrowPayment escrow, EscrowReleaseOperation operation) {
+        if (operation.getAuthorizationSource() == ReleaseAuthorizationSource.DISPUTE_DECISION) {
+            // A dispute's share is paid out of the frozen escrow, and is at most the whole of it.
+            return escrow.getStatus() == EscrowStatus.FROZEN
+                    && operation.getOriginalAmountCents() <= escrow.getAmountCents();
+        }
         return escrow.getStatus() == EscrowStatus.HELD && escrow.getAmountCents() == operation.getOriginalAmountCents();
     }
 
@@ -423,7 +460,10 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
         if (!Objects.equals(operation.getId(), operationId)
                 || operation.getNeedsReviewAt() == null
                 || operation.getStatus() == PayoutStatus.CONFIRMED
-                || escrow.getStatus() != EscrowStatus.HELD) {
+                // A full release waits on a HELD escrow; a dispute's share waits on a FROZEN one (EEC-54).
+                || !(escrow.getStatus() == EscrowStatus.HELD
+                        || (escrow.getStatus() == EscrowStatus.FROZEN
+                                && operation.getAuthorizationSource() == ReleaseAuthorizationSource.DISPUTE_DECISION))) {
             throw new IllegalStateException(
                     "This payout is not eligible for manual review.");
         }

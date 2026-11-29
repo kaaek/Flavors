@@ -15,7 +15,7 @@ import com.flavors.campaign.service.CampaignCancellationService;
 import com.flavors.campaign.service.CampaignCancellationService.Side;
 import com.flavors.campaign.service.ProofReviewService;
 import com.flavors.exception.CampaignCancellationException;
-import com.flavors.exception.CancellationRequiresDisputeException;
+import com.flavors.exception.DeliveryProofConflictException;
 import com.flavors.payment.provider.ProviderPaymentStatus;
 import com.flavors.payment.provider.SimulatedPaymentProvider;
 import com.flavors.payment.service.PaymentService;
@@ -54,13 +54,14 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <ul>
  *   <li><b>T8, cancel vs a late payment</b>: cancel first, the late charge is refused and not held; payment first, the
  *       campaign is active and the cancel that follows is a full refund.</li>
- *   <li><b>T10, cancel vs approval or Timer C</b>: the release is authorized exactly once, in both orders, and the cancel
- *       never gets through (work started, so it is the dispute process's, or the release is already authorized).</li>
+ *   <li><b>T10, cancel vs approval or Timer C</b>: one of them wins in both orders. The release first: it is authorized
+ *       exactly once and the cancel is refused. The cancel first: work started with the proof, so it opens the dispute
+ *       (EEC-54), nothing is authorized and the payment freezes.</li>
  *   <li><b>T11, cancel after release authorization</b>: refused, no command, whoever authorized.</li>
  * </ul>
  *
  * What is NOT covered, because the behaviour does not exist yet: the {@code NOT_HELD_RETURN} refund operation of T8 (payment
- * refunds, design Q2) and the dispute that a cancel after proof opens (EEC-54).
+ * refunds, design Q2).
  */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(properties = {"flavors.payment.deadline-expiration-cron=-", "flavors.escrow.release-deadline-cron=-"})
@@ -76,6 +77,7 @@ class CancellationRaceIT {
     @Autowired ProofReviewMapper mapper;
     @Autowired AuditLogger audit;
     @Autowired CampaignOutbox outbox;
+    @Autowired DisputeOpener disputeOpener;
     @Autowired PlatformTransactionManager tm;
     @Autowired InProcessBus bus;
     @Autowired JdbcTemplate jdbc;
@@ -194,7 +196,7 @@ class CancellationRaceIT {
     void aCancelNeverBeatsAnApprovalOrTimerCAndTheReleaseIsAuthorizedExactlyOnce(Order order) throws Exception {
         ProofFixture f = proofFixture();
         ProofReviewServiceImpl lateTimerC = new ProofReviewServiceImpl(campaigns, proof, reviewRepository, mapper, audit,
-                outbox, Clock.fixed(Instant.now().plus(Duration.ofDays(6)), ZoneOffset.UTC));
+                outbox, disputeOpener, Clock.fixed(Instant.now().plus(Duration.ofDays(6)), ZoneOffset.UTC));
         TransactionTemplate newTx = new TransactionTemplate(tm);
         newTx.setPropagationBehavior(TransactionTemplate.PROPAGATION_REQUIRES_NEW);
         Callable<Object> release = () -> {
@@ -222,27 +224,50 @@ class CancellationRaceIT {
         Object cancelResult = order.cancelFirst ? first : second;
         Object releaseResult = order.cancelFirst ? second : first;
 
-        // The release won in both orders: the work started with the proof, so a cancel is the dispute process's (EEC-54) and
-        // until it exists it changes nothing; once the release is authorized it is refused for good.
-        assertThat(releaseResult).as("the release is not a failure").isNotInstanceOf(Exception.class);
-        assertThat(cancelResult).isInstanceOf(order.cancelFirst ? CancellationRequiresDisputeException.class
-                : CampaignCancellationException.class);
-        assertThat(messages("payment.cmd.authorize-release", f.campaign())).isEqualTo(1);
-        assertThat(messages("payment.cmd.refund-escrow", f.campaign())).isZero();
-        assertThat(messages("payment.cmd.freeze-escrow", f.campaign())).isZero();
-        assertThat(messages("payment.cmd.close-payment-window", f.campaign())).isZero();
-        assertThat(rows("cancellation", f.campaign())).isZero();
-        assertThat(status(f.campaign())).isEqualTo("PROOF_SUBMITTED");
-        assertThat(escrow(f.campaign())).isEqualTo("HELD");
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM escrow_release_operation WHERE escrow_id = ?", Integer.class,
-                f.escrow())).isEqualTo(1);
-        assertThat(jdbc.queryForObject("SELECT release_source FROM campaign WHERE id = ?", String.class, f.campaign()))
-                .isEqualTo(order.release == Release.APPROVE ? "APPROVAL" : "TIMER_C");
+        if (order.cancelFirst) {
+            // The cancel was first in the lock queue. The proof was submitted, so work started: the cancel opens the dispute
+            // (EEC-54) and the campaign is DISPUTED. The release that queued behind it finds the campaign no longer
+            // awaiting a review (an approval is refused, Timer C does nothing): nothing is authorized, the payment freezes.
+            assertThat(cancelResult).isInstanceOfSatisfying(CancelCampaignResponse.class, r -> {
+                assertThat(r.stage()).isEqualTo("WORK_STARTED");
+                assertThat(r.outcome()).isEqualTo("DISPUTE_OPENED");
+            });
+            assertThat(releaseResult).isInstanceOfAny(DeliveryProofConflictException.class, Boolean.class);
+            if (releaseResult instanceof Boolean timerCAuthorized) {
+                assertThat(timerCAuthorized).as("Timer C finds a disputed campaign and does nothing").isFalse();
+            }
+            assertThat(messages("payment.cmd.authorize-release", f.campaign())).isZero();
+            assertThat(messages("payment.cmd.freeze-escrow", f.campaign())).isEqualTo(1);
+            assertThat(messages("payment.cmd.refund-escrow", f.campaign())).isZero();
+            assertThat(messages("payment.cmd.close-payment-window", f.campaign())).isZero();
+            assertThat(rows("cancellation", f.campaign())).isEqualTo(1);
+            assertThat(rows("dispute", f.campaign())).isEqualTo(1);
+            assertThat(status(f.campaign())).isEqualTo("DISPUTED");
+            assertThat(escrow(f.campaign())).as("payment executed the freeze").isEqualTo("FROZEN");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM escrow_release_operation WHERE escrow_id = ?",
+                    Integer.class, f.escrow())).isZero();
+            assertThat(jdbc.queryForObject("SELECT release_authorized_at IS NULL FROM campaign WHERE id = ?",
+                    Boolean.class, f.campaign())).isTrue();
+        } else {
+            // The release was first: it is irrevocable, so the cancel that follows is refused for good and opens nothing.
+            assertThat(releaseResult).as("the release is not a failure").isNotInstanceOf(Exception.class);
+            assertThat(cancelResult).isInstanceOf(CampaignCancellationException.class);
+            assertThat(messages("payment.cmd.authorize-release", f.campaign())).isEqualTo(1);
+            assertThat(messages("payment.cmd.refund-escrow", f.campaign())).isZero();
+            assertThat(messages("payment.cmd.freeze-escrow", f.campaign())).isZero();
+            assertThat(messages("payment.cmd.close-payment-window", f.campaign())).isZero();
+            assertThat(rows("cancellation", f.campaign())).isZero();
+            assertThat(rows("dispute", f.campaign())).isZero();
+            assertThat(status(f.campaign())).isEqualTo("PROOF_SUBMITTED");
+            assertThat(escrow(f.campaign())).isEqualTo("HELD");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM escrow_release_operation WHERE escrow_id = ?",
+                    Integer.class, f.escrow())).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT release_source FROM campaign WHERE id = ?", String.class,
+                    f.campaign())).isEqualTo(order.release == Release.APPROVE ? "APPROVAL" : "TIMER_C");
+            assertThat(audits("CAMPAIGN_CANCELLATION_REQUESTED_AFTER_WORK_STARTED", f.campaign())).isZero();
+        }
         assertThat(jdbc.queryForObject("SELECT state_version FROM campaign WHERE id = ?", Long.class, f.campaign()))
                 .as("one decision, one version bump").isEqualTo(1L);
-        // A request that came first is recorded for the dispute process; one that came after the release is not even that.
-        assertThat(audits("CAMPAIGN_CANCELLATION_REQUESTED_AFTER_WORK_STARTED", f.campaign()))
-                .isEqualTo(order.cancelFirst ? 1 : 0);
         assertThat(bus.deadLetters()).isEmpty();
     }
 

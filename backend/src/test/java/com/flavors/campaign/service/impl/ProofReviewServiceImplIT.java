@@ -71,7 +71,7 @@ class ProofReviewServiceImplIT {
     }
 
     @Test // FR-F6.6: a rejection is recorded within five seconds too; the dispute itself belongs to UC-F8.1.
-    void rejectionIsPersistedWithinFiveSecondsWithoutClaimingADisputeWasOpened() {
+    void rejectionIsPersistedWithinFiveSecondsAndOpensTheDispute() {
         Fixture fixture = newFixture();
 
         var result = assertTimeout(Duration.ofSeconds(5),
@@ -86,8 +86,11 @@ class ProofReviewServiceImplIT {
         bus.drain(); // campaign commanded payment to freeze; payment executes when the message arrives
         assertThat(jdbc.queryForObject("SELECT status FROM escrow_payment WHERE campaign_id = ?",
                 String.class, fixture.campaignId())).isEqualTo("FROZEN");
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM dispute WHERE campaign_id = ?",
-                Integer.class, fixture.campaignId())).isZero();
+        // EEC-54, FR-F8.1: the rejection opened the dispute and moved the campaign to DISPUTED.
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM dispute WHERE campaign_id = ? AND origin = 'REJECTION' "
+                + "AND status = 'OPEN'", Integer.class, fixture.campaignId())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT status FROM campaign WHERE id = ?", String.class, fixture.campaignId()))
+                .isEqualTo("DISPUTED");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_log WHERE action = 'PROOF_REJECTED' AND entity_id = ?",
                 Integer.class, result.id())).isEqualTo(1);
     }
@@ -118,7 +121,7 @@ class ProofReviewServiceImplIT {
     }
 
     @Test // TC-F6.1.4: rejection freezes funds; opening the dispute belongs to EEC-54.
-    void rejectionRequiresAReasonAndPersistsTheRequiredDisputeFollowUp() {
+    void rejectionRequiresAReasonAndOpensTheDispute() {
         Fixture fixture = newFixture();
 
         assertThatThrownBy(() -> review(fixture, ProofReviewDecision.REJECTED, " "))
@@ -130,7 +133,7 @@ class ProofReviewServiceImplIT {
         assertThat(result.reason()).isEqualTo("Wrong platform");
         assertThat(result.requiredFollowUp()).isEqualTo(ProofReviewFollowUp.FREEZE_PAYMENT_AND_OPEN_DISPUTE);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM dispute WHERE campaign_id = ?",
-                Integer.class, fixture.campaignId())).isZero();
+                Integer.class, fixture.campaignId())).isEqualTo(1);
         bus.drain();
         assertThat(jdbc.queryForObject("SELECT status FROM escrow_payment WHERE campaign_id = ?",
                 String.class, fixture.campaignId())).isEqualTo("FROZEN");

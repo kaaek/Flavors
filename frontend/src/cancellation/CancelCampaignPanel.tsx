@@ -112,7 +112,13 @@ function Panel({ campaignId, viewer, refreshKey, onChanged }: Props) {
 
   return (
     <section className="fl-card fl-section fl-stack" aria-label="Cancel campaign">
-      <h2 className="fl-card__title">{cancelledText ? 'Cancelled' : 'Cancel this campaign'}</h2>
+      <h2 className="fl-card__title">
+        {cancelledText
+          ? 'Cancelled'
+          : options.stage === 'WORK_STARTED' && options.canCancel
+            ? 'Cancel and open a dispute'
+            : 'Cancel this campaign'}
+      </h2>
       {cancelledText && <p>{cancelledText}</p>}
       {!cancelledText && (
         <p className={options.canCancel ? undefined : 'fl-hint'}>
@@ -132,7 +138,7 @@ function Panel({ campaignId, viewer, refreshKey, onChanged }: Props) {
             type="button"
             onClick={() => setConfirming(true)}
           >
-            Cancel campaign
+            {options.stage === 'WORK_STARTED' ? 'Open a dispute' : 'Cancel campaign'}
           </button>
         </div>
       )}
@@ -144,7 +150,11 @@ function Panel({ campaignId, viewer, refreshKey, onChanged }: Props) {
             disabled={busy}
             onClick={() => void confirmCancel()}
           >
-            {busy ? 'Cancelling...' : 'Yes, cancel the campaign'}
+            {busy
+              ? 'Working...'
+              : options.stage === 'WORK_STARTED'
+                ? 'Yes, open the dispute'
+                : 'Yes, cancel the campaign'}
           </button>
           <button
             className="fl-btn fl-btn--outline"
@@ -155,7 +165,7 @@ function Panel({ campaignId, viewer, refreshKey, onChanged }: Props) {
               key.current = null
             }}
           >
-            Keep the campaign
+            {options.stage === 'WORK_STARTED' ? 'Do nothing' : 'Keep the campaign'}
           </button>
         </div>
       )}

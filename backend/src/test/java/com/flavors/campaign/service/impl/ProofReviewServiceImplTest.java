@@ -29,7 +29,10 @@ import com.flavors.exception.DeliveryProofConflictException;
 import com.flavors.exception.DeliveryProofNotFoundException;
 import com.flavors.exception.ValidationFailedException;
 import com.flavors.campaign.mapper.ProofReviewMapper;
+import com.flavors.campaign.entity.Dispute;
 import com.flavors.campaign.repository.CampaignRepository;
+import com.flavors.campaign.repository.DisputeRepository;
+import com.flavors.repository.NotificationRepository;
 import com.flavors.campaign.repository.ProofReviewRepository;
 import com.flavors.payment.repository.PaymentTransactionRepository;
 import com.flavors.payment.service.impl.PaymentFacadeImpl;
@@ -67,8 +70,11 @@ class ProofReviewServiceImplTest {
     private final OutboxWriter writer = mock(OutboxWriter.class);
     private final CampaignOutbox outbox = new CampaignOutbox(writer);
     private final List<ProofReview> saved = new ArrayList<>();
+    private final DisputeRepository disputes = mock(DisputeRepository.class);
+    private final DisputeOpener disputeOpener = new DisputeOpener(campaigns, disputes, outbox, audit,
+            mock(NotificationRepository.class));
     private final ProofReviewServiceImpl service = new ProofReviewServiceImpl(campaigns, new DbProofFacade(submissions), reviews,
-            new ProofReviewMapper(), audit, outbox, Clock.fixed(NOW, ZoneOffset.UTC));
+            new ProofReviewMapper(), audit, outbox, disputeOpener, Clock.fixed(NOW, ZoneOffset.UTC));
     private Campaign campaign;
     private ProofSubmission submission;
 
@@ -90,6 +96,11 @@ class ProofReviewServiceImplTest {
         when(reviews.findBySubmissionId(anyLong())).thenAnswer(call -> saved.stream()
                 .filter(review -> review.getSubmissionId().equals(call.getArgument(0))).findFirst());
         when(reviews.findByCampaignId(42L)).thenAnswer(ignored -> List.copyOf(saved));
+        when(disputes.saveAndFlush(any(Dispute.class))).thenAnswer(call -> {
+            Dispute dispute = call.getArgument(0);
+            field(dispute, "id", 77L);
+            return dispute;
+        });
         when(reviews.saveAndFlush(any(ProofReview.class))).thenAnswer(call -> {
             ProofReview review = call.getArgument(0);
             field(review, "id", 100L + saved.size());
@@ -177,16 +188,18 @@ class ProofReviewServiceImplTest {
     }
 
     @Test
-    void rejectionDoesNotPretendADisputeHasAlreadyOpened() {
+    void aRejectionOpensTheDisputeAndFreezesThePayment() {
         var result = service.review(9, 42, 5, request(ProofReviewDecision.REJECTED, "  Post was removed  "));
 
         assertThat(result.reason()).isEqualTo("Post was removed");
         assertThat(result.requiredFollowUp()).isEqualTo(ProofReviewFollowUp.FREEZE_PAYMENT_AND_OPEN_DISPUTE);
-        assertThat(campaign.getStatus()).isEqualTo(CampaignStatus.PROOF_SUBMITTED);
+        // EEC-54, FR-F8.1: the rejection opens the dispute: DISPUTED, the review's reason kept, the freeze names the dispute.
+        assertThat(campaign.getStatus()).isEqualTo(CampaignStatus.DISPUTED);
         assertThat(campaign.getProofReviewDeadline()).isNull();
         assertThat(campaign.isReleaseAuthorized()).isFalse();
+        verify(disputes).saveAndFlush(any(Dispute.class));
         verify(writer).writeOnce(any(), eq(FreezeEscrowV1.TYPE), eq(1), eq("campaign"), eq("42"), eq(1L),
-                eq(new FreezeEscrowV1(42L, "REJECTION", null, 100L, 1)));
+                eq(new FreezeEscrowV1(42L, "REJECTION", 77L, 100L, 1)));
     }
 
     @ParameterizedTest
@@ -200,8 +213,9 @@ class ProofReviewServiceImplTest {
         assertThat(campaign.getCorrectionRoundsUsed())
                 .isEqualTo(decision == ProofReviewDecision.CORRECTIONS_REQUESTED ? 1 : 0);
         verify(reviews, times(1)).saveAndFlush(any());
-        // The decision's audit row, plus one for the release authorization of an approval; the retry adds none.
-        verify(audit, times(decision == ProofReviewDecision.APPROVED ? 2 : 1)).record(any(), any(), any(), any());
+        // The decision's audit row, plus one for the release authorization of an approval or the dispute a rejection opens; the retry adds none.
+        verify(audit, times(decision == ProofReviewDecision.APPROVED || decision == ProofReviewDecision.REJECTED ? 2 : 1))
+                .record(any(), any(), any(), any());
         // A retry writes no second command: the first one was written in the decision's own transaction.
         verify(writer, times(decision == ProofReviewDecision.APPROVED || decision == ProofReviewDecision.REJECTED ? 1 : 0))
                 .writeOnce(any(), any(), anyInt(), any(), any(), any(), any());
@@ -233,7 +247,7 @@ class ProofReviewServiceImplTest {
     void decisionAndCampaignUpdateUsePostgresMicrosecondPrecision() {
         Clock preciseClock = Clock.fixed(Instant.parse("2026-11-07T08:00:00.123456789Z"), ZoneOffset.UTC);
         var preciseService = new ProofReviewServiceImpl(campaigns, new DbProofFacade(submissions), reviews,
-                new ProofReviewMapper(), audit, outbox, preciseClock);
+                new ProofReviewMapper(), audit, outbox, disputeOpener, preciseClock);
 
         var result = preciseService.review(9, 42, 5, request(ProofReviewDecision.APPROVED, null));
 
