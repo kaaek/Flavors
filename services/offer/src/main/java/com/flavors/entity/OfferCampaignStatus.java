@@ -31,4 +31,8 @@ public class OfferCampaignStatus {
     public Long getCreatorId() {
         return creatorId;
     }
+
+    public CampaignStatus getStatus() {
+        return status;
+    }
 }

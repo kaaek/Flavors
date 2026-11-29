@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.is;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -23,6 +24,7 @@ import com.flavors.exception.OfferLockedException;
 import com.flavors.exception.OfferValidationException;
 import com.flavors.platform.outbox.EventCodec;
 import com.flavors.service.OfferService;
+import com.jayway.jsonpath.JsonPath;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -57,7 +59,10 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.rabbitmq.RabbitMQContainer;
 import org.testcontainers.utility.DockerImageName;
@@ -114,6 +119,11 @@ class OfferServiceImplIT {
 
     @Autowired
     EventCodec codec;
+
+    @DynamicPropertySource
+    static void claimKeys(DynamicPropertyRegistry registry) {
+        OfferClaimServiceIT.claimKeys(registry);
+    }
 
     // TC-F10.1.1
     @Test
@@ -515,15 +525,25 @@ class OfferServiceImplIT {
         assertThat(state(brand, campaign)).isEqualTo(OfferState.PAUSED);
     }
 
-    // EEC-95 T24: the real broker delivers the transitions that determine storefront eligibility.
+    // EEC-95 T24 / EEC-42: the real broker drives storefront eligibility and diner claim availability.
     @Test
-    void consumingRemovalEndsTheOfferAndNeitherDuplicateNorStaleDeliveryRestoresIt() throws Exception {
+    void consumingRemovalEndsTheOfferAndItsClaimsEvenAfterDuplicateAndStaleDelivery() throws Exception {
         Brand brand = brand("Hamra");
         long creator = creator();
+        jdbc.update("UPDATE creator_profile SET storefront_slug = ? WHERE user_id = ?", "t24-" + creator, creator);
         long campaign = draft(brand, creator);
         long offer = service.save(brand.id, campaign, minimal(20)).id();
         jdbc.update("UPDATE campaign SET status = 'ACTIVE' WHERE id = ?", campaign);
         assertThat(service.listLiveForCreator(creator)).isEmpty();
+        var claimRequest = post("/api/public/offers/{offerId}/claims", offer)
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"phone":"+12025550123","consentAccepted":true}
+                        """);
+        var csrf = mvc.perform(claimRequest).andExpect(status().isForbidden()).andReturn()
+                .getResponse().getCookie("XSRF-TOKEN");
+        assertThat(csrf).isNotNull();
+        claimRequest.cookie(csrf).header("X-XSRF-TOKEN", csrf.getValue());
+        mvc.perform(claimRequest).andExpect(status().isNotFound());
         awaitConsumed(publishChange(brand, creator, campaign, "AWAITING_PAYMENT", "ACTIVE", 1));
 
         assertThat(state(brand, campaign)).isEqualTo(OfferState.LIVE);
@@ -532,6 +552,13 @@ class OfferServiceImplIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.offers.length()").value(1))
                 .andExpect(jsonPath("$.offers[0].id").value(is(offer), Long.class));
+        var issuedClaim = mvc.perform(claimRequest).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UNUSED"))
+                .andExpect(jsonPath("$.offer.restaurant").value("Karim Burgers"))
+                .andReturn().getResponse();
+        String token = JsonPath.read(issuedClaim.getContentAsString(), "$.qrToken");
+        var getClaim = get("/api/public/claims").header("X-Claim-Token", token);
+        mvc.perform(getClaim).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("UNUSED"));
 
         Instant removedAt = Instant.parse("2026-11-28T10:00:00Z");
         UUID removal = UUID.randomUUID();
@@ -557,6 +584,15 @@ class OfferServiceImplIT {
                         .header(InternalOffersV1.KEY_HEADER, "test-internal-key"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.offers").isEmpty());
+        mvc.perform(claimRequest).andExpect(status().isConflict());
+        mvc.perform(claimRequest.content("""
+                {"phone":"+12025550124","consentAccepted":true}
+                """)).andExpect(status().isConflict());
+        mvc.perform(getClaim).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UNAVAILABLE"))
+                .andExpect(jsonPath("$.qrToken").doesNotExist());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM offer_claim WHERE offer_id = ?", Long.class, offer))
+                .isEqualTo(1);
     }
 
     @ParameterizedTest

@@ -992,8 +992,8 @@ The gateway and Kubernetes Service route these paths to `services/offer` (EEC-10
   (campaign `ACTIVE` only, as FR-F10.4 and V4 say), `IN_REVIEW` (campaign `PROOF_SUBMITTED` or `CORRECTIONS_REQUESTED`: the creator
   has posted, the campaign never goes back to `ACTIVE`, so the offer has stopped), `PAUSED` (campaign `DISPUTED`), otherwise
   `NOT_LIVE_YET`.
-  The response also carries `redemptions` (rows in `redemption`) and `editable`. The claim and redemption stories (UC-F10.2, UC-F11.1)
-  must check the same state, plus the day, hours, branch, minimum bill and per-person limit.
+  The response also carries `redemptions` (rows in `redemption`) and `editable`. Claims check this same state, the
+  restaurant-local schedule and the per-person limit. Redemption also checks the branch and minimum bill.
 - **Code:** `Offer` (entity, `@ElementCollection` for `offer_branch`; `valid_days` is the V4 bitmask, Monday = 1 ... Sunday = 64, every
   day = 127), `OfferRepository`, `OfferMapper`, `BrandOfferController`, and `OfferExceptionHandler` (its own advice, so it does not touch
   `GlobalExceptionHandler`). No migration: V4 already has the tables.
@@ -1025,17 +1025,18 @@ This extraction adds neither a migration nor a foreign key.
   the shared internal key and is reachable only directly from the internal network. The gateway does not forward it.
   The storefront response fields stay the same. At the EEC-101 cutover, keep creator's storefront and remove the
   monolith storefront and its temporary client together.
-- Brand offer reads and storefront listings use the same expiry and redemption-cap rules. For EEC-57, storefronts get
-  campaign eligibility from offer's `offer_campaign_status` projection. Offer applies `campaign.status-changed` through
-  its RabbitMQ inbox and only accepts newer campaign versions. The brand's offer view also reads committed removals
-  from the projection. The storefront shows valid days and hours as restrictions. EEC-42 and EEC-49 must enforce the
-  schedule when a diner attempts to claim or redeem.
+- Brand offer reads, storefront listings, and diner claims use the same expiry and redemption-cap rules. Storefronts
+  and diner claims get campaign eligibility from offer's `offer_campaign_status` projection. Offer applies
+  `campaign.status-changed` through its RabbitMQ inbox and only accepts newer campaign versions. The brand's offer view
+  also reads committed removals from the projection. The storefront shows valid days and hours as restrictions. The
+  offer service checks the schedule at claim time (EEC-42), and EEC-49 must enforce it at redemption time.
 
 | Temporary cross-domain access | Purpose |
 |---|---|
-| Offer service reads `campaign.id`, `brand_id`, `creator_id`, `status` | Scope brand requests and preserve pre-activation offer editing. A save locks the campaign row to serialize against activation and concurrent saves. Public storefront eligibility reads offer's projection. |
+| Offer service reads `campaign.id`, `brand_id`, `creator_id`, `status` | Scope brand requests, link offers to creators and preserve pre-activation offer editing. The brand save locks the campaign row to serialize with activation and concurrent saves. |
 | Offer service reads `branch.id`, `brand_id`, `name`, `location` | Validate selected branches and show public locations in the storefront. |
 | Offer service reads `brand.user_id`, `business_name` | Display the restaurant name in the storefront. |
+| Offer service reads `creator_profile.user_id`, `verification_status`, `storefront_slug` and `app_user.id`, `status` (EEC-42) | Issue and show diner claims only while the creator's storefront is public: approved, active and with a slug. |
 | Offer service appends to the shared `audit_log` | Keep the existing offer audit events in the offer transaction. Audit identifies the caller from the JWT. |
 | Monolith reads `redemption.campaign_id`, `bill_cents`, `discount_cents` | Keep portfolio redemption counts and ROI using read-only SQL until the creator service owns that view. |
 
@@ -1046,6 +1047,32 @@ projection at runtime. Backend and offer declare the same durable `offer.events-
 events while offer is down. Offer readiness checks PostgreSQL and RabbitMQ.
 Outside Compose and Minikube, set `FLAVORS_OFFER_URL` on the monolith and supply the same `FLAVORS_INTERNAL_KEY`
 to it and the offer service. A deployment of the monolith alone cannot serve the extracted offer API or load storefront offers.
+
+### EEC-42 · Personal offer claims (UC-F10.2)
+
+- An anonymous diner submits a phone number and consent to `POST /api/public/offers/{offerId}/claims`. The
+  offer service checks that the creator has an active public storefront, the offer is live and within its valid
+  local day and hours, and the phone has remaining uses. It returns the existing unused code on retry. Completed
+  redemptions count against the phone's limit. Issuing a code does not reserve a redemption.
+- The claim transaction locks offer's campaign projection row before checking availability or looking up an unused
+  code. This serializes concurrent claims with each other and with the consumer's status updates. An offer with no
+  projection cannot issue a claim. EEC-49 should use the same offer-side lock before applying a redemption. V4's
+  partial unique index also prevents two unused codes for one normalized phone and offer. The claim links to the
+  campaign and creator through the offer.
+- Phone input normalizes to E.164, defaulting to Lebanon for national numbers. V4 stores an AES-GCM ciphertext
+  (12-byte nonce followed by ciphertext and tag), a per-offer HMAC-SHA256 lookup, and the consent timestamp.
+  Neither creator nor public responses contain the phone. Any brand-facing display added with redemption must mask it.
+- The QR encodes a random token only. The page keeps it in `/claim#<token>` so it does not enter request URLs.
+  The page sends `X-Claim-Token` to `GET /api/public/claims`, which returns the claim state and public offer
+  terms with `Cache-Control: no-store`. Once offer consumes `REMOVED`, new claims and claim retries are refused and
+  existing unused claims return `UNAVAILABLE`. Redeemed claims keep their status. A used or unavailable claim hides
+  the QR.
+- Two distinct Base64-encoded 32-byte keys go to the offer service as `FLAVORS_CLAIM_ENCRYPTION_KEY` and
+  `FLAVORS_CLAIM_LOOKUP_KEY`. Compose and the Kubernetes base ship throwaway values; every real environment sets
+  its own and keeps them stable. Missing keys disable new claims while the existing offer routes stay available.
+  See the [local setup](README.md#offer-claim-keys-eec-42).
+- Claims add one temporary cross-domain read (listed in the EEC-102 table): the creator's storefront must be public
+  (approved, active, with a slug), the same rule the storefront page applies.
 
 ## 20. Escrow release and creator payout (UC-F7.2, EEC-45) — simulation built, real payouts blocked
 
@@ -1213,7 +1240,8 @@ Errors preserve last-known data with a stale-data warning. The UI never equates 
 - `GET /api/creator/storefront` gives an authenticated creator their own shareable link information; non-approved creators cannot publish a storefront.
 - The storefront gets offers from the offer service: campaign **ACTIVE**, offer not expired (restaurant-local end-of-expiry day), and successful redemption count strictly below `maxRedemptions` when set. Valid days and hours remain visible restrictions. No data is cached, so each request reflects expiry and caps.
 - The public DTO includes only creator display information, restaurant name, branch names/locations, and offer conditions. It never exposes diner identifiers, private campaign budgets, internal IDs for users, or redemption details.
-- `/s/:slug` is the public SPA route; creators copy the link from `/creator/storefront`. QR claiming and redemption belong to EEC-42/EEC-11, and are not implemented by this story. No Flyway migration is required.
+- `/s/:slug` is the public SPA route; creators copy the link from `/creator/storefront`. Diners can claim an offer and
+  open its QR page (EEC-42). Cashier scanning and redemption are part of EEC-49.
 
 ## 21. Identity service and the JWT login (EEC-95 P1a) — built
 

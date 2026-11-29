@@ -30,8 +30,8 @@ import { AppShell } from './layout/AppShell'
 import './layout/layout.css'
 import { LandingPage } from './pages/LandingPage'
 import { NotFoundPage } from './pages/NotFoundPage'
-import { PublicPlaceholder } from './pages/PublicPlaceholder'
 import { CreatorStorefrontPage } from './pages/CreatorStorefrontPage'
+import { DinerClaimPage } from './pages/DinerClaimPage'
 import { StorefrontLinkPage } from './creator/StorefrontLinkPage'
 import { RegisterChoicePage } from './pages/RegisterChoicePage'
 import { BrandRegistrationPage } from './registration/BrandRegistrationPage'
@@ -63,15 +63,7 @@ export function AppRoutes() {
       <Route path="/register/brand" element={<BrandRegistrationPage />} />
       <Route path="/register/creator" element={<CreatorRegistrationPage />} />
       <Route path="/s/:slug" element={<CreatorStorefrontPage />} />
-      <Route
-        path="/claim/:token"
-        element={
-          <PublicPlaceholder
-            title="Your offer"
-            note="This public page arrives with the offer story."
-          />
-        }
-      />
+      <Route path="/claim" element={<DinerClaimPage />} />
 
       <Route element={<RoleArea role="CREATOR" />}>
         <Route path="/creator" element={<CreatorHome />} />

@@ -72,3 +72,6 @@ flavors:
       default-filter-chain: false
   internal:
     key: ${FLAVORS_INTERNAL_KEY:}
+  claim:
+    encryption-key: ${FLAVORS_CLAIM_ENCRYPTION_KEY:}
+    lookup-key: ${FLAVORS_CLAIM_LOOKUP_KEY:}

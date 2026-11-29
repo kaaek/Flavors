@@ -1,8 +1,10 @@
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiFetch } from '../api/client'
 import { CreatorStorefrontPage } from './CreatorStorefrontPage'
+import { DinerClaimPage } from './DinerClaimPage'
 
 vi.mock('../api/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/client')>()),
@@ -19,6 +21,7 @@ function page() {
     <MemoryRouter initialEntries={['/s/lara-eats']}>
       <Routes>
         <Route path="/s/:slug" element={<CreatorStorefrontPage />} />
+        <Route path="/claim" element={<DinerClaimPage />} />
       </Routes>
     </MemoryRouter>,
   )
@@ -66,6 +69,47 @@ describe('public creator storefront', () => {
     })
     page()
     expect(await screen.findByText('No offers yet')).toBeInTheDocument()
+  })
+
+  it('asks for consent then sends the diner to the personal QR and conditions', async () => {
+    const diner = userEvent.setup()
+    const token = 'a'.repeat(43)
+    const offer = {
+      id: 7,
+      restaurant: 'Burger House',
+      discountPercent: 20,
+      expiresOn: '2030-02-01',
+      validDays: ['MONDAY'],
+      validFrom: '12:00',
+      validTo: '17:00',
+      minPurchaseCents: 2000,
+      perPersonLimit: 1,
+      branches: [{ name: 'Downtown', location: 'Beirut' }],
+    }
+    fetchMock
+      .mockResolvedValueOnce({ displayName: 'Lara', offers: [offer] })
+      .mockResolvedValueOnce({ qrToken: token, status: 'UNUSED', offer })
+      .mockResolvedValueOnce({ qrToken: null, status: 'UNUSED', offer })
+    page()
+    await diner.click(await screen.findByRole('button', { name: 'Claim offer' }))
+    await diner.type(screen.getByRole('textbox', { name: 'Phone number' }), '+1 202 555 0123')
+    await diner.click(screen.getByRole('button', { name: 'Get my QR code' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Accept the consent notice')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    await diner.click(screen.getByRole('checkbox'))
+    await diner.click(screen.getByRole('button', { name: 'Get my QR code' }))
+    expect(await screen.findByTitle('Your personal QR code')).toBeInTheDocument()
+    expect(screen.getByText('Valid until 2030-02-01')).toBeInTheDocument()
+    expect(screen.getByText(/Downtown/)).toBeInTheDocument()
+    expect(screen.queryByText('+1 202 555 0123')).not.toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledWith('/api/public/offers/7/claims', {
+      method: 'POST',
+      body: { phone: '+1 202 555 0123', consentAccepted: true },
+    })
+    expect(fetchMock).toHaveBeenCalledWith('/api/public/claims', {
+      headers: { 'X-Claim-Token': token },
+    })
   })
 
   it('handles missing or suspended storefronts safely', async () => {

@@ -3,12 +3,15 @@ package com.flavors.repository;
 import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.entity.Offer;
 import com.flavors.entity.OfferCampaignStatus;
+import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
+import org.springframework.data.repository.query.Param;
 
 public interface OfferCampaignStatusRepository extends Repository<OfferCampaignStatus, Long> {
 
@@ -26,6 +29,22 @@ public interface OfferCampaignStatusRepository extends Repository<OfferCampaignS
 
     Optional<OfferCampaignStatus> findByCampaignIdAndBrandIdAndStatus(long campaignId, long brandId,
                                                                       CampaignStatus status);
+
+    Optional<OfferCampaignStatus> findById(Long campaignId);
+
+    /** Serializes claim issuance with other claims and the consumer's versioned updates. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select c from OfferCampaignStatus c where c.campaignId = :campaignId")
+    Optional<OfferCampaignStatus> findByIdForUpdate(@Param("campaignId") long campaignId);
+
+    @Query(value = """
+            SELECT EXISTS (
+                SELECT 1 FROM creator_profile cp JOIN app_user u ON u.id = cp.user_id
+                WHERE cp.user_id = :creatorId AND cp.verification_status = 'APPROVED'
+                  AND cp.storefront_slug IS NOT NULL AND u.status = 'ACTIVE'
+            )
+            """, nativeQuery = true)
+    boolean isPublicCreator(@Param("creatorId") long creatorId);
 
     /** Apply within the inbox transaction. An older or repeated transition cannot overwrite a newer snapshot. */
     @Modifying
