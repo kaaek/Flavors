@@ -1,0 +1,98 @@
+package com.flavors.campaign.messaging;
+
+import com.flavors.campaign.api.CampaignStatus;
+import com.flavors.campaign.entity.Campaign;
+import com.flavors.campaign.repository.CampaignRepository;
+import com.flavors.contracts.EventEnvelope;
+import com.flavors.contracts.events.v1.CampaignProofSubmissionAcceptedV1;
+import com.flavors.contracts.events.v1.CampaignProofSubmissionRefusedV1;
+import com.flavors.contracts.events.v1.ProofSubmissionSubmittedV1;
+import com.flavors.platform.outbox.OutboxWriter;
+import com.flavors.service.AuditLogger;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
+
+/**
+ * What campaign does with the messages it receives. Every method runs inside the consumer's inbox transaction
+ * ({@code EventConsumer}), so its changes, its audit rows and the events it writes commit together, once per message.
+ */
+@Component
+public class CampaignEventHandlers {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(CampaignEventHandlers.class);
+
+    /** Timer C: the brand has five days from the moment campaign accepts the proof (design S2). */
+    static final Duration REVIEW_PERIOD = Duration.ofDays(5);
+
+    private final CampaignRepository campaigns;
+    private final OutboxWriter outbox;
+    private final AuditLogger audit;
+    private final Clock clock;
+
+    @Autowired
+    public CampaignEventHandlers(CampaignRepository campaigns, OutboxWriter outbox, AuditLogger audit) {
+        this(campaigns, outbox, audit, Clock.systemUTC());
+    }
+
+    CampaignEventHandlers(CampaignRepository campaigns, OutboxWriter outbox, AuditLogger audit, Clock clock) {
+        this.campaigns = campaigns;
+        this.outbox = outbox;
+        this.audit = audit;
+        this.clock = clock;
+    }
+
+    /**
+     * Saga S2. The proof service committed the creator's final submission. Under the campaign row lock campaign accepts
+     * it (PROOF_SUBMITTED, Timer C starts) or refuses it, and tells proof either way; a refusal makes proof put the
+     * submission back to a draft. The lock and the re-check are what keep a proof from being accepted after the
+     * campaign moved on (a cancel, an expiry, another round).
+     */
+    public void onProofSubmitted(EventEnvelope<ProofSubmissionSubmittedV1> event) {
+        ProofSubmissionSubmittedV1 submitted = event.payload();
+        Campaign campaign = campaigns.findByIdForUpdate(submitted.campaignId()).orElse(null);
+        if (campaign == null) {
+            refuse(submitted, null, "The campaign does not exist.");
+            return;
+        }
+        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        boolean accepting = (campaign.getStatus() == CampaignStatus.ACTIVE
+                || campaign.getStatus() == CampaignStatus.CORRECTIONS_REQUESTED)
+                && campaign.currentProofRound() == submitted.round();
+        if (accepting) {
+            Instant deadline = now.plus(REVIEW_PERIOD);
+            campaign.acceptProofSubmission(submitted.submissionId(), submitted.round(), now, deadline);
+            audit.record("PROOF_SUBMISSION_ACCEPTED", "campaign", campaign.getId(), Map.of(
+                    "submissionId", submitted.submissionId(), "round", submitted.round(),
+                    "reviewDeadline", deadline.toString()));
+            outbox.write(CampaignProofSubmissionAcceptedV1.TYPE, CampaignProofSubmissionAcceptedV1.VERSION,
+                    "campaign", String.valueOf(campaign.getId()), campaign.getStateVersion(),
+                    new CampaignProofSubmissionAcceptedV1(campaign.getId(), submitted.submissionId(),
+                            submitted.round(), deadline));
+        } else if (campaign.getStatus() == CampaignStatus.PROOF_SUBMITTED
+                && campaign.getCurrentSubmissionId() != null
+                && campaign.getCurrentSubmissionId() == submitted.submissionId()) {
+            // The same submission again under another message id: it is already accepted, nothing changes.
+            LOGGER.info("Proof submission {} of campaign {} was already accepted.", submitted.submissionId(),
+                    campaign.getId());
+        } else {
+            refuse(submitted, campaign, "The campaign no longer accepts proof for round " + submitted.round()
+                    + " (it is " + campaign.getStatus() + ").");
+        }
+    }
+
+    private void refuse(ProofSubmissionSubmittedV1 submitted, Campaign campaign, String reason) {
+        audit.record("PROOF_SUBMISSION_REFUSED", "campaign", submitted.campaignId(), Map.of(
+                "submissionId", submitted.submissionId(), "round", submitted.round(), "reason", reason));
+        outbox.write(CampaignProofSubmissionRefusedV1.TYPE, CampaignProofSubmissionRefusedV1.VERSION, "campaign",
+                String.valueOf(submitted.campaignId()), campaign == null ? null : campaign.getStateVersion(),
+                new CampaignProofSubmissionRefusedV1(submitted.campaignId(), submitted.submissionId(),
+                        submitted.round(), reason));
+    }
+}

@@ -361,7 +361,7 @@ class ProofReviewServiceImplTest {
         service.review(9, 42, 5, request(ProofReviewDecision.CORRECTIONS_REQUESTED, null));
         Instant resubmitted = NOW.plus(Duration.ofDays(2));
 
-        campaign.markProofSubmitted(resubmitted, resubmitted.plus(Duration.ofDays(5)));
+        campaign.acceptProofSubmission(7, 2, resubmitted, resubmitted.plus(Duration.ofDays(5)));
 
         assertThat(campaign.getProofReviewDeadline()).isEqualTo(resubmitted.plus(Duration.ofDays(5)));
         assertThat(campaign.getStatus()).isEqualTo(CampaignStatus.PROOF_SUBMITTED);

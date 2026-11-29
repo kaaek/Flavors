@@ -63,25 +63,11 @@ public interface CampaignFacade {
     void requireReceivedByCreator(long creatorId, long campaignId);
 
     // ---- proof: delivering the work (UC-F5.1) ------------------------------------------------------------------
-    // Since EEC-95 P2a the proof service is a separate deployable. It reads these through campaign's internal HTTP API
-    // (InternalCampaignsV1); neither call holds a lock for the caller, because no transaction spans the two services.
+    // Since EEC-95 P2a the proof service is a separate deployable. It reads this through campaign's internal HTTP API
+    // (InternalCampaignsV1); the call holds no lock for the caller, because no transaction spans the two services. The final
+    // submit is the proof.submission-submitted event, handled by campaign.messaging.CampaignEventHandlers (saga S2).
 
     /** @throws com.flavors.exception.DeliveryProofNotFoundException if there is no such campaign */
     ProofCampaign proofCampaign(long campaignId);
 
-    /**
-     * The creator sent the final proof for {@code round}. INTERIM partial saga (EEC-95 P2a, replaced by the
-     * {@code proof.submission-submitted} outbox event in P2b): the proof service has already committed the submission
-     * and now asks campaign to accept it. In its own transaction, under the campaign row lock, this re-checks that the
-     * campaign still accepts proof for that round, then moves it to PROOF_SUBMITTED and starts Timer C counting.
-     *
-     * <p>Idempotent: if the campaign is already PROOF_SUBMITTED for this round, nothing changes and the current state is
-     * returned, so the proof service can repeat the call after a timeout.
-     *
-     * @return the campaign as it is now
-     * @throws com.flavors.exception.DeliveryProofNotFoundException if there is no such campaign
-     * @throws com.flavors.exception.DeliveryProofConflictException if the campaign no longer accepts proof for this
-     *         round (cancelled, expired, another round, ...); nothing was changed
-     */
-    ProofCampaign acceptProofSubmission(long campaignId, int round, Instant submittedAt, Instant reviewDeadline);
 }

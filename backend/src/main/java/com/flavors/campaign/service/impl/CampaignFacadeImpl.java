@@ -9,16 +9,13 @@ import com.flavors.campaign.entity.Campaign;
 import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.exception.CampaignNotFoundException;
 import com.flavors.exception.CampaignResponseStateException;
-import com.flavors.exception.DeliveryProofConflictException;
 import com.flavors.exception.DeliveryProofNotFoundException;
 import java.time.Instant;
 import java.util.Objects;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
- * The campaign's published interface for payment and proof. Joins the caller's transaction; owns none of its own,
- * except {@link #acceptProofSubmission}, which is an entry point for the proof service's HTTP call.
+ * The campaign's published interface for payment and proof. Joins the caller's transaction; owns none of its own.
  */
 @Service
 public class CampaignFacadeImpl implements CampaignFacade {
@@ -87,25 +84,6 @@ public class CampaignFacadeImpl implements CampaignFacade {
         return campaigns.findById(campaignId)
                 .map(CampaignFacadeImpl::proofCampaignOf)
                 .orElseThrow(DeliveryProofNotFoundException::new);
-    }
-
-    @Override
-    @Transactional
-    public ProofCampaign acceptProofSubmission(long campaignId, int round, Instant submittedAt,
-                                               Instant reviewDeadline) {
-        Campaign campaign = campaigns.findByIdForUpdate(campaignId).orElseThrow(DeliveryProofNotFoundException::new);
-        boolean accepting = campaign.getStatus() == CampaignStatus.ACTIVE
-                || campaign.getStatus() == CampaignStatus.CORRECTIONS_REQUESTED;
-        if (accepting && campaign.currentProofRound() == round) {
-            campaign.markProofSubmitted(submittedAt, reviewDeadline);
-        } else if (campaign.getStatus() == CampaignStatus.PROOF_SUBMITTED && campaign.currentProofRound() == round) {
-            // A repeat of a call that already succeeded (its answer was lost): nothing to do.
-            return proofCampaignOf(campaign);
-        } else {
-            throw new DeliveryProofConflictException("The campaign no longer accepts proof for round " + round
-                    + " (it is " + campaign.getStatus() + ").");
-        }
-        return proofCampaignOf(campaign);
     }
 
     private static ProofCampaign proofCampaignOf(Campaign campaign) {

@@ -14,7 +14,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageBuilder;
 import org.springframework.amqp.core.MessageProperties;
-import org.springframework.amqp.rabbit.core.RabbitTemplate;
 
 /**
  * The consuming side of the outbox pattern, for one queue. A service defines one per queue and gives the
@@ -42,7 +41,7 @@ public class EventConsumer {
     private final Map<String, Registration<?>> handlers;
     private final InboxService inbox;
     private final EventCodec codec;
-    private final RabbitTemplate rabbit;
+    private final MessagePublisher publisher;
     private final MessagingProperties properties;
 
     private EventConsumer(Builder builder) {
@@ -51,7 +50,7 @@ public class EventConsumer {
         this.handlers = Map.copyOf(builder.handlers);
         this.inbox = builder.factory.inbox;
         this.codec = builder.factory.codec;
-        this.rabbit = builder.factory.rabbit;
+        this.publisher = builder.factory.publisher;
         this.properties = builder.factory.properties;
     }
 
@@ -152,11 +151,7 @@ public class EventConsumer {
     }
 
     private void publish(String exchange, String routingKey, Message message) {
-        rabbit.invoke(operations -> {
-            operations.send(exchange, routingKey, message);
-            operations.waitForConfirmsOrDie(5000);
-            return null;
-        });
+        publisher.publish(exchange, routingKey, message);
     }
 
     private static int attemptOf(Message message) {
@@ -187,13 +182,14 @@ public class EventConsumer {
 
         private final InboxService inbox;
         private final EventCodec codec;
-        private final RabbitTemplate rabbit;
+        private final MessagePublisher publisher;
         private final MessagingProperties properties;
 
-        public Factory(InboxService inbox, EventCodec codec, RabbitTemplate rabbit, MessagingProperties properties) {
+        public Factory(InboxService inbox, EventCodec codec, MessagePublisher publisher,
+                       MessagingProperties properties) {
             this.inbox = inbox;
             this.codec = codec;
-            this.rabbit = rabbit;
+            this.publisher = publisher;
             this.properties = properties;
         }
 

@@ -112,43 +112,4 @@ class CampaignFacadeImplTest {
         when(campaigns.findById(43L)).thenReturn(Optional.empty());
         assertThatThrownBy(() -> facade.proofCampaign(43L)).isInstanceOf(DeliveryProofNotFoundException.class);
     }
-
-    @Test
-    void acceptingProofMovesTheLockedCampaignWhenItIsAcceptingThatRound() {
-        Campaign campaign = campaign(CampaignStatus.ACTIVE, 9L, 7L, null);
-
-        facade.acceptProofSubmission(42L, 2, NOW, NOW.plusSeconds(3600));
-
-        verify(campaign).markProofSubmitted(NOW, NOW.plusSeconds(3600));
-    }
-
-    @Test
-    void aRepeatedAcceptanceOfTheSameRoundChangesNothing() {
-        Campaign campaign = campaign(CampaignStatus.PROOF_SUBMITTED, 9L, 7L, null);
-
-        ProofCampaign answer = facade.acceptProofSubmission(42L, 2, NOW, NOW.plusSeconds(3600));
-
-        assertThat(answer.status()).isEqualTo(CampaignStatus.PROOF_SUBMITTED);
-        verify(campaign, never()).markProofSubmitted(any(), any());
-    }
-
-    @Test
-    void aCampaignThatMovedOnRefusesTheProofAndStaysAsItWas() {
-        for (CampaignStatus status : new CampaignStatus[] {CampaignStatus.CANCELLED, CampaignStatus.EXPIRED,
-                CampaignStatus.DISPUTED, CampaignStatus.COMPLETED}) {
-            Campaign campaign = campaign(status, 9L, 7L, null);
-            assertThatThrownBy(() -> facade.acceptProofSubmission(42L, 2, NOW, NOW.plusSeconds(3600)))
-                    .isInstanceOf(DeliveryProofConflictException.class);
-            verify(campaign, never()).markProofSubmitted(any(), any());
-        }
-    }
-
-    @Test
-    void anotherRoundIsRefusedEvenWhenTheCampaignIsAcceptingProof() {
-        Campaign campaign = campaign(CampaignStatus.ACTIVE, 9L, 7L, null);
-
-        assertThatThrownBy(() -> facade.acceptProofSubmission(42L, 1, NOW, NOW.plusSeconds(3600)))
-                .isInstanceOf(DeliveryProofConflictException.class);
-        verify(campaign, never()).markProofSubmitted(any(), any());
-    }
 }

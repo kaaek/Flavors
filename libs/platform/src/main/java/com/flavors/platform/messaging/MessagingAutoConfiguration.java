@@ -47,10 +47,17 @@ public class MessagingAutoConfiguration {
         return new EventCodec(json);
     }
 
+    /** Republishes a message to the retry or dead-letter exchange, waiting for the broker's confirm. */
     @Bean
     @ConditionalOnMissingBean
-    EventConsumer.Factory eventConsumerFactory(InboxService inbox, EventCodec codec, RabbitTemplate rabbit,
+    MessagePublisher messagePublisher(RabbitTemplate rabbit) {
+        return new RabbitMessagePublisher(rabbit);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    EventConsumer.Factory eventConsumerFactory(InboxService inbox, EventCodec codec, MessagePublisher publisher,
                                                MessagingProperties properties) {
-        return new EventConsumer.Factory(inbox, codec, rabbit, properties);
+        return new EventConsumer.Factory(inbox, codec, publisher, properties);
     }
 }
