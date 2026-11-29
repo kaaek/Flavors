@@ -63,9 +63,9 @@ class RevocationEventsIT {
         Instant changedAt = Instant.now();
         tx.executeWithoutResult(status -> {
             outbox.write(UserStatusChangedV1.TYPE, UserStatusChangedV1.VERSION, "user", "9002", null,
-                    new UserStatusChangedV1(9002, "ACTIVE", changedAt));
+                    new UserStatusChangedV1(9002, "ACTIVE", changedAt, "active@example.com"));
             outbox.write(UserStatusChangedV1.TYPE, UserStatusChangedV1.VERSION, "user", "9003", null,
-                    new UserStatusChangedV1(9003, "SUSPENDED", changedAt));
+                    new UserStatusChangedV1(9003, "SUSPENDED", changedAt, "suspended@example.com"));
         });
 
         Awaitility.await().atMost(Duration.ofSeconds(20)).untilAsserted(() ->

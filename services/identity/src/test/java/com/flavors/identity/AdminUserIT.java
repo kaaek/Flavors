@@ -113,7 +113,9 @@ class AdminUserIT {
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM outbox WHERE type = ? AND version = 1 AND aggregate_type = 'user'
                     AND aggregate_id = ? AND payload->>'userId' = ? AND payload->>'status' = 'SUSPENDED'
-                """, Long.class, UserStatusChangedV1.TYPE, creator.getId().toString(), creator.getId().toString()))
+                    AND payload->>'email' = ?
+                """, Long.class, UserStatusChangedV1.TYPE, creator.getId().toString(), creator.getId().toString(),
+                creator.getEmail()))
                 .isOne();
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM outbox WHERE type = ? AND aggregate_id = ? AND payload->>'reason' = 'SUSPENDED'

@@ -1305,7 +1305,8 @@ browser                      gateway                identity                    
 - **Suspension (EEC-56):** the admin console links to Manage users. A suspension stores the actor and reason
   in `audit_log` and queues `UserStatusChangedV1` and `UserSessionsRevokedV1` in the same transaction.
   Repeating a suspension returns 409. Admin accounts and incomplete registrations cannot be suspended.
-  An affected user sees the existing suspension message at sign-in.
+  An affected user sees the existing suspension message at sign-in. `UserStatusChangedV1` carries the account's
+  email (added as an optional field), so the notification service (EEC-103) can tell the user without calling identity.
 
 **The monolith** is now a JWT resource server: `SecurityConfig` builds the platform's rules (`libs/platform`)
 with a `CurrentUser` rebuilt from the claims. Spring Session JDBC, mail, login, logout, reset and MFA code were

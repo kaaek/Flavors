@@ -65,7 +65,7 @@ public class AdminUserService {
         }
         audit.record("USER_SUSPENDED", "app_user", userId, Map.of("reason", reason.strip()));
         outbox.write(UserStatusChangedV1.TYPE, UserStatusChangedV1.VERSION, "user", String.valueOf(userId),
-                null, new UserStatusChangedV1(userId, UserStatus.SUSPENDED.name(), now));
+                null, new UserStatusChangedV1(userId, UserStatus.SUSPENDED.name(), now, user.getEmail()));
         sessions.revokeAll(userId, "SUSPENDED");
         return new AdminUserResponse(userId, user.getEmail(), user.getRole(), UserStatus.SUSPENDED);
     }

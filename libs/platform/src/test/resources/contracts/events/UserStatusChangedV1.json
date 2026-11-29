@@ -1,5 +1,6 @@
 {
   "userId": 7,
   "status": "SUSPENDED",
-  "changedAt": "2026-11-28T10:00:00Z"
+  "changedAt": "2026-11-28T10:00:00Z",
+  "email": "creator@example.com"
 }
