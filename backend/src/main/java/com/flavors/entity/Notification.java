@@ -27,6 +27,12 @@ public class Notification {
     public static final String ESCROW_HELD = "ESCROW_HELD";
     /** Timer B ran out: nothing was charged (both sides, FR-F7.6). */
     public static final String CAMPAIGN_PAYMENT_EXPIRED = "CAMPAIGN_PAYMENT_EXPIRED";
+    /** The campaign was cancelled by the brand or the creator (both sides, UC-F9.1). */
+    public static final String CAMPAIGN_CANCELLED = "CAMPAIGN_CANCELLED";
+    /** The brand's payment went back to it after a cancellation (both sides, FR-F9.2, FR-F9.4). */
+    public static final String ESCROW_REFUNDED = "ESCROW_REFUNDED";
+    /** The brand moved the last posting date (the creator, FR-F9.4). */
+    public static final String POSTING_DATE_EXTENDED = "POSTING_DATE_EXTENDED";
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;

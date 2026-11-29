@@ -6,6 +6,7 @@ import com.flavors.contracts.MessageIds;
 import com.flavors.contracts.commands.v1.AuthorizeReleaseV1;
 import com.flavors.contracts.commands.v1.ClosePaymentWindowV1;
 import com.flavors.contracts.commands.v1.FreezeEscrowV1;
+import com.flavors.contracts.commands.v1.RefundEscrowV1;
 import com.flavors.contracts.events.v1.CampaignActivatedV1;
 import com.flavors.platform.outbox.OutboxWriter;
 import java.time.Instant;
@@ -57,6 +58,18 @@ public class CampaignOutbox {
     public void closePaymentWindow(Campaign campaign, String reason) {
         write(campaign, ClosePaymentWindowV1.TYPE, ClosePaymentWindowV1.VERSION,
                 new ClosePaymentWindowV1(campaign.getId(), reason, campaign.getStateVersion()));
+    }
+
+    /**
+     * Saga S6 (EEC-55): the campaign was cancelled with a full refund (before work started, or no proof by the last
+     * posting date). Campaign decided the money outcome; payment executes it and answers with
+     * {@code payment.escrow-refunded}. The amount is the whole escrow, which activation checked equals the agreed price.
+     *
+     * @param reason {@code CANCELLED_BEFORE_WORK} or {@code NO_PROOF_BY_DEADLINE}
+     */
+    public void refundEscrowForCancellation(Campaign campaign, String reason, long cancellationId) {
+        write(campaign, RefundEscrowV1.TYPE, RefundEscrowV1.VERSION, new RefundEscrowV1(campaign.getId(), reason,
+                campaign.getAgreedPriceCents(), cancellationId, campaign.getStateVersion()));
     }
 
     /** Saga S1: this charge activated the campaign. Payment uses it to repair a hold that did not commit. */

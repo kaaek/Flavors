@@ -36,33 +36,33 @@ Test classes are in `backend/src/test/java/com/flavors/` unless a module is name
 | T5 activation committed, payment crashed before the hold | yes | **pass** | P2b `PaymentSagaIT` |
 | T6 stale payability, Timer B, then payment | yes | **pass**; refund operation **not built** | P2b `PaymentSagaIT`; stack case R2 |
 | T7 campaign down during the paid callback | yes | **pass** | P2b `PaymentSagaIT` (before and after the deadline) |
-| T8 late `PAID` after cancel or expiry | yes | **pass** for expiry (Timer B) and a status forced to `CANCELLED`; real cancellation is **not built** (EEC-55); refund operation **not built** | P2b `PaymentSagaIT`; P2c `PaymentWindowRaceIT` |
+| T8 late `PAID` after cancel or expiry | yes | **pass** for expiry (Timer B) and for a real cancellation (EEC-55): cancel and activation in both lock orders (cancel first: refused, not held, `PAYMENT_NOT_HELD`; activation first: held, and the cancel is a full-refund `RefundEscrow`), and a charge paid after payment closed the attempt. The `NOT_HELD_RETURN` refund operation is **not built** (no refund capability, decision Q2) | P2b `PaymentSagaIT`; P2c `PaymentWindowRaceIT`; EEC-55 `campaign/service/impl/CancellationRaceIT` |
 | T9 approve vs Timer C at the boundary: one `AuthorizeRelease` | yes | **pass** | P2b `ReleaseSagaIT`, `EscrowReleaseTimerCIT`; P2c `campaign/service/impl/ReviewDecisionRaceIT` (all six orders of approve, reject and Timer C) |
-| T10 reject, then Timer C: no `AuthorizeRelease`, escrow `FROZEN` | yes | **pass** for freeze and no authorization. The `DISPUTED` status and the dispute row are **not built** (EEC-54): a rejection leaves the campaign `PROOF_SUBMITTED` | P2b `EscrowFreezingIT`; P2c `ReviewDecisionRaceIT`, `race/MoneyFlowReplayIT`, stack flow 2 |
-| T11 after authorization, cancel, dispute or removal gives 409 and no command | yes | **partial**: the decisions that exist (approve, reject, corrections) are refused after authorization, also while the transfer is in flight. Cancel, dispute and removal are **not built** (EEC-54, 55, 57) | P2b `ReleaseSagaIT`, `EscrowFreezingIT`; P2c `race/PayoutDispatchRecheckIT` |
+| T10 reject, then Timer C: no `AuthorizeRelease`, escrow `FROZEN` | yes | **pass** for freeze and no authorization. The `DISPUTED` status and the dispute row are **not built** (EEC-54): a rejection leaves the campaign `PROOF_SUBMITTED`. **Cancel half (EEC-55) passes**: cancel against approval and against Timer C in both lock orders gives exactly one `AuthorizeRelease`, no refund, freeze or close command, no cancellation row, and the cancel refused (work started: the dispute process's; or the release is already authorized) | P2b `EscrowFreezingIT`; P2c `ReviewDecisionRaceIT`, `race/MoneyFlowReplayIT`, stack flow 2; EEC-55 `CancellationRaceIT` |
+| T11 after authorization, cancel, dispute or removal gives 409 and no command | yes | **partial**: the decisions that exist (approve, reject, corrections) are refused after authorization, also while the transfer is in flight. **Cancel (EEC-55) passes**: refused with 409 and no command or event after an approval or Timer C authorization, for the brand and for the creator, after completion, and while the payout transfer is in flight (the transfer is recorded and the campaign completes). Dispute and removal are **not built** (EEC-54, 57) | P2b `ReleaseSagaIT`, `EscrowFreezingIT`; P2c `race/PayoutDispatchRecheckIT`; EEC-55 `CancellationRaceIT`, `PayoutDispatchRecheckIT` |
 | T12 `AuthorizeRelease` before the hold is retried, not lost | yes | **pass** | P2b `ReleaseSagaIT`, `EscrowFreezingIT` |
 | T13 duplicates and replays have no second effect | yes | **pass**, now for every message of three whole sagas, in order and newest first, on the in-process bus and on a real broker | P2b `ReleaseSagaIT`, `EscrowFreezingIT`, `EscrowCommandServiceImplTest`, `libs/platform` `MessagingIT`; P2c `race/MoneyFlowReplayIT`, `race/MoneyFlowRabbitIT`, `services/proof` `ProofSubmissionReplayIT`; stack case R3 |
 | T14 out-of-order commands (`SettleDispute` before `FreezeEscrow`) | yes | **partial**: a command that is not newer than the escrow's last version is dropped and audited (unit), and replays newest first are harmless. `SettleDispute` is answered with a rejection until it exists (EEC-54) | P2b `EscrowCommandServiceImplTest`; P2c `MoneyFlowReplayIT` |
 | T15 pre-dispatch check false or unreachable: no `submit`, retried later | yes | **pass**. The "alert after 10 tries" is **not built** (a warning is logged each time) | P2b `payment/service/impl/EscrowPayoutIT`; P2c `race/PayoutDispatchRecheckIT` (campaign unreachable 12 times, then back) |
 | T16 `payout-confirmed` twice and after `status-changed`: `COMPLETED` once | yes | **pass** | P2b `campaign/messaging/CampaignEventHandlersIT`; P2c `MoneyFlowReplayIT`, `MoneyFlowRabbitIT` |
 | T17 provider `CONFIRMED` is recorded even if campaign disagrees later | yes | **pass** | P2b `EscrowPayoutIT`; P2c `PayoutDispatchRecheckIT` (rejection and freeze during the transfer) |
-| T18 proof submit and cancel in either order | yes | **partial**: the proof half (replay, refusal and compensation) passes; cancel is **not built** (EEC-55) | P2b `services/proof` `ProofSubmissionSagaIT`; P2c `ProofSubmissionReplayIT` |
+| T18 proof submit and cancel in either order | yes | **partial**: the proof half (replay, refusal and compensation) passes. Cancel (EEC-55): *cancel, then submission* passes (the submission is refused, the campaign stays `CANCELLED`). *Submission, then cancel* is refused with a 409 and recorded, because the dispute that it should open is **not built** (EEC-54: no `DISPUTED` / `DISPUTE_OPENED`) | P2b `services/proof` `ProofSubmissionSagaIT`; P2c `ProofSubmissionReplayIT`; EEC-55 `CampaignCancellationServiceIT` |
 | T19 two admins decide a dispute | yes | **not built** (EEC-54: no decision endpoint, no `settled_at`) | none |
 | T20 60% split settles once | yes | **not built** (EEC-54: `SettleDispute` has no executor, no refund operation) | none |
 | T21 0% and 100% splits | yes | **not built** (EEC-54) | none |
 | T22 two campaign replicas, Timer B and Timer C | yes | **pass** for "one effect per campaign" (the row lock rechecks). The per-job advisory lock that keeps a second runner from even starting is **not built** (efficiency only; the design's "one runner per tick") | P2b `EscrowReleaseTimerCIT`; P2c `PaymentWindowRaceIT` (two Timer B runners) |
 | T23 removal during settlement | no | **not built** (EEC-57) | none |
 | T24 removal of an active campaign | no | **not built** (EEC-57) | none |
-| T25 cancel before work, full refund | no | **not built** (EEC-55) | none |
-| T26 `money_outcome` set after a refund or split | no | **partial**: `RELEASED` only; `REFUNDED` and `SPLIT` need EEC-54, 55 | P2b `CampaignEventHandlersIT` |
+| T25 cancel before work, full refund | no | **partial** (EEC-55): campaign side passes for either side: `CANCELLED`, `FULL_REFUND`, warning to the canceller only, `RefundEscrow(CANCELLED_BEFORE_WORK)` with the whole escrow and the new version, and `money_outcome = REFUNDED` when `payment.escrow-refunded` arrives. **Payment's execution of the refund and the escrow turning `REFUNDED` are not tested**: payment's refund handler is not on develop (EEC-57, pull request 60), so a test stand-in plays payment from the contract | EEC-55 `CampaignCancellationServiceIT` with `support/PaymentRefundStandIn` |
+| T26 `money_outcome` set after a refund or split | no | **partial**: `RELEASED`, and `REFUNDED` after a cancellation (EEC-55, once, replay-safe, a wrong amount or an uncancelled campaign is parked). `REFUNDED` after an admin removal is EEC-57's; `SPLIT` needs EEC-54 | P2b `CampaignEventHandlersIT`; EEC-55 `CampaignCancellationServiceIT` |
 | T27 nightly cross-check of campaign and escrow | no | **not built** (no job, no admin alert) | none |
 | T28 broker down, outbox drains in order | no | **pass** | P2b `libs/platform` `MessagingIT`; P2c `MoneyFlowRabbitIT` (an approval while the broker is paused), stack case R4 |
 
 Result: T1 to T22 hold wherever the code they test exists. Six of the 22 release blockers cannot be fully proven yet,
-because the behaviour does not exist: T19, T20 and T21 not at all, and T11, T14 and T18 for their cancel, dispute and
-settlement halves; and the refund-operation clause of T1, T4, T6 and T8 waits for refunds. All of it waits on three stories:
-refunds and disputes (EEC-54), cancellation (EEC-55) and removal (EEC-57). **Those stories must add their tests when they
-build the behaviour; Gate P2 cannot cover money paths that do not exist.**
+because the behaviour does not exist: T19, T20 and T21 not at all, and T11, T14 and T18 for their dispute and settlement
+halves (their cancel halves were added by EEC-55); and the refund-operation clause of T1, T4, T6 and T8 waits for refunds.
+What is left waits on two stories: disputes and settlement (EEC-54) and removal (EEC-57), and on payment's refund execution.
+**Those stories must add their tests when they build the behaviour; Gate P2 cannot cover money paths that do not exist.**
 
 ## What P2c added
 
@@ -79,6 +79,19 @@ build the behaviour; Gate P2 cannot cover money paths that do not exist.**
 | `services/proof` `ProofSubmissionReplayIT` | two simultaneous submits send once; replays after acceptance and after compensation; a refusal replayed after a new acceptance does not revert it |
 | `payment/service/impl/CutoverHazardsIT` | see the checklist |
 | `deploy/compose/e2e/race_contract_e2e.py` | the black-box subset on the compose stack |
+
+## What EEC-55 (cancel a campaign) added
+
+| Test | Proves |
+|---|---|
+| `campaign/service/impl/CancellationRulesTest` | the stage rules as a table (FR-F9.1 to F9.4): who may cancel in which status, "work started" (the Beirut date after the start date, or an accepted proof), "no proof by the last posting date", the release-authorized refusal |
+| `campaign/service/impl/CampaignCancellationServiceIT` | TC-F9.1.1 to TC-F9.1.4 against a real database: no charge before acceptance; either side before work with the refund command, the warning to the canceller only, the cancellation row and audit (FR-F9.5); work started refused with a 409 and recorded for EEC-54; no proof by the deadline: full refund or one extension; idempotent retries; the refund confirmation applied once; T18 cancel half |
+| `campaign/service/impl/CancellationRaceIT` | T8, T10 and T11 cancel halves, with `LockChoreography` (see the table above) |
+| `campaign/service/impl/CancellationDisputeHookIT` | the hook EEC-54 fills: a gateway that opens the dispute makes the cancellation `WORK_STARTED` / `DISPUTE_OPENED` and sends no refund |
+| `race/PayoutDispatchRecheckIT` (one test added) | a cancel from either side while the payout transfer is in flight is refused and the transfer completes |
+| `campaign/controller/CampaignCancellationControllerTest` | routes per role, the idempotency header, the 404 and 409 answers |
+
+The refund half uses `support/PaymentRefundStandIn`, which plays payment from the P2b contract (`RefundEscrowV1` in, `PaymentEscrowRefundedV1` out) because payment's refund handler is not on develop. When it is, a test can drain the bus instead.
 
 Contracts are frozen in `libs/platform/src/test/resources/contracts` (one JSON sample per record). When a contract changes
 on purpose (the rule is: add fields only; a breaking change gets a new `.v2` type), the sample changes in the same commit and
@@ -154,5 +167,6 @@ What remains, and must be done in the rollout:
   databases are split (P3); the test `theHoldNotificationIsWrittenOnceWhateverRepairsAndRedeliveriesFollow` is the one to keep.
 - [ ] **Campaign's `PaymentFacade` read** works because campaign and payment share a database. It is replaced by a call to
   payment's escrow API in P3; `campaignsReadOfTheEscrow...` becomes the contract test of that call.
+- [ ] **Payment executes cancellation refunds.** Campaign sends `RefundEscrow` with the reasons `CANCELLED_BEFORE_WORK` and `NO_PROOF_BY_DEADLINE` (EEC-55). The refund handler of the removal story (EEC-57) must accept these reasons too, not only `REMOVED_BY_ADMIN`, or payment answers them with `command-rejected`; until then a cancelled campaign's escrow stays `HELD` and `money_outcome` stays empty.
 - [ ] **Behaviour that does not exist yet**: everything marked "not built" above, plus the pre-dispatch "alert after 10
   tries" and the per-job advisory lock for Timers B and C.
