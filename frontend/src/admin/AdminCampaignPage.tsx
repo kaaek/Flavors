@@ -29,9 +29,7 @@ export function AdminCampaignPage() {
     setReason('')
 
     try {
-      const campaign = await apiFetch<Campaign>(
-        `/api/admin/campaigns/${id}`,
-      )
+      const campaign = await apiFetch<Campaign>(`/api/admin/campaigns/${id}`)
       setSelected(campaign)
     } catch (err) {
       setError((err as Error).message)
@@ -50,18 +48,13 @@ export function AdminCampaignPage() {
     setError('')
 
     try {
-      const updated = await apiFetch<Campaign>(
-        `/api/admin/campaigns/${selected.id}/removal`,
-        {
-          method: 'POST',
-          body: { reason: reason.trim() },
-        },
-      )
+      const updated = await apiFetch<Campaign>(`/api/admin/campaigns/${selected.id}/removal`, {
+        method: 'POST',
+        body: { reason: reason.trim() },
+      })
 
       setCampaigns((previous) =>
-        previous.map((campaign) =>
-          campaign.id === updated.id ? updated : campaign,
-        ),
+        previous.map((campaign) => (campaign.id === updated.id ? updated : campaign)),
       )
 
       setSelected(updated)
@@ -94,9 +87,7 @@ export function AdminCampaignPage() {
               <td>{campaign.name}</td>
               <td>{campaign.status}</td>
               <td>
-                <button onClick={() => openCampaign(campaign.id)}>
-                  View
-                </button>
+                <button onClick={() => openCampaign(campaign.id)}>View</button>
               </td>
             </tr>
           ))}
@@ -119,9 +110,7 @@ export function AdminCampaignPage() {
                 void removeCampaign()
               }}
             >
-              <label htmlFor="removalReason">
-                Removal reason
-              </label>
+              <label htmlFor="removalReason">Removal reason</label>
 
               <textarea
                 id="removalReason"
