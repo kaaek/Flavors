@@ -81,11 +81,11 @@ class Internal:
         script = f'exec 3<>/dev/tcp/{parsed.hostname}/{parsed.port or 80}; printf %s "$REQ" >&3; cat <&3'
         out = subprocess.run(COMPOSE + ["exec", "-T", "-e", f"REQ={request}", self.exec_service, "bash", "-c", script],
                              capture_output=True, text=True, timeout=60)
-        raw = out.stdout
+        raw = out.stdout.replace("\r\n", "\n")
         match = re.match(r"HTTP/1\.[01] (\d+)", raw)
         if not match:
             base.fail(f"no HTTP answer from {base_url}{path}: {raw[:200]!r} {out.stderr[:200]!r}")
-        text = raw.split("\r\n\r\n", 1)[1] if "\r\n\r\n" in raw else ""
+        text = raw.split("\n\n", 1)[1] if "\n\n" in raw else ""
         return int(match.group(1)), (json.loads(text) if text.strip().startswith(("{", "[")) else text)
 
 
@@ -253,21 +253,24 @@ def case_r2(args, brand, brand_id, creator_id):
     external_id = urllib.parse.parse_qs(urllib.parse.urlparse(checkout).query)["externalId"][0]
     base.psql(f"UPDATE campaign SET payment_deadline = now() - interval '1 minute' WHERE id = {campaign}")
     base.wait_for("Timer B (campaign) expires the campaign", lambda: base.campaign_status(campaign) == "EXPIRED", 120, 3)
-    base.wait_for("payment closes the open attempt (ClosePaymentWindow)",
-                  lambda: base.psql(f"SELECT t.status FROM payment_transaction t JOIN escrow_payment e ON e.id = t.escrow_id "
-                                    f"WHERE e.campaign_id = {campaign}") == "FAILED", 60, 2)
+    charge = (f"SELECT t.status FROM payment_transaction t JOIN escrow_payment e ON e.id = t.escrow_id "
+              f"WHERE e.campaign_id = {campaign} AND t.type = 'CHARGE'")
+    base.wait_for("payment closes the open attempt (ClosePaymentWindow)", lambda: base.psql(charge) == "FAILED", 60, 2)
     form = urllib.parse.urlencode({"externalId": external_id, "card": "4242424242424242"}).encode()
     brand.request("POST", urllib.parse.urlparse(checkout).path, raw=form, content_type="application/x-www-form-urlencoded")
     base.Session(args.gateway).request("GET", f"/api/public/payments/callback?externalId={external_id}")
-    base.wait_for("the late payment is recorded as received (SUCCEEDED) and not held",
-                  lambda: base.psql(f"SELECT t.status FROM payment_transaction t JOIN escrow_payment e ON e.id = t.escrow_id "
-                                    f"WHERE e.campaign_id = {campaign}") == "SUCCEEDED", 60, 2)
+    base.wait_for("the late payment is recorded as received (the charge is SUCCEEDED) and not held",
+                  lambda: base.psql(charge) == "SUCCEEDED", 60, 2)
     quiet(args)
     assert base.campaign_status(campaign) == "EXPIRED"
-    assert base.escrow_status(campaign) == "PENDING"
+    # Never HELD. The demo gateway returns a late payment by itself (REFUNDED); a provider without refunds leaves PENDING.
+    assert base.escrow_status(campaign) in ("PENDING", "REFUNDED"), base.escrow_status(campaign)
     assert base.psql(f"SELECT count(*) FROM audit_log WHERE action = 'PAYMENT_NOT_HELD' AND entity_id = {campaign}") == "1"
+    assert base.psql(f"SELECT count(*) FROM audit_log WHERE action = 'ESCROW_HELD' AND entity_id = {campaign}") == "0"
     assert base.psql(f"SELECT count(*) FROM outbox WHERE type = 'payment.charge-received-not-held' "
                      f"AND payload->>'campaignId' = '{campaign}'") == "1"
+    assert base.psql(f"SELECT count(*) FROM payment_transaction t JOIN escrow_payment e ON e.id = t.escrow_id "
+                     f"WHERE e.campaign_id = {campaign} AND t.type = 'REFUND'") in ("0", "1")  # returned at most once
     record("R2 T1/T6/T8 Timer B vs a late payment", "PASS", f"(campaign {campaign})")
 
 

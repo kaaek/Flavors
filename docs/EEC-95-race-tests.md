@@ -96,7 +96,13 @@ python deploy/compose/e2e/race_contract_e2e.py --gateway http://localhost:8088 \
 The URLs are parameters: pass `--payment-url ''` for a stack without the payment container (the monolith then owns payment),
 or point them at the deployments of another environment (`--exec-service` names a container in the same network from which
 the internal calls are made). The script reads the contract field lists from the frozen samples, so the in-process and the
-stack runs check the same contract. See the PR description for the result of the run on this branch.
+stack runs check the same contract.
+
+Result on this branch (2026-11-29, `--profile payment`, demo gateway and simulated payouts): C1, C2, R1, R2, R3, R4 and D1
+all PASS, with C2 reading the escrow from the staged `payment` container and the gateway and comparing the two answers (none,
+`HELD`, `FROZEN`). Against the same stack with `--payment-url ''` and `--skip-timer-b`: C1, R1, R3, R4, D1 PASS; C2 and R2
+SKIPPED by choice. R2 also showed the demo gateway returning a late payment by itself (escrow `REFUNDED`); the case accepts
+`PENDING` or `REFUNDED`, never `HELD`.
 
 **What cannot run across processes, and why.** The staged `services/payment` has no money routes, no queue consumers, no
 workers and no relay (docs/Microservices-Payment.md): until the coordinated cutover every payment *action* is executed by
