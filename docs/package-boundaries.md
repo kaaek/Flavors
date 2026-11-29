@@ -41,9 +41,12 @@ com.flavors
 │   ├── controller/   brand and creator campaign endpoints, counter-offer, review, proof review
 │   ├── dto/ entity/ enums/ mapper/ repository/
 │   ├── messaging/    (P2b) CampaignOutbox (writes the commands and events), CampaignEventHandlers and CampaignMessaging
-│   │                 (the consumer of the queue `campaign.events-in`: proof submitted, payout confirmed, command rejected)
+│   │                 (the consumer of the queue `campaign.events-in`: proof submitted, payout confirmed, command rejected,
+│   │                 refunded); (EEC-54) DisputeEventHandlers (`payment.dispute-settled`)
 │   └── service/      CampaignService, CampaignResponseService, CampaignReviewService, ProofReviewService,
-│                     PaymentWindowService (Timer B), EscrowReleaseProcessingService (Timer C)
+│                     PaymentWindowService (Timer B), EscrowReleaseProcessingService (Timer C);
+│                     (EEC-54) DisputeService (evidence, the admin's list and decision) and DisputeOpener (opens a dispute
+│                     for a rejection and, as the CancellationDisputeGateway, for a cancellation after work started)
 │       └── impl/     the implementations, CampaignFacadeImpl, and the three Timer jobs
 ├── proof/      (P2a) the service `services/proof` owns proof submission and evidence storage; here only its client
 │   ├── api/          ProofFacade, SubmissionRef, ProofUnavailableException
@@ -56,7 +59,8 @@ com.flavors
 │   │                 SimulatedPaymentProvider, WhishPaymentProvider, UnavailablePaymentProvider, the payout adapters
 │   ├── controller/ dto/ entity/ enums/ mapper/ repository/
 │   ├── messaging/    (P2b) PaymentMessaging: the consumers of `payment.commands` and `payment.events-in`
-│   └── service/      PaymentService, EscrowCommandService (P2b, executes campaign's commands), EscrowPayoutService;
+│   └── service/      PaymentService, EscrowCommandService (P2b, executes campaign's commands), EscrowPayoutService,
+│                     EscrowSettlementService (EEC-54: executes `SettleDispute` and the refund of a dispute's remainder);
 │                     impl/ has PaymentFacadeImpl, the payout and reconciliation jobs
 └── (everything else stays where it was: see "Outside the three packages")
 ```
@@ -178,14 +182,17 @@ when the data is split.
 
 ### 3.3 From the rest of the monolith into campaign internals (frozen)
 
-`OfferServiceImpl`, `PortfolioServiceImpl`, `PortfolioViewServiceImpl`, `StorefrontService`, `OfferMapper`,
-`PortfolioMapper` and `CreatorPortfolioMapper` read `Campaign`, `Review` or their repositories directly. They are
-offer and creator code and stay put (they are extracted by their own phases, where the read becomes an event replica
-or an API call). The list is frozen: no new class may join it.
+Nothing outside the three packages reads campaign internals any more: offer (EEC-102) and the creator search,
+portfolios and storefronts (EEC-101) run in their own services. See the temporary database reads in
+[Architecture.md](Architecture.md#creator-service-eec-101). The list is frozen: no new class may join it.
+
+Campaign retains read-only `CreatorProfile` and `SocialAccount` mappings in the backend. It reads profiles by
+user ID for display and approval checks, and checks whether a creator has a connected social account before
+accepting a campaign.
 
 ### 3.4 Not couplings: the shared kernel
 
-These stay outside the three packages and every package may use them: `util` (`Money`, `Roi`), `dto.CurrentUser`,
+These stay outside the three packages and every package may use them: `util` (`Money`), `dto.CurrentUser`,
 `enums.Role`, `exception` (all domain exceptions, so the global handler stays in one place), `service.AuditLogger`,
 `service.IdempotencyService`, `entity.Notification` with its repository, and the configuration in `config` (security,
 OpenAPI, SPA forwarding, scheduling). In P2 each service gets its own copy from `libs/platform`.
@@ -224,9 +231,8 @@ No session-based or other old authentication path remains in `campaign`, `proof`
 `SecurityContextHolder` use there is `EscrowPayoutServiceImpl.recordManualReviewEvidence`, which reads the JWT-backed
 `CurrentUser` and requires the admin MFA role.
 
-Not in the money packages, noted for completeness, and left alone: `SocialAccountController` (Instagram connect, creator
-side) still uses an `HttpSession` for the OAuth state, and `V1__foundation.sql` still creates the unused
-`SPRING_SESSION*` tables.
+Creator's `SocialAccountController` uses an `HttpSession` for Instagram OAuth state. The merged
+`V1__foundation.sql` migration still creates the unused `SPRING_SESSION*` tables.
 
 ## 6. Running and extending the check
 

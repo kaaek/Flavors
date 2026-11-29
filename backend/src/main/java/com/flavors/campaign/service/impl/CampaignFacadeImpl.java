@@ -9,8 +9,10 @@ import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.campaign.api.ProofCampaign;
 import com.flavors.campaign.api.ReleaseAuthorizationState;
 import com.flavors.campaign.entity.Campaign;
+import com.flavors.campaign.entity.Dispute;
 import com.flavors.campaign.messaging.CampaignOutbox;
 import com.flavors.campaign.repository.CampaignRepository;
+import com.flavors.campaign.repository.DisputeRepository;
 import com.flavors.exception.CampaignNotFoundException;
 import com.flavors.exception.DeliveryProofNotFoundException;
 import com.flavors.service.AuditLogger;
@@ -38,18 +40,26 @@ public class CampaignFacadeImpl implements CampaignFacade {
     private final CampaignRepository campaigns;
     private final CampaignOutbox outbox;
     private final AuditLogger audit;
+    private final DisputeRepository disputes;
     private final Clock clock;
 
     @Autowired
-    public CampaignFacadeImpl(CampaignRepository campaigns, CampaignOutbox outbox, AuditLogger audit) {
-        this(campaigns, outbox, audit, Clock.systemUTC());
+    public CampaignFacadeImpl(CampaignRepository campaigns, CampaignOutbox outbox, AuditLogger audit,
+                              DisputeRepository disputes) {
+        this(campaigns, outbox, audit, Clock.systemUTC(), disputes);
     }
 
     CampaignFacadeImpl(CampaignRepository campaigns, CampaignOutbox outbox, AuditLogger audit, Clock clock) {
+        this(campaigns, outbox, audit, clock, null);
+    }
+
+    CampaignFacadeImpl(CampaignRepository campaigns, CampaignOutbox outbox, AuditLogger audit, Clock clock,
+                       DisputeRepository disputes) {
         this.campaigns = campaigns;
         this.outbox = outbox;
         this.audit = audit;
         this.clock = clock;
+        this.disputes = disputes;
     }
 
     @Override
@@ -110,6 +120,21 @@ public class CampaignFacadeImpl implements CampaignFacade {
     @Transactional(readOnly = true)
     public ReleaseAuthorizationState releaseAuthorization(long campaignId) {
         Campaign campaign = campaigns.findById(campaignId).orElseThrow(CampaignNotFoundException::new);
+        if (campaign.getStatus() == CampaignStatus.DISPUTED && disputes != null) {
+            // EEC-54: a decided dispute authorizes the release of the creator's share (saga S8). Not the same thing as
+            // an approval's irrevocable authorization (there is no review and no submission), so it is read from the
+            // dispute: decided means final.
+            var decided = disputes.findByCampaignId(campaignId).filter(d -> !d.isOpen());
+            if (decided.isPresent() && decided.get().getCreatorSharePercent() > 0) {
+                Dispute dispute = decided.get();
+                return new ReleaseAuthorizationState(true, "DISPUTE_DECISION", null, null, campaign.getCreatorId(),
+                        campaign.getAgreedPriceCents() == null ? 0 : campaign.getAgreedPriceCents(),
+                        campaign.getStateVersion(), dispute.getId(), dispute.getCreatorSharePercent());
+            }
+            return new ReleaseAuthorizationState(false, null, null, null, campaign.getCreatorId(),
+                    campaign.getAgreedPriceCents() == null ? 0 : campaign.getAgreedPriceCents(),
+                    campaign.getStateVersion());
+        }
         boolean authorized = campaign.isReleaseAuthorized();
         return new ReleaseAuthorizationState(authorized, authorized ? campaign.getReleaseSource().name() : null,
                 campaign.getReleaseSubmissionId(), campaign.getReleaseReviewId(), campaign.getCreatorId(),

@@ -1,0 +1,9 @@
+{
+  "campaignId": 11,
+  "escrowId": 41,
+  "operationId": 51,
+  "kind": "FULL_RELEASE",
+  "feeCents": 9750,
+  "creatorNetCents": 55250,
+  "confirmedAt": "2026-11-28T10:00:00Z"
+}

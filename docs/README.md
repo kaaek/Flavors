@@ -47,7 +47,7 @@ railway.json  Railway build and health-check settings
 
 See [Architecture.md](Architecture.md) for how the system is built and why. The backend's `campaign`, `proof` and
 `payment` packages and the interfaces between them are in [package-boundaries.md](package-boundaries.md): read it before
-adding a payment or campaign feature. The approved EEC-95 designs are the [money-flow design](EEC-95-money-flow-design.md) (states, sagas, events, tests) and the [migration plan](EEC-95-migration-plan.md) (service map, phases, freeze rule, Kubernetes shape).
+adding a payment or campaign feature. The approved EEC-95 designs are the [money-flow design](EEC-95-money-flow-design.md) (states, sagas, events, tests; [which test proves which, and the cutover checklist](EEC-95-race-tests.md)) and the [migration plan](EEC-95-migration-plan.md) (service map, phases, freeze rule, Kubernetes shape).
 
 ## Styling pages (brand identity, EEC-86)
 
@@ -387,7 +387,7 @@ the app or moves the account; then the next daily pull shows "Needs reconnection
 
 ### Daily social refresh (EEC-37)
 
-Every connected account is pulled once a day. A failed
+Every connected account is pulled once a day by the **creator service** (the monolith no longer has this job). A failed
 pull keeps the last figures and shows "Needs reconnection". The job does nothing where the Instagram settings or
 `FLAVORS_TOKEN_ENCRYPTION_KEY` are missing, so a half-configured environment never flags anyone.
 
@@ -395,7 +395,11 @@ pull keeps the last figures and shows "Needs reconnection". The job does nothing
 |---|---|---|
 | `FLAVORS_SOCIAL_REFRESH_CRON` | When the job runs (Spring cron: seconds first) | `0 0 3 * * *` (03:00) |
 | `FLAVORS_SOCIAL_REFRESH_ZONE` | Time zone of the cron | `Asia/Beirut` |
-| `FLAVORS_SOCIAL_REFRESH_ENABLED` | `false` turns the job off | `true` |
+| `FLAVORS_SOCIAL_REFRESH_ENABLED` | `true` turns the job on (creator only). Off when unset | `false` |
+
+**Cutover runbook:** set `FLAVORS_SOCIAL_REFRESH_ENABLED=true` on `creator` in the same release that ships the
+creator extraction (see [services/creator/README.md](../services/creator/README.md)). Until then no refresh runs
+anywhere, so tokens expire and metrics go stale silently.
 
 To try it locally, set the cron to every minute: `FLAVORS_SOCIAL_REFRESH_CRON="0 * * * * *"`.
 

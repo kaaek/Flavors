@@ -78,8 +78,8 @@ export function ProofOutcome({
         </b>
         {review.reason && <p className="fl-quote">{review.reason}</p>}
         <span>
-          Escrow is FROZEN and payment is blocked. Dispute handling will be available through the
-          Sprint 3 EEC-54 workflow.
+          Escrow is FROZEN and payment is blocked. A dispute is open: both sides can add evidence,
+          and an admin decides how the payment is shared.
         </span>
       </div>
     </div>

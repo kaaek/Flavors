@@ -5,7 +5,7 @@ package com.flavors.contracts.commands.v1;
  * cancellation after work started). Nothing can be released meanwhile: only campaign authorizes a release.
  *
  * @param reason          {@code REJECTION} or {@code CANCELLATION}
- * @param disputeId       the dispute this opens; null until disputes exist (EEC-54): today a rejection only freezes
+ * @param disputeId       the dispute this opens (EEC-54); null only in a command written before disputes existed
  * @param reviewId        the rejecting review, when there is one
  * @param campaignVersion the campaign's {@code state_version} after the change
  */

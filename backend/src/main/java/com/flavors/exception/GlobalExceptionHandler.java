@@ -31,17 +31,6 @@ public class GlobalExceptionHandler {
         return problem;
     }
 
-    @ExceptionHandler(DuplicateEmailException.class)
-    ProblemDetail duplicateEmail(DuplicateEmailException exception) {
-        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
-    }
-
-    /** Identity did not answer a registration call: nothing was created, and the user can try again. */
-    @ExceptionHandler(IdentityUnavailableException.class)
-    ProblemDetail identityUnavailable(IdentityUnavailableException exception) {
-        return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, exception.getMessage());
-    }
-
     @ExceptionHandler(ValidationFailedException.class)
     ProblemDetail validationFailed(ValidationFailedException exception) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, exception.getMessage());
@@ -88,6 +77,16 @@ public class GlobalExceptionHandler {
         return problem(HttpStatus.CONFLICT, "Request can't be answered", e.getMessage());
     }
 
+    @ExceptionHandler(CampaignCancellationException.class)
+    ResponseEntity<ProblemDetail> campaignCancellation(CampaignCancellationException e) {
+        return problem(HttpStatus.CONFLICT, "Campaign can't be cancelled", e.getMessage());
+    }
+
+    @ExceptionHandler(CancellationRequiresDisputeException.class)
+    ResponseEntity<ProblemDetail> cancellationRequiresDispute(CancellationRequiresDisputeException e) {
+        return problem(HttpStatus.CONFLICT, "Cancellation needs a dispute", e.getMessage());
+    }
+
     @ExceptionHandler(PaymentNotFoundException.class)
     ResponseEntity<ProblemDetail> paymentNotFound(PaymentNotFoundException e) {
         return problem(HttpStatus.NOT_FOUND, "Payment not found", e.getMessage());
@@ -113,29 +112,19 @@ public class GlobalExceptionHandler {
         return problem(HttpStatus.CONFLICT, "Account disconnected", e.getMessage());
     }
 
-    @ExceptionHandler(InvalidPortfolioException.class)
-    ResponseEntity<ProblemDetail> invalidPortfolio(InvalidPortfolioException e) {
-        return problem(HttpStatus.BAD_REQUEST, "Invalid portfolio", e.getMessage());
-    }
-
-    @ExceptionHandler(PortfolioNotAvailableException.class)
-    ResponseEntity<ProblemDetail> portfolioNotAvailable(PortfolioNotAvailableException e) {
-        return problem(HttpStatus.CONFLICT, "Portfolio not available", e.getMessage());
-    }
-
-    @ExceptionHandler(AlreadyFeaturedException.class)
-    ResponseEntity<ProblemDetail> alreadyFeatured(AlreadyFeaturedException e) {
-        return problem(HttpStatus.CONFLICT, "Already featured", e.getMessage());
-    }
-
-    @ExceptionHandler(FeatureNotFoundException.class)
-    ResponseEntity<ProblemDetail> featureNotFound(FeatureNotFoundException e) {
-        return problem(HttpStatus.NOT_FOUND, "Not featured", e.getMessage());
-    }
-
     @ExceptionHandler(DeliveryProofNotFoundException.class)
     ResponseEntity<ProblemDetail> deliveryProofNotFound(DeliveryProofNotFoundException e) {
         return problem(HttpStatus.NOT_FOUND, "Delivery proof not found", e.getMessage());
+    }
+
+    @ExceptionHandler(DisputeNotFoundException.class)
+    ResponseEntity<ProblemDetail> disputeNotFound(DisputeNotFoundException e) {
+        return problem(HttpStatus.NOT_FOUND, "Dispute not found", e.getMessage());
+    }
+
+    @ExceptionHandler(DisputeConflictException.class)
+    ResponseEntity<ProblemDetail> disputeConflict(DisputeConflictException e) {
+        return problem(HttpStatus.CONFLICT, "Dispute cannot be changed", e.getMessage());
     }
 
     @ExceptionHandler(DeliveryProofConflictException.class)

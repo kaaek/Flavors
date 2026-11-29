@@ -27,6 +27,20 @@ public class Notification {
     public static final String ESCROW_HELD = "ESCROW_HELD";
     /** Timer B ran out: nothing was charged (both sides, FR-F7.6). */
     public static final String CAMPAIGN_PAYMENT_EXPIRED = "CAMPAIGN_PAYMENT_EXPIRED";
+    /** The campaign was cancelled by the brand or the creator (both sides, UC-F9.1). */
+    public static final String CAMPAIGN_CANCELLED = "CAMPAIGN_CANCELLED";
+    /** The brand's payment went back to it after a cancellation (both sides, FR-F9.2, FR-F9.4). */
+    public static final String ESCROW_REFUNDED = "ESCROW_REFUNDED";
+    /** The brand moved the last posting date (the creator, FR-F9.4). */
+    public static final String POSTING_DATE_EXTENDED = "POSTING_DATE_EXTENDED";
+    /** A dispute opened on the campaign: the brand rejected the work, or a cancellation came after it started (both sides, FR-F8.1). */
+    public static final String DISPUTE_OPENED = "DISPUTE_OPENED";
+    /** The other side added evidence to the dispute (the other party, FR-F8.3). */
+    public static final String DISPUTE_EVIDENCE_ADDED = "DISPUTE_EVIDENCE_ADDED";
+    /** The admin decided the dispute (both sides, FR-F8.5). */
+    public static final String DISPUTE_DECIDED = "DISPUTE_DECIDED";
+    /** The money of the decision moved and the campaign is complete (both sides, FR-F8.6). */
+    public static final String DISPUTE_SETTLED = "DISPUTE_SETTLED";
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;

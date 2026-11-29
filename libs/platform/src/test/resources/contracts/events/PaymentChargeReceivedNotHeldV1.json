@@ -1,0 +1,8 @@
+{
+  "campaignId": 11,
+  "escrowId": 41,
+  "transactionId": 32,
+  "amountCents": 65000,
+  "refusalReason": "OTHER_CHARGE_ACTIVATED",
+  "receivedAt": "2026-11-28T10:00:00Z"
+}

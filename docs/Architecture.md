@@ -963,6 +963,7 @@ The brand sets up the discount the creator's followers get at the restaurant (EE
 | `PUT /api/brand/campaigns/{id}/offer` | Sets up the offer, or replaces all its conditions (the same call does both) |
 
 Both are under `/api/brand/**` (BRAND only, CSRF on the PUT). Another brand's campaign is 404, as in section 15.
+The gateway and Kubernetes Service route these paths to `services/offer` (EEC-102).
 
 - **Body** (`OfferRequest`): `discountPercent`, `expiresOn` (the last day it works, `"2030-02-01"`), `validDays` (`["MONDAY", ...]`),
   `validFrom` and `validTo` (`"14:30"`), `allBranches`, `branchIds`, `minPurchaseCents`, `maxRedemptions`, `perPersonLimit`.
@@ -1009,6 +1010,37 @@ Both are under `/api/brand/**` (BRAND only, CSRF on the PUT). Another brand's ca
   `BrandOfferControllerTest` (roles, CSRF, JSON, raw `100.9` reaching the checks uncut, 204, error bodies); frontend
   `OfferPage.test.tsx` (including moving between two campaigns' offers, the fields locked while saving, no creator yet, and the
   status refreshed on an open page).
+
+### EEC-102 · Offer service extraction
+
+The offer service owns `offer`, `offer_branch`, `offer_claim`, `redemption` and `scan_failure`. It uses the monolith's
+Postgres database with Flyway off. The existing V4 migration owns the schema, including its existing foreign keys.
+This extraction adds neither a migration nor a foreign key.
+
+- The brand's offer GET and PUT moved to the offer service with their tests. Identity issues the JWTs the service
+  validates. The claim, public offer and scan prefixes route to the service so those stories can add their handlers
+  there. On this base, there were no handlers to move for these prefixes.
+- Until EEC-101 moves the storefront to the creator service, the monolith checks whether it can be shown and reads offers through
+  `GET /internal/offers/v1/storefront/{creatorId}` (`InternalOffersV1`, for Khalil's review). The endpoint requires
+  the shared internal key and is reachable only directly from the internal network. The gateway does not forward it.
+  The storefront response fields stay the same. At the EEC-101 cutover, keep creator's storefront and remove the
+  monolith storefront and its temporary client together.
+- Brand offer reads and storefront listings now use the same state rule for campaign status, expiry and the redemption
+  cap. As before, the storefront shows valid days and hours as restrictions. EEC-42 and EEC-49 must enforce the
+  schedule when a diner attempts to claim or redeem.
+
+| Temporary cross-domain access | Purpose |
+|---|---|
+| Offer service reads `campaign.id`, `brand_id`, `creator_id`, `status` | Scope the brand's request, link the offer to the creator, and determine availability. A save locks the owned campaign row in the same transaction to serialize against activation and concurrent saves. It never updates the campaign. |
+| Offer service reads `branch.id`, `brand_id`, `name`, `location` | Validate selected branches and show public locations in the storefront. |
+| Offer service reads `brand.user_id`, `business_name` | Display the restaurant name in the storefront. |
+| Offer service appends to the shared `audit_log` | Keep the existing offer audit events in the offer transaction. Audit identifies the caller from the JWT. |
+| Monolith reads `redemption.campaign_id`, `bill_cents`, `discount_cents` | Keep portfolio redemption counts and ROI using read-only SQL until the creator service owns that view. |
+
+Start the Compose stack with `docker compose -f deploy/compose/docker-compose.yml up -d --build`. It starts the offer
+service by default. The [Minikube setup](../deploy/k8s/README.md) lists the app images to build.
+Outside Compose and Minikube, set `FLAVORS_OFFER_URL` on the monolith and supply the same `FLAVORS_INTERNAL_KEY`
+to it and the offer service. A deployment of the monolith alone cannot serve the extracted offer API or load storefront offers.
 
 ## 20. Escrow release and creator payout (UC-F7.2, EEC-45) — simulation built, real payouts blocked
 
@@ -1174,7 +1206,7 @@ Errors preserve last-known data with a stale-data warning. The UI never equates 
 
 - `GET /api/public/storefronts/{slug}` is anonymous and only serves approved, active creator accounts with an issued storefront slug. Missing, suspended, or unapproved profiles return 404.
 - `GET /api/creator/storefront` gives an authenticated creator their own shareable link information; non-approved creators cannot publish a storefront.
-- Offers are read directly from EEC-41: campaign **ACTIVE**, offer not expired (restaurant-local end-of-expiry day), and successful redemption count strictly below `maxRedemptions` when set. Valid days/hours are visible restrictions, not a reason to hide an otherwise live offer during closed hours. No data is cached, so each request reflects expiry and caps.
+- The storefront gets offers from the offer service: campaign **ACTIVE**, offer not expired (restaurant-local end-of-expiry day), and successful redemption count strictly below `maxRedemptions` when set. Valid days and hours remain visible restrictions. No data is cached, so each request reflects expiry and caps.
 - The public DTO includes only creator display information, restaurant name, branch names/locations, and offer conditions. It never exposes diner identifiers, private campaign budgets, internal IDs for users, or redemption details.
 - `/s/:slug` is the public SPA route; creators copy the link from `/creator/storefront`. QR claiming and redemption belong to EEC-42/EEC-11, and are not implemented by this story. No Flyway migration is required.
 
@@ -1307,7 +1339,7 @@ still recorded and its message waits, but nothing is held, released or completed
 has one for `./mvnw spring-boot:run`; Railway needs a RabbitMQ service and the `RABBITMQ_*` variables. Look at the dead-letter
 queues (`rabbitmqctl list_queues name messages | grep dlq`) and at unpublished outbox rows. Tests do not need a broker: the
 monolith's and the proof service's tests carry the outbox rows to the consumers with `InProcessBus`
-(`libs/platform`, `messaging.testing`); `MessagingIT` and `deploy/compose/e2e/money_flow_e2e.py` use the real thing.
+(`libs/platform`, `messaging.testing`); `MessagingIT`, `MoneyFlowRabbitIT` and `deploy/compose/e2e/money_flow_e2e.py` use the real thing. The race and contract tests that prove what the row lock used to guarantee are mapped to the design's T1 to T28 in [EEC-95-race-tests.md](EEC-95-race-tests.md).
 
 **Schema (V15).** `campaign`: `state_version`, `activated_charge_txn_id`, `release_authorized_at`, `release_source`,
 `release_review_id`, `release_submission_id` (the irrevocable authorization), `current_submission_id`, `current_submission_round`,
@@ -1317,8 +1349,8 @@ design asks for).
 
 **Behaviour that changed on purpose.** The proof submit and the payment, release and freeze steps are eventually consistent: a few
 seconds after a click the other side catches up (the proof request waits up to three seconds for the answer; campaign's status
-trails the escrow by seconds after a payout). A rejection keeps freezing the escrow and leaving the campaign `PROOF_SUBMITTED`: the
-dispute row and `DISPUTED` status of the design belong to EEC-54, so the `FreezeEscrow` command's `disputeId` is null for now.
+trails the escrow by seconds after a payout). A rejection opens a dispute and moves the campaign to `DISPUTED` (EEC-54, section 24); the `FreezeEscrow` command carries
+the dispute's id.
 A charge that campaign refuses is recorded as received and not held, exactly as before; its automatic return exists for the demo
 gateway only (no refund capability exists for the others, design decision Q2).
 
@@ -1329,3 +1361,147 @@ on a private service address. It uses the monolith's PostgreSQL schema with Flyw
 HTTP contract for the ownership check. Public payment, checkout and admin routes, payout and reconciliation jobs, and
 the P2b payment consumers continue to run in `backend` pending the coordinated cutover.
 [Payment service setup and cutover](Microservices-Payment.md)
+
+## Creator service (EEC-101)
+
+`services/creator` owns creator registration and status, admin creator review, creator discovery and
+portfolios, social accounts, and both storefront endpoints. It writes `creator_profile`, `social_account`,
+`social_post_metric` and `portfolio_feature` in the shared PostgreSQL database. Backend Flyway continues to
+manage the schema and creator's runtime Flyway is disabled. Backend campaign code retains read-only profile
+and account mappings for creator display, approval checks, and connected-account eligibility.
+
+### Temporary shared-database reads
+
+| Source tables | Caller | Read and purpose |
+| --- | --- | --- |
+| `app_user` | `RegistrationActivation` | `IdentityRegistrationReadRepository.statusOf` checks whether identity activated the user after two unsuccessful activation responses. User creation, activation and pending-user deletion use identity's internal API. |
+| `app_user` | `CreatorReviewServiceImpl` | `IdentityReviewReadRepository.findEmail` looks up the email shown with creator-review details. |
+| `app_user`, `saved_creator` | `CreatorSearchServiceImpl.search` | `CreatorSearchRepository.search` filters for active accounts and checks the requesting brand's saved flag. Both joins also apply to pagination totals. |
+| `app_user` | `CreatorSearchServiceImpl.facets` | `CreatorSearchRepository.facets` filters for active accounts before selecting distinct, ordered categories and locations. |
+| `campaign` | `PortfolioServiceImpl.featureCampaign` | `PortfolioReadRepository.findCompletedCampaign` checks that the completed campaign belongs to the creator and reads its name. |
+| `campaign` | `PortfolioServiceImpl` portfolio reads and updates | `PortfolioReadRepository.completedCampaignsForCreator` lists eligible completed campaigns in descending ID order. |
+| `campaign` | `PortfolioViewServiceImpl` | `PortfolioReadRepository.completedCampaignsById` loads completed featured campaigns with agreed prices in descending ID order. |
+| `redemption` | `PortfolioViewServiceImpl` | `PortfolioReadRepository.totalsByCampaign` groups redemption counts, pre-discount bill totals, and discount totals by featured campaign for verified results and ROI. |
+| `review`, `campaign` | `PortfolioViewServiceImpl` | `PortfolioReadRepository.reviewsForCreator` returns reviews of the creator's campaigns newest first, including reviews of unfeatured campaigns. |
+| `app_user` | `StorefrontService` | `IdentityRegistrationReadRepository.statusOf` checks the account is active before serving a storefront. |
+Creator no longer reads `offer`, `offer_branch`, `redemption`, `campaign`, `branch`,
+or `brand` for storefront eligibility or display. Instead, `StorefrontOfferClient`
+calls the approved EEC-102 `InternalOffersV1` API using the shared internal key;
+the offer service alone applies live-offer rules. The profile and account-status
+checks remain in creator, and the public storefront JSON is unchanged. Creator
+returns 503 if offer is unavailable. Merge/cutover depends on EEC-102 being live.
+
+
+Backend's development OpenAPI document lists backend endpoints only after extraction. Creator currently
+provides neither its own OpenAPI document nor an aggregated document.
+
+## 23. Cancel a campaign (UC-F9.1, EEC-55) — built; refund execution pending
+
+The brand or the creator cancels a campaign; the brand may move its last posting date once. Campaign decides under its row
+lock; the money is a command (saga S6 of [EEC-95-money-flow-design.md](EEC-95-money-flow-design.md)), never a call.
+
+| Route | Who | What |
+|---|---|---|
+| `POST /api/brand/campaigns/{id}/cancel`, `POST /api/creator/campaigns/{id}/cancel` | the campaign's own brand, or the creator it was sent to (anyone else: 404) | Cancels by the stage rules below. Needs an `Idempotency-Key` header; a retry with the same key returns the same answer. |
+| `GET /api/brand/campaigns/{id}/cancellation`, `GET /api/creator/campaigns/{id}/cancellation` | same | What a cancel would do now (stage, outcome, warning, why not), whether the posting date can be extended, and how a cancelled campaign ended. A plain read. |
+| `POST /api/brand/campaigns/{id}/posting-extension` `{lastPostingDate}` | brand | FR-F9.4: once, only while `ACTIVE`, with no accepted proof, after the last posting date. The new date is after today and at most 14 days from today (the card gives no length). |
+| `GET /api/brand/warnings`, `GET /api/creator/warnings` | the caller | The warnings on the caller's profile (table `profile_warning`, V2). |
+
+**Stage rules** (`CancellationRules`; the Beirut date is `flavors.campaign.zone`, default `Asia/Beirut`):
+
+| Campaign | Who | Result | Money | Warning |
+|---|---|---|---|---|
+| `DRAFT`, `AWAITING_CREATOR_RESPONSE`, `COUNTERED` | brand | `CANCELLED`, stage `BEFORE_ACCEPTANCE`, `NO_CHARGE` | none | no |
+| the same | creator | 409: she rejects or counters instead | | |
+| `AWAITING_PAYMENT` | either | `CANCELLED`, `BEFORE_WORK`, `NO_CHARGE` | `ClosePaymentWindow(CANCELLED)` | canceller |
+| `ACTIVE`, start date not passed, no accepted proof | either | `CANCELLED`, `BEFORE_WORK`, `FULL_REFUND` | `RefundEscrow(CANCELLED_BEFORE_WORK)`, the whole escrow | canceller |
+| `ACTIVE`, past the last posting date, no accepted proof | brand | `CANCELLED`, `NO_PROOF_BY_DEADLINE`, `FULL_REFUND` | `RefundEscrow(NO_PROOF_BY_DEADLINE)` | no |
+| work started: the Beirut date is after the start date, or a proof was accepted (`ACTIVE`, `PROOF_SUBMITTED`, `CORRECTIONS_REQUESTED`) | either | opens a dispute instead of cancelling (EEC-54, section 24): `DISPUTED`, cancellation recorded `WORK_STARTED` / `DISPUTE_OPENED` | `FreezeEscrow(CANCELLATION)`, no refund | no |
+| release authorized (approval or Timer C), `DISPUTED`, `COMPLETED`, `CANCELLED`, `REMOVED`, `REJECTED`, `DECLINED`, `EXPIRED` | either | 409 | none | no |
+
+Every cancellation writes a `cancellation` row (V3: who, stage, outcome) and the audit entry `CAMPAIGN_CANCELLED`; a warning
+adds a `profile_warning` row and `PROFILE_WARNING_ISSUED`. Both sides are notified (`CAMPAIGN_CANCELLED`). The status change,
+the rows, the audit entries and the command commit in one transaction (the outbox), and `state_version` goes up by one, so
+payment can drop a stale command. When payment confirms the refund (`payment.escrow-refunded`, reason
+`CANCELLED_BEFORE_WORK` or `NO_PROOF_BY_DEADLINE`), campaign sets `money_outcome = REFUNDED` once, audits
+`CAMPAIGN_REFUND_CONFIRMED` and notifies both sides; a confirmation it cannot apply (a wrong amount, a campaign that was not
+cancelled) goes to the dead-letter queue with an alert, because the money has moved.
+
+**The hook to the dispute process.** A cancel after work started calls `CancellationDisputeGateway`. Its implementation
+(`DisputeOpener`, EEC-54) opens the dispute, moves the campaign to `DISPUTED` and writes `FreezeEscrow(CANCELLATION)` under the
+lock the caller holds; the service then records the cancellation as `WORK_STARTED` / `DISPUTE_OPENED` and the audit entry
+`CAMPAIGN_CANCELLATION_DISPUTED`. A gateway that cannot take the request (none today) leaves the old behaviour: the request is
+recorded as `CAMPAIGN_CANCELLATION_REQUESTED_AFTER_WORK_STARTED` and answered 409 (`CancellationRequiresDisputeException`);
+`CancellationDisputeHookIT` covers both answers. The read `GET .../cancellation` says "cancelling opens a dispute" with
+`canCancel = true` for such a campaign.
+
+**What is not covered here.** (The dispute route is built: section 24.) Payment's execution of the refund (the handler of EEC-57 must accept the two cancellation reasons
+as well as `REMOVED_BY_ADMIN`, and the escrow turns `REFUNDED` there); a charge that arrives after a cancellation is recorded
+as received and not held, as after Timer B, and its return is the refund capability that does not exist yet (design Q2). The
+frontend shows the Cancel action, the one extension and the stage messages on the brand's and the creator's campaign page.
+
+## 24. Resolve a campaign dispute (UC-F8.1, EEC-54) — built
+
+A rejection of the delivered work, or a cancellation after work started, opens a dispute. The payment stays frozen while it is
+open; both sides add evidence for three days; an admin decides the creator's share once; payment pays it and returns the rest.
+Campaign decides under its row lock; payment executes (sagas S5 and S8 of [EEC-95-money-flow-design.md](EEC-95-money-flow-design.md)).
+No new campaign status: `DISPUTED` was already in the V3 check, and the end state is `COMPLETED` with a `money_outcome`.
+
+```
+brand rejects  ─┐                                                          admin decides 0-100
+                ├─► dispute OPEN, campaign DISPUTED, FreezeEscrow ─► ... ─► dispute DECIDED, SettleDispute(percent)
+cancel after    ─┘   (3 days of evidence, admin target 7 days)                  │
+work started                                                                    ▼ payment, under the escrow lock
+              COMPLETED + money_outcome  ◄── payment.dispute-settled ◄── release share (-15% fee) + refund the rest
+              SPLIT (1-99) | RELEASED (100) | REFUNDED (0)                  (the last half to confirm settles the escrow once)
+```
+
+| Route | Who | What |
+|---|---|---|
+| `GET /api/brand/campaigns/{id}/dispute`, `GET /api/creator/campaigns/{id}/dispute` | the campaign's own brand, or the creator it was sent to (anyone else: 404) | The dispute: origin, the brand's reason, deadlines, both sides' evidence, `canAddEvidence`, and once decided the share and what it moves. |
+| `POST /api/brand/campaigns/{id}/dispute/evidence`, `POST /api/creator/campaigns/{id}/dispute/evidence` `{text, link}` | same | One piece of evidence for the caller's side (text, an http(s) link, or both; text at most 2,000 characters, at most 20 per side). Refused with a 409 after the three days and after the decision. |
+| `GET /api/admin/disputes` | admin with the second factor (`ROLE_ADMIN_MFA`, like every `/api/admin/**` route) | FR-F8.4: open disputes, the oldest first, each with `overdue` (past the admin's seven days). |
+| `GET /api/admin/disputes/{id}` | same | The dispute with both sides' evidence, the agreed terms and the payment's status. The proof itself is the proof service's `GET /api/admin/campaigns/{campaignId}/proof`. |
+| `POST /api/admin/disputes/{id}/decision` `{creatorSharePercent}` | same | FR-F8.5, FR-F8.6: 0 to 100, once. The same decision again returns it (a retried call); a different one is a 409 (TC-F8.1.4). |
+
+**Rules.**
+- *Evidence window.* Three days from the opening (`dispute.evidence_deadline`, V5). A side that adds nothing does not stop the admin
+  (EX-F8.1.2).
+- *The admin's seven days* are a target the list shows, not a timer (design section 1.4: no timer acts when either deadline passes).
+  A decision after day seven is allowed; the dispute stays open and the payment frozen until someone decides. This was not
+  changed by this story and needs a product decision only if a deadline outcome is wanted.
+- *Money.* `S = escrow x percent` rounded half up to the cent; `fee = 15% of S` rounded half up (the fee applies to the creator's
+  share only, FR-F8.5); `net = S - fee`; `refund = escrow - S`. They add up to the escrow. Payment computes them once
+  (`escrow_dispute_settlement`, V16) from the escrow it holds and never again. 60% of $200.00: share $120.00, fee $18.00, net
+  $102.00, refund $80.00. The preview in the admin's screen uses the same arithmetic.
+- *Execution.* `SettleDispute` creates a release operation of the share (`escrow_release_operation`, source `DISPUTE_DECISION`,
+  its `original_amount_cents` is the share, so V10's fee CHECK holds as it is) and, when something goes back, a refund operation
+  (`escrow_refund_operation`, reason `DISPUTE_REMAINDER`). A `HELD` escrow is frozen first in the same transaction (the freeze may
+  still be in flight, design T14). The payout runs on the existing payout worker, which asks campaign before it sends
+  (`GET /internal/campaigns/{id}/release-authorization` answers `source = DISPUTE_DECISION` with `disputeId` and
+  `creatorSharePercent`). The refund runs on `EscrowRefundJob`. Whichever half confirms last settles the escrow (`FROZEN` to
+  `RELEASED`, or `REFUNDED` at 0%), under the escrow lock, once.
+- *Refund provider.* Only the demo gateway can return money today (Whish is collection-only, design Q2), exactly as for the refund
+  of a charge that never entered escrow. With another provider the refund stays `AUTHORIZED`, visibly (`last_error_code =
+  REFUND_PROVIDER_UNSUPPORTED`, an `attempts` count), and the dispute is not settled until a refund provider exists (EEC-100).
+- *Final.* `Dispute.decide` refuses a second time; the escrow's settlement row is unique, so payment answers a different second
+  command with `payment.command-rejected(DIFFERENT_SETTLEMENT_EXISTS)`. Cancel and removal of a `DISPUTED` campaign are refused
+  (409), and approval, Timer C and corrections cannot happen: the campaign is no longer waiting for a review.
+- *Release is irrevocable.* After an approval or Timer C no dispute can open (design Q5): the rejection and the cancel are 409s.
+- *Admin removal (EEC-57)* must stay refused for a `DISPUTED` campaign (design Q3); this branch has no removal code, and pull
+  request 60's `removable` switch already answers false for `DISPUTED`.
+
+**Messages.** `campaign.dispute-opened` and `campaign.dispute-decided` of the design are not published: nobody consumes them and
+the two sides are notified directly (`DISPUTE_OPENED`, `DISPUTE_EVIDENCE_ADDED`, `DISPUTE_DECIDED`, `DISPUTE_SETTLED`). Payment
+publishes `payment.payout-confirmed` (kind `DISPUTE_SHARE`, which campaign acknowledges), `payment.dispute-settled` (which completes
+the campaign) and `payment.escrow-released`. It does not publish `payment.escrow-refunded` for a dispute's refund: campaign parks a
+refund reason it has no handler for, and `payment.dispute-settled` already carries the refunded cents.
+
+**Migration V16.** `dispute.settled_at`, `review_id`, `opened_by`; `escrow_release_operation` gets `dispute_id`, a nullable
+`submission_id` and the `DISPUTE_DECISION` source (the CHECKs and V10's guard trigger are replaced, with `dispute_id` as immutable
+as the rest of the authorization); the new tables `escrow_refund_operation` (two statuses so far, `AUTHORIZED` and `CONFIRMED`) and
+`escrow_dispute_settlement`.
+
+**Frontend.** The brand's and the creator's campaign pages show the dispute (why, deadlines, both sides' evidence, an evidence
+form while the three days last, and the decision once made). The admin has "Disputes" in the top bar: the list, and a review page
+with the terms, the proof, the evidence, the share input with a live preview and a two-step confirmation (the decision is final).

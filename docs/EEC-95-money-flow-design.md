@@ -731,3 +731,22 @@ EEC-54's evidence-window enforcement, EEC-73's counter-offer deadline length, an
 - **The latent `apply()` result drop** (`EscrowPayoutServiceImpl.java:185`) is worth fixing before Sprint 3 cancel, dispute
   and removal land, even in the monolith.
 - **The admin evidence endpoint and the V12 table are disconnected.** Wire `payout_manual_resolution` when Q2(a) is chosen.
+
+## 8. Implementation notes: EEC-54 (disputes and settlement), where the code is more specific than this design
+
+- **Refund.** `escrow_refund_operation` exists with two statuses (`AUTHORIZED`, `CONFIRMED`); the in-flight statuses, lease and
+  guard trigger of the payout operation are not cloned yet (nothing needs them while the only provider that can refund is the
+  in-memory demo one). It executes through the same rule as the refund of a charge that never entered escrow: demo provider only,
+  anything else stays `AUTHORIZED` and the dispute stays unsettled (Q2(b)). A partial refund of the demo provider is recorded for
+  the amount owed; the provider has no notion of the amount.
+- **Settlement row.** `escrow_dispute_settlement` (unique per escrow and per dispute) keeps the cents payment computed once, so
+  finalization and every replay use the same numbers, and a different second `SettleDispute` is rejected
+  (`DIFFERENT_SETTLEMENT_EXISTS`).
+- **The release authorization of a decision** is read from the dispute row (decided, share above 0), not from the campaign's
+  irrevocable `release_*` columns: a dispute's campaign never has `release_authorized_at` set, so `campaign.cancel`, review and
+  Timer C keep refusing a `DISPUTED` campaign by status.
+- **Events not published**: `campaign.dispute-opened`, `campaign.dispute-decided` and `payment.dispute-settlement-authorized` have
+  no consumer, so nothing publishes them (the two sides are notified directly). `payment.escrow-refunded` is not published for
+  a dispute's refund, because campaign parks a refund reason it has no handler for; `payment.dispute-settled` carries the cents.
+- **Evidence** is allowed until `evidence_deadline`; **the admin's seven days** are shown (`overdue`), not enforced. Q: should a
+  missed deadline do something (refund, escalate)? The design says no timer acts, and so does the code.

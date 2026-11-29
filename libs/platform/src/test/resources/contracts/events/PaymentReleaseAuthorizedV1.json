@@ -1,0 +1,9 @@
+{
+  "campaignId": 11,
+  "escrowId": 41,
+  "operationId": 51,
+  "source": "APPROVAL",
+  "amountCents": 65000,
+  "feeCents": 9750,
+  "creatorNetCents": 55250
+}

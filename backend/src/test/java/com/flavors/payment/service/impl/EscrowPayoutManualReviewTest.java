@@ -102,6 +102,36 @@ class EscrowPayoutManualReviewTest {
     }
 
     @Test
+    void aDisputesShareWaitsOnAFrozenEscrowAndStillGetsItsEvidenceRecorded() {
+        authenticate(Role.ADMIN);
+        eligiblePayout();
+        EscrowReleaseOperation operation = operations.findById(42L).orElseThrow();
+        EscrowPayment escrow = escrows.findById(10L).orElseThrow();
+        when(escrow.getStatus()).thenReturn(EscrowStatus.FROZEN);
+        when(operation.getAuthorizationSource())
+                .thenReturn(com.flavors.payment.enums.ReleaseAuthorizationSource.DISPUTE_DECISION);
+
+        service.recordManualReviewEvidence(42L, "provider-case-9", "The transfer is stuck at the provider");
+
+        verify(audit).record(eq("PAYOUT_MANUAL_REVIEW_EVIDENCE"), eq("escrow_release_operation"), eq(42L), any());
+    }
+
+    @Test
+    void aFullReleaseOnAFrozenEscrowIsStillNotEligible() {
+        authenticate(Role.ADMIN);
+        eligiblePayout();
+        EscrowReleaseOperation operation = operations.findById(42L).orElseThrow();
+        EscrowPayment escrow = escrows.findById(10L).orElseThrow();
+        when(escrow.getStatus()).thenReturn(EscrowStatus.FROZEN);
+        when(operation.getAuthorizationSource())
+                .thenReturn(com.flavors.payment.enums.ReleaseAuthorizationSource.APPROVAL);
+
+        assertThatThrownBy(() -> service.recordManualReviewEvidence(42L, "ref", "finding"))
+                .isInstanceOf(IllegalStateException.class);
+        verifyNoInteractions(audit);
+    }
+
+    @Test
     void brandCannotRecordEvidence() {
         authenticate(Role.BRAND);
 

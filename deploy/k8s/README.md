@@ -15,7 +15,7 @@ changes how the monolith is built or deployed today (Railway); this is the targe
 
 Every Java workload has startup, liveness (`/actuator/health/liveness`) and readiness (`/actuator/health/readiness`) probes.
 
-**Placeholders.** The 8 service images do not exist yet. Their Deployments are annotated `flavors.io/placeholder: "true"`,
+**Placeholders.** Campaign, payment, offer, and notification still use placeholder images. Their Deployments are annotated `flavors.io/placeholder: "true"`,
 use image tags `placeholder-not-built` and have `replicas: 0`, so the base applies cleanly. Their Services point at the
 monolith (`selector: app.kubernetes.io/name: backend`), so every route keeps working. **Strangler cutover for one service:**
 build its image, set its Deployment's `replicas: 1`, and change its Service selector from `backend` to the service name.
@@ -39,6 +39,8 @@ docker build -f deploy/web/Dockerfile -t flavors/web:dev .
 docker build -f services/identity/Dockerfile -t flavors-identity:dev .   # identity (build from the repo root: it needs libs/)
 docker build -f services/brand/Dockerfile -t flavors-brand:dev .         # the brand service (same)
 docker build -f services/proof/Dockerfile -t flavors-proof:dev .         # the proof service (same)
+docker build -f services/creator/Dockerfile -t flavors/creator:dev .     # the creator service (same)
+docker build -f services/offer/Dockerfile -t flavors/offer:dev .
 # other services, once they exist (Phase 1):  docker build -f services/<name>/Dockerfile -t flavors/<name>:dev .
 ```
 
@@ -71,6 +73,15 @@ kubectl -n flavors port-forward svc/rabbitmq 15672:15672   # RabbitMQ UI (flavor
 
 `base/secret.yaml` contains `FAKE-...-change-me` values so the manifests apply. Replace the Secret for anything that is not
 a throwaway laptop cluster, keeping the key names (`<service>-db-password`, `rabbitmq-*`, `jwt-signing-key`).
+
+Creator uses `monolith-db` and the existing shared credentials. For Instagram,
+provide an optional `flavors-creator-config` ConfigMap with
+`FLAVORS_INSTAGRAM_CLIENT_ID`, `FLAVORS_INSTAGRAM_CONFIG_ID`, and
+`FLAVORS_INSTAGRAM_REDIRECT_URI`. Put the existing secrets in
+`flavors-creator-instagram`, under keys `client-secret` and `token-encryption-key`.
+Use namespace `flavors` for both resources. Creator runs as one replica with a
+`Recreate` rollout because OAuth state lives in its servlet session. Restarting
+the pod loses in-flight OAuth state. Creator refresh is disabled in Phase 4A.
 
 ## Clean up
 

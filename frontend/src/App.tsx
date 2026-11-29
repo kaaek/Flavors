@@ -1,6 +1,8 @@
 import { Route, Routes } from 'react-router-dom'
 import { CreatorReviewPage } from './admin/CreatorReviewPage'
 import { AdminHome } from './admin/AdminHome'
+import { DisputeListPage } from './admin/DisputeListPage'
+import { DisputeReviewPage } from './admin/DisputeReviewPage'
 import { ForgotPasswordPage } from './auth/ForgotPasswordPage'
 import { LoginPage } from './auth/LoginPage'
 import { AdminMfaPage } from './auth/AdminMfaPage'
@@ -99,6 +101,8 @@ export function AppRoutes() {
       <Route element={<RoleArea role="ADMIN" />}>
         <Route path="/admin" element={<AdminHome />} />
         <Route path="/admin/creators" element={<CreatorReviewPage />} />
+        <Route path="/admin/disputes" element={<DisputeListPage />} />
+        <Route path="/admin/disputes/:id" element={<DisputeReviewPage />} />
         <Route path="/admin/*" element={<NotFoundPage />} />
         <Route path="/admin/payments" element={<AdminPaymentMonitoringPage />} />
       </Route>

@@ -14,9 +14,6 @@ flavors:
   platform:
     security:
       jwks-uri: ${FLAVORS_JWKS_URI:http://localhost:8081/.well-known/jwks.json}
-  identity:
-    base-url: ${FLAVORS_IDENTITY_URL:http://localhost:8081}
-    internal-key: ${FLAVORS_INTERNAL_KEY:dev-internal-key}
   internal:
     key: ${FLAVORS_INTERNAL_KEY:dev-internal-key}
   proof:
