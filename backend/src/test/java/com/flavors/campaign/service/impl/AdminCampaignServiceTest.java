@@ -8,12 +8,16 @@ import com.flavors.service.AuditLogger;
 
 import java.time.Instant;
 import java.util.Optional;
+import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -120,5 +124,117 @@ class AdminCampaignServiceTest {
                 eq("campaign"),
                 eq(10L),
                 anyMap());
+    }
+    @Test
+    void removalWhileAwaitingPaymentClosesPaymentWindow() {
+        ReflectionTestUtils.setField(
+                campaign, "status",
+                CampaignStatus.AWAITING_PAYMENT);
+
+        service.remove(10L, 99L, "Rules violation");
+
+        assertThat(campaign.getStatus())
+                .isEqualTo(CampaignStatus.REMOVED);
+
+        verify(outbox).closePaymentWindow(campaign, "REMOVED");
+        verify(outbox, never()).refundRemovedCampaign(any());
+    }
+
+    @Test
+    void removalAfterReleaseAuthorizationIsRefused() {
+        ReflectionTestUtils.setField(
+                campaign, "status",
+                CampaignStatus.PROOF_SUBMITTED);
+
+        ReflectionTestUtils.setField(
+                campaign, "releaseAuthorizedAt", Instant.now());
+
+        assertThatThrownBy(() ->
+                service.remove(10L, 99L, "Rules violation"))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(error ->
+                        assertThat(((ResponseStatusException) error)
+                                .getStatusCode())
+                                .isEqualTo(HttpStatus.CONFLICT));
+
+        assertThat(campaign.getStatus())
+                .isEqualTo(CampaignStatus.PROOF_SUBMITTED);
+
+        verifyNoInteractions(outbox, audit);
+    }
+
+    @Test
+    void disputedCampaignCannotBeRemoved() {
+        ReflectionTestUtils.setField(
+                campaign, "status", CampaignStatus.DISPUTED);
+
+        assertThatThrownBy(() ->
+                service.remove(10L, 99L, "Rules violation"))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(error ->
+                        assertThat(((ResponseStatusException) error)
+                                .getStatusCode())
+                                .isEqualTo(HttpStatus.CONFLICT));
+
+        assertThat(campaign.getStatus())
+                .isEqualTo(CampaignStatus.DISPUTED);
+
+        verifyNoInteractions(outbox, audit);
+    }
+
+    @Test
+    void cancelledCampaignCannotBeRemoved() {
+        ReflectionTestUtils.setField(
+                campaign, "status", CampaignStatus.CANCELLED);
+
+        assertThatThrownBy(() ->
+                service.remove(10L, 99L, "Rules violation"))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(error ->
+                        assertThat(((ResponseStatusException) error)
+                                .getStatusCode())
+                                .isEqualTo(HttpStatus.CONFLICT));
+
+        assertThat(campaign.getStatus())
+                .isEqualTo(CampaignStatus.CANCELLED);
+
+        verifyNoInteractions(outbox, audit);
+    }
+    @Test
+    void campaignListUsesPagination() {
+
+        var request = PageRequest.of(
+                0,
+                20,
+                Sort.by(Sort.Direction.DESC, "id"));
+
+        when(campaigns.findAll(request))
+                .thenReturn(new PageImpl<>(
+                        List.of(campaign), request, 21));
+
+        var result = service.list(0, 20);
+
+        assertThat(result.getTotalPages()).isEqualTo(2);
+
+        assertThat(result.getContent()).hasSize(1);
+
+        assertThat(result.getContent().getFirst().id())
+                .isEqualTo(10L);
+
+        verify(campaigns).findAll(request);
+        verify(campaigns, never()).findAll();
+    }
+
+    @Test
+    void invalidPageSizeIsRejected() {
+
+        assertThatThrownBy(() -> service.list(0, 101))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(error ->
+                        assertThat(((ResponseStatusException) error)
+                                .getStatusCode())
+                                .isEqualTo(HttpStatus.BAD_REQUEST));
+
+        verifyNoInteractions(outbox, audit);
     }
 }

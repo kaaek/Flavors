@@ -11,18 +11,51 @@ interface Campaign {
   removable: boolean
 }
 
+interface CampaignPage {
+  content: Campaign[]
+  number: number
+  totalPages: number
+  first: boolean
+  last: boolean
+}
+
 export function AdminCampaignPage() {
   const [campaigns, setCampaigns] = useState<Campaign[]>([])
   const [selected, setSelected] = useState<Campaign | null>(null)
   const [reason, setReason] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [page, setPage] = useState(0)
+  const [totalPages, setTotalPages] = useState(0)
+  const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    apiFetch<Campaign[]>('/api/admin/campaigns')
-      .then(setCampaigns)
-      .catch((err: Error) => setError(err.message))
-  }, [])
+    let active = true
+
+    async function loadCampaigns() {
+      setLoading(true)
+
+      try {
+        const result = await apiFetch<CampaignPage>(`/api/admin/campaigns?page=${page}&size=20`)
+
+        if (active) {
+          setCampaigns(result.content)
+          setTotalPages(result.totalPages)
+          setError('')
+        }
+      } catch (err) {
+        if (active) setError((err as Error).message)
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+
+    void loadCampaigns()
+
+    return () => {
+      active = false
+    }
+  }, [page])
 
   async function openCampaign(id: number) {
     setError('')
@@ -93,6 +126,37 @@ export function AdminCampaignPage() {
           ))}
         </tbody>
       </table>
+      <div className="fl-stack">
+        <p>
+          Page {totalPages === 0 ? 0 : page + 1} of {totalPages}
+        </p>
+
+        <div>
+          <button
+            type="button"
+            disabled={page === 0 || busy || loading}
+            onClick={() => {
+              setSelected(null)
+              setReason('')
+              setPage((previous) => previous - 1)
+            }}
+          >
+            Previous
+          </button>
+
+          <button
+            type="button"
+            disabled={page + 1 >= totalPages || busy || loading}
+            onClick={() => {
+              setSelected(null)
+              setReason('')
+              setPage((previous) => previous + 1)
+            }}
+          >
+            Next
+          </button>
+        </div>
+      </div>
 
       {selected && (
         <section>

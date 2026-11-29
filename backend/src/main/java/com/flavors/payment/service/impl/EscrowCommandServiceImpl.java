@@ -11,10 +11,13 @@ import com.flavors.payment.entity.EscrowPayment;
 import com.flavors.payment.entity.EscrowReleaseOperation;
 import com.flavors.payment.entity.PaymentTransaction;
 import com.flavors.payment.enums.PaymentTransactionStatus;
+import com.flavors.contracts.commands.v1.RefundEscrowV1;
+import com.flavors.payment.service.EscrowRefundService;
 import com.flavors.payment.enums.PaymentTransactionType;
 import com.flavors.payment.enums.ReleaseAuthorizationSource;
 import com.flavors.payment.repository.EscrowPaymentRepository;
 import com.flavors.payment.repository.EscrowReleaseOperationRepository;
+import com.flavors.payment.service.RefundRejectedException;
 import com.flavors.payment.repository.PaymentTransactionRepository;
 import com.flavors.payment.service.EscrowCommandService;
 import com.flavors.platform.messaging.RetryLaterException;
@@ -123,6 +126,28 @@ public class EscrowCommandServiceImpl implements EscrowCommandService {
                         operation.getFeeCents(), operation.getCreatorNetCents()));
     }
 
+    private EscrowRefundService refunds;
+
+    @Autowired
+    void setRefundService(EscrowRefundService refunds) {
+        this.refunds = refunds;
+    }
+    @Override
+    @Transactional
+    public void refundEscrow(
+            UUID messageId,
+            RefundEscrowV1 command) {
+
+        try {
+            refunds.refundEscrow(command);
+        } catch (RefundRejectedException exception) {
+            rejectUnsupported(
+                    messageId,
+                    RefundEscrowV1.TYPE,
+                    command.campaignId(),
+                    exception.getMessage());
+        }
+    }
     private static boolean sameAuthorization(EscrowReleaseOperation operation, AuthorizeReleaseV1 command,
                                              EscrowPayment escrow) {
         return operation.getAuthorizationSource().name().equals(command.source())

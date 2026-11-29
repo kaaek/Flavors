@@ -103,8 +103,8 @@ export function AppRoutes() {
         <Route path="/admin/creators" element={<CreatorReviewPage />} />
         <Route path="/admin/disputes" element={<DisputeListPage />} />
         <Route path="/admin/disputes/:id" element={<DisputeReviewPage />} />
-        <Route path="/admin/*" element={<NotFoundPage />} />
         <Route path="/admin/campaigns" element={<AdminCampaignPage />} />
+        <Route path="/admin/*" element={<NotFoundPage />} />
       </Route>
 
       <Route

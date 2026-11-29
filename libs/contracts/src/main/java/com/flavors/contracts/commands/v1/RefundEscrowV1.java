@@ -1,9 +1,10 @@
 package com.flavors.contracts.commands.v1;
 
 /**
- * CONTRACT ONLY (saga S6 and S7, EEC-55 and EEC-57): return the held escrow to the brand. Nothing in campaign emits it
- * yet, because cancellation and removal do not exist in code. Payment answers it with
- * {@code payment.command-rejected(REFUND_NOT_IMPLEMENTED)} until a refund provider exists (design decision Q2).
+ * Saga S6 and S7: return the held escrow to the brand.
+ * EEC-57 supports admin-removal refunds through the demo
+ * provider. Other refund reasons require their respective
+ * implementations.
  *
  * @param reason          {@code CANCELLED_BEFORE_WORK}, {@code NO_PROOF_BY_DEADLINE} or {@code REMOVED_BY_ADMIN}
  * @param amountCents     the full escrow amount

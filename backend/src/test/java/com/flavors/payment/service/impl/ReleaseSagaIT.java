@@ -6,6 +6,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.flavors.TestcontainersConfiguration;
 import com.flavors.campaign.dto.ProofReviewRequest;
 import com.flavors.campaign.dto.ProofReviewResponse;
+import com.flavors.campaign.service.AdminCampaignService;
+import com.flavors.contracts.commands.v1.RefundEscrowV1;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.http.HttpStatus;
 import com.flavors.campaign.enums.ProofReviewDecision;
 import com.flavors.campaign.service.ProofReviewService;
 import com.flavors.contracts.commands.v1.AuthorizeReleaseV1;
@@ -45,6 +49,7 @@ class ReleaseSagaIT {
     @Autowired InProcessBus bus;
     @Autowired OutboxWriter outbox;
     @Autowired JdbcTemplate jdbc;
+    @Autowired AdminCampaignService adminCampaigns;
     @Autowired TransactionTemplate tx;
 
     @BeforeEach
@@ -271,6 +276,85 @@ class ReleaseSagaIT {
         assertThat(countOperations(f)).isEqualTo(1);
         assertHeld(f);
     }
+    @Test
+    void concurrentRemovalAndApprovalCannotBothSucceed()
+        throws Exception {
+
+        Fixture f = fixture();
+
+        long adminId = user("ADMIN");
+
+        CountDownLatch start = new CountDownLatch(1);
+
+        var removal = CompletableFuture.supplyAsync(
+                () -> after(start, () -> {
+                        try {
+                        adminCampaigns.remove(
+                                f.campaign(),
+                                adminId,
+                                "Rules violation");
+
+                        return true;
+
+                        } catch (ResponseStatusException e) {
+                        assertThat(e.getStatusCode())
+                                .isEqualTo(HttpStatus.CONFLICT);
+
+                        return false;
+                        }
+                }));
+
+        var approval = CompletableFuture.supplyAsync(
+                () -> after(start, () -> {
+                        try {
+                        approve(f);
+                        return true;
+                        } catch (DeliveryProofConflictException e) {
+                        return false;
+                        }
+                }));
+
+        start.countDown();
+
+        boolean removed = removal.get(20, TimeUnit.SECONDS);
+        boolean approved = approval.get(20, TimeUnit.SECONDS);
+
+        assertThat(removed).isNotEqualTo(approved);
+
+        int refunds = jdbc.queryForObject(
+                """
+                SELECT count(*) FROM outbox
+                WHERE type = ?
+                AND payload->>'campaignId' = ?
+                """,
+                Integer.class,
+                RefundEscrowV1.TYPE,
+                Long.toString(f.campaign()));
+
+        if (removed) {
+                assertThat(refunds).isEqualTo(1);
+                assertThat(commands(f)).isZero();
+
+                assertThat(jdbc.queryForObject(
+                        "SELECT status FROM campaign WHERE id = ?",
+                        String.class,
+                        f.campaign()))
+                        .isEqualTo("REMOVED");
+
+        } else {
+                assertThat(refunds).isZero();
+                assertThat(commands(f)).isEqualTo(1);
+
+                assertThat(jdbc.queryForObject(
+                        """
+                        SELECT release_authorized_at IS NOT NULL
+                        FROM campaign WHERE id = ?
+                        """,
+                        Boolean.class,
+                        f.campaign()))
+                        .isTrue();
+        }
+        }
 
     private ProofReviewResponse approve(Fixture f) {
         return reviews.review(f.brand(), f.campaign(), f.submission(), new ProofReviewRequest(ProofReviewDecision.APPROVED, null));

@@ -4,6 +4,7 @@ import com.flavors.contracts.commands.v1.AuthorizeReleaseV1;
 import com.flavors.contracts.commands.v1.ClosePaymentWindowV1;
 import com.flavors.contracts.commands.v1.FreezeEscrowV1;
 import java.util.UUID;
+import com.flavors.contracts.commands.v1.RefundEscrowV1;
 
 /**
  * Payment executes what campaign decided (EEC-95 P2b; docs/EEC-95-money-flow-design.md sections 2 and 3.2). Each method is
@@ -28,6 +29,7 @@ public interface EscrowCommandService {
 
     /** Saga S1b: close the unfinished charge attempts of a campaign whose payment window is over. */
     void closePaymentWindow(UUID messageId, ClosePaymentWindowV1 command);
+    void refundEscrow(UUID messageId, RefundEscrowV1 command);
 
     /**
      * A command whose capability does not exist yet (refund, settle: EEC-54, 55, 57): answered with

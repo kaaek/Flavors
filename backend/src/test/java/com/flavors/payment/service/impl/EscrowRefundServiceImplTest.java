@@ -8,6 +8,8 @@ import com.flavors.payment.entity.PaymentTransaction;
 import com.flavors.payment.enums.PaymentTransactionStatus;
 import com.flavors.payment.enums.PaymentTransactionType;
 import com.flavors.payment.provider.DemoPaymentProvider;
+import com.flavors.platform.outbox.OutboxWriter;
+import com.flavors.contracts.events.v1.PaymentEscrowRefundedV1;
 import com.flavors.payment.repository.EscrowPaymentRepository;
 import com.flavors.payment.repository.EscrowReleaseOperationRepository;
 import com.flavors.payment.repository.PaymentTransactionRepository;
@@ -40,13 +42,16 @@ class EscrowRefundServiceImplTest {
     private final DemoPaymentProvider provider =
             mock(DemoPaymentProvider.class);
 
+    private final OutboxWriter outbox =
+            mock(OutboxWriter.class);
+
     private final AuditLogger audit =
             mock(AuditLogger.class);
 
     private final EscrowRefundServiceImpl service =
-            new EscrowRefundServiceImpl(
-                    escrows, releases, transactions,
-                    provider, audit);
+        new EscrowRefundServiceImpl(
+                escrows, releases, transactions,
+                provider, audit, outbox);
 
     private EscrowPayment escrow;
 
@@ -145,6 +150,18 @@ class EscrowRefundServiceImplTest {
                 eq("escrow_payment"),
                 eq(5L),
                 anyMap());
+        
+        verify(outbox).write(
+                eq(PaymentEscrowRefundedV1.TYPE),
+                eq(PaymentEscrowRefundedV1.VERSION),
+                eq("escrow_payment"),
+                eq("5"),
+                isNull(),
+                argThat((PaymentEscrowRefundedV1 event) ->
+                        event.campaignId() == 42L
+                        && event.escrowId() == 5L
+                        && event.refundedCents() == 20000L
+                        && event.reason().equals("REMOVED_BY_ADMIN")));
     }
 
     @Test
@@ -168,6 +185,13 @@ class EscrowRefundServiceImplTest {
                 eq("escrow_payment"),
                 eq(5L),
                 anyMap());
+        verify(outbox, times(1)).write(
+                eq(PaymentEscrowRefundedV1.TYPE),
+                eq(PaymentEscrowRefundedV1.VERSION),
+                eq("escrow_payment"),
+                eq("5"),
+                isNull(),
+                any(PaymentEscrowRefundedV1.class));
     }
 
     @Test

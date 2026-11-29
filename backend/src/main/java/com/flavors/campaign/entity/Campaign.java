@@ -168,7 +168,7 @@ public class Campaign {
         this.updatedAt = now;
     }
 
-    public void remove(long adminId, String reason, Instant now) {
+    public void remove(String reason, Instant now) {
         if (reason == null || reason.isBlank()) {
             throw new IllegalArgumentException("A removal reason is required.");
         }
@@ -647,5 +647,17 @@ public class Campaign {
     public void recordProofReview(Instant now) {
         proofReviewDeadline = null;
         updatedAt = now;
+    }
+
+    public void confirmRefund(Instant now) {
+        if (status != CampaignStatus.REMOVED
+                || isReleaseAuthorized()
+                || moneyOutcome != null) {
+            throw new IllegalStateException(
+                    "Campaign cannot accept refund confirmation.");
+        }
+
+        moneyOutcome = MoneyOutcome.REFUNDED;
+        bumpStateVersion(now);
     }
 }

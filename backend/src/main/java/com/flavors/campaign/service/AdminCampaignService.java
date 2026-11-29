@@ -14,6 +14,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 
 @Service
 public class AdminCampaignService {
@@ -42,11 +45,20 @@ public class AdminCampaignService {
     ) {}
 
     @Transactional(readOnly = true)
-    public List<CampaignView> list() {
-        return campaigns.findAll()
-                .stream()
-                .map(this::view)
-                .toList();
+    public Page<CampaignView> list(int page, int size) {
+
+        if (page < 0 || size < 1 || size > 100) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Invalid pagination parameters.");
+        }
+
+        return campaigns.findAll(
+                PageRequest.of(
+                        page,
+                        size,
+                        Sort.by(Sort.Direction.DESC, "id")))
+                .map(this::view);
     }
 
     @Transactional(readOnly = true)
@@ -81,7 +93,7 @@ public class AdminCampaignService {
         Instant now = Instant.now();
 
         try {
-            campaign.remove(adminId, reason, now);
+            campaign.remove(reason, now);
         } catch (IllegalStateException e) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,

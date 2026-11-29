@@ -4,7 +4,7 @@ import com.flavors.campaign.service.AdminCampaignService;
 import com.flavors.campaign.service.AdminCampaignService.CampaignView;
 import com.flavors.dto.CurrentUser;
 
-import java.util.List;
+import org.springframework.data.domain.Page;
 
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -24,8 +24,11 @@ public class AdminCampaignController {
     public record RemovalRequest(String reason) {}
 
     @GetMapping
-    public List<CampaignView> list() {
-        return campaigns.list();
+    public Page<CampaignView> list(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+
+        return campaigns.list(page, size);
     }
 
     @GetMapping("/{id}")
