@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.flavors.TestcontainersConfiguration;
-import com.flavors.campaign.dto.CampaignRequest;
 import com.flavors.dto.OfferRequest;
 import com.flavors.dto.OfferResponse;
 import com.flavors.enums.OfferState;
@@ -12,7 +11,6 @@ import com.flavors.exception.CampaignNotFoundException;
 import com.flavors.exception.OfferCreatorRequiredException;
 import com.flavors.exception.OfferLockedException;
 import com.flavors.exception.OfferValidationException;
-import com.flavors.campaign.service.CampaignService;
 import com.flavors.service.OfferService;
 import java.math.BigDecimal;
 import java.sql.Connection;
@@ -54,9 +52,6 @@ class OfferServiceImplIT {
 
     @Autowired
     OfferService service;
-
-    @Autowired
-    CampaignService campaigns;
 
     @Autowired
     JdbcTemplate jdbc;
@@ -189,8 +184,7 @@ class OfferServiceImplIT {
     @Test
     void aDraftWithoutACreatorGetsNoOfferUntilOneIsChosen() {
         Brand brand = brand("Hamra");
-        long campaign = campaigns.saveDraft(brand.id,
-                new CampaignRequest("Idea", null, null, null, null, null, null, null)).id();
+        long campaign = draft(brand, null);
 
         assertThatThrownBy(() -> service.save(brand.id, campaign, minimal(20)))
                 .isInstanceOf(OfferCreatorRequiredException.class);
@@ -200,7 +194,7 @@ class OfferServiceImplIT {
 
         // Once the brand chooses the creator on the draft, the offer saves and is linked to her.
         long creator = creator();
-        campaigns.updateDraft(brand.id, campaign, complete(brand, creator));
+        jdbc.update("UPDATE campaign SET creator_id = ? WHERE id = ?", creator, campaign);
         assertThat(service.save(brand.id, campaign, minimal(20)).creatorId()).isEqualTo(creator);
     }
 
@@ -296,7 +290,7 @@ class OfferServiceImplIT {
         service.save(brand.id, campaign, minimal(20));
 
         // Sent, then waiting for payment: still the brand's to change.
-        campaigns.send(brand.id, campaign, complete(brand, creatorOf(campaign)));
+        setStatus(campaign, "AWAITING_CREATOR_RESPONSE");
         assertThat(service.save(brand.id, campaign, minimal(21)).editable()).isTrue();
         setStatus(campaign, "AWAITING_PAYMENT");
         assertThat(service.save(brand.id, campaign, minimal(22)).discountPercent()).isEqualTo(22);
@@ -347,7 +341,6 @@ class OfferServiceImplIT {
         long creator = creator();
         long campaign = draft(brand, creator);
         service.save(brand.id, campaign, minimal(20));
-        campaigns.send(brand.id, campaign, complete(brand, creator));
         setStatus(campaign, "AWAITING_PAYMENT");
 
         // The payment holds the campaign row while it activates the campaign (EEC-44 locks the same row).
@@ -383,7 +376,6 @@ class OfferServiceImplIT {
     void aCampaignThatEndedWithoutGoingActiveCantGetAnOffer() {
         Brand brand = brand("Hamra");
         long campaign = draft(brand, creator());
-        campaigns.send(brand.id, campaign, complete(brand, creatorOf(campaign)));
         setStatus(campaign, "REJECTED");
 
         assertThatThrownBy(() -> service.save(brand.id, campaign, minimal(20))).isInstanceOf(OfferLockedException.class);
@@ -419,11 +411,21 @@ class OfferServiceImplIT {
         long campaign = draft(brand, creator);
         service.save(brand.id, campaign, new OfferRequest(20, TODAY.plusDays(7), null, null, null, null, null, null, 2,
                 null));
-        campaigns.send(brand.id, campaign, complete(brand, creator));
+        setStatus(campaign, "AWAITING_CREATOR_RESPONSE");
         assertThat(state(brand, campaign)).isEqualTo(OfferState.NOT_LIVE_YET);
+        assertThat(service.listLiveForCreator(creator)).isEmpty();
 
         setStatus(campaign, "ACTIVE");
         assertThat(state(brand, campaign)).isEqualTo(OfferState.LIVE);
+        assertThat(service.listLiveForCreator(creator)).singleElement().satisfies(offer -> {
+            assertThat(offer.restaurant()).isEqualTo("Karim Burgers");
+            assertThat(offer.discountPercent()).isEqualTo(20);
+            assertThat(offer.branches()).singleElement().satisfies(branch -> {
+                assertThat(branch.name()).isEqualTo("Hamra");
+                assertThat(branch.location()).isEqualTo("Beirut");
+            });
+        });
+        assertThat(service.listLiveForCreator(creator())).isEmpty();
 
         // Its maximum of 2 redemptions is reached.
         redeem(brand, creator, campaign);
@@ -433,6 +435,7 @@ class OfferServiceImplIT {
         });
         redeem(brand, creator, campaign);
         assertThat(state(brand, campaign)).isEqualTo(OfferState.FULL);
+        assertThat(service.listLiveForCreator(creator)).isEmpty();
 
         setStatus(campaign, "COMPLETED");
         assertThat(state(brand, campaign)).isEqualTo(OfferState.ENDED);
@@ -445,7 +448,6 @@ class OfferServiceImplIT {
         long creator = creator();
         long campaign = draft(brand, creator);
         service.save(brand.id, campaign, minimal(20));
-        campaigns.send(brand.id, campaign, complete(brand, creator));
         setStatus(campaign, "ACTIVE");
         assertThat(state(brand, campaign)).isEqualTo(OfferState.LIVE);
 
@@ -464,12 +466,12 @@ class OfferServiceImplIT {
         long creator = creator();
         long campaign = draft(brand, creator);
         service.save(brand.id, campaign, minimal(20));
-        campaigns.send(brand.id, campaign, complete(brand, creator));
         setStatus(campaign, "ACTIVE");
 
         jdbc.update("UPDATE offer SET expires_at = now() - interval '1 minute' WHERE campaign_id = ?", campaign);
 
         assertThat(state(brand, campaign)).isEqualTo(OfferState.EXPIRED);
+        assertThat(service.listLiveForCreator(creator)).isEmpty();
     }
 
     // ---- Helpers ----
@@ -504,18 +506,12 @@ class OfferServiceImplIT {
         return service.get(brand.id, campaign).orElseThrow().state();
     }
 
-    /** A draft with a creator, so the offer has a creator to be linked to. */
-    private long draft(Brand brand, long creator) {
-        return campaigns.saveDraft(brand.id, complete(brand, creator)).id();
-    }
-
-    private static CampaignRequest complete(Brand brand, long creator) {
-        return new CampaignRequest("Summer menu launch", creator, brand.branchIds, 25_000L, TODAY.plusDays(1),
-                TODAY.plusDays(20), List.of(new CampaignRequest.DeliverableRequest("INSTAGRAM", "REEL", 2)), null);
-    }
-
-    private long creatorOf(long campaign) {
-        return jdbc.queryForObject("SELECT creator_id FROM campaign WHERE id = ?", Long.class, campaign);
+    /** Campaign writes are fixture setup here. The campaign module tests its own creation and status transitions. */
+    private long draft(Brand brand, Long creator) {
+        return jdbc.queryForObject("""
+                INSERT INTO campaign (brand_id, creator_id, name, price_offered_cents, start_date, last_posting_date)
+                VALUES (?, ?, 'Summer menu launch', 25000, ?, ?) RETURNING id
+                """, Long.class, brand.id, creator, TODAY.plusDays(1), TODAY.plusDays(20));
     }
 
     /** Moves the campaign on directly: the stories that do it in the app (answer, payment, proof) are tested elsewhere. */

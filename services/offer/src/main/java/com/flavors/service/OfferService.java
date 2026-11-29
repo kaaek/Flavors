@@ -1,7 +1,9 @@
 package com.flavors.service;
 
+import com.flavors.contracts.internal.v1.InternalOffersV1;
 import com.flavors.dto.OfferRequest;
 import com.flavors.dto.OfferResponse;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -9,6 +11,7 @@ import java.util.Optional;
  * "not found", like in the campaign endpoints.
  */
 public interface OfferService {
+    List<InternalOffersV1.LiveOffer> listLiveForCreator(long creatorId);
 
     /** The campaign's offer, or empty if none has been set up yet. */
     Optional<OfferResponse> get(long brandId, long campaignId);

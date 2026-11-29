@@ -87,18 +87,18 @@ class PortfolioViewServiceImpl implements PortfolioViewService {
 
         Map<Long, RedemptionRepository.CampaignTotals> totals = redemptions
                 .totalsByCampaign(completed.stream().map(Campaign::getId).toList()).stream()
-                .collect(toMap(RedemptionRepository.CampaignTotals::getCampaignId, t -> t));
+                .collect(toMap(RedemptionRepository.CampaignTotals::campaignId, t -> t));
 
         return completed.stream().map(campaign -> {
             RedemptionRepository.CampaignTotals t = totals.get(campaign.getId());
-            long count = t == null ? 0 : t.getRedemptions();
+            long count = t == null ? 0 : t.redemptions();
             // FR-F1.3 / EX-F1.1.1: verified only if completed AND at least one tracked redemption.
             boolean verified = campaign.getStatus() == CampaignStatus.COMPLETED && count > 0;
             BigDecimal roi = null;
             if (verified) {
                 long agreedPrice = campaign.getAgreedPriceCents() == null ? 0 : campaign.getAgreedPriceCents();
                 // Cost = the agreed price plus the discounts given; revenue = the bills before the discount.
-                roi = Roi.percent(t.getRevenueCents(), agreedPrice + t.getDiscountCents());
+                roi = Roi.percent(t.revenueCents(), agreedPrice + t.discountCents());
             }
             return mapper.toFeatured(campaign, count, verified, roi);
         }).toList();

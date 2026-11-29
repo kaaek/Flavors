@@ -7,25 +7,24 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static com.flavors.support.TestUsers.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.flavors.config.SecurityConfig;
-import com.flavors.dto.CurrentUser;
 import com.flavors.dto.OfferRequest;
 import com.flavors.dto.OfferResponse;
 import com.flavors.enums.OfferState;
-import com.flavors.enums.Role;
 import com.flavors.exception.CampaignNotFoundException;
-import com.flavors.exception.GlobalExceptionHandler;
 import com.flavors.exception.OfferCreatorRequiredException;
 import com.flavors.exception.OfferLockedException;
 import com.flavors.exception.OfferValidationException;
+import com.flavors.platform.security.CurrentUser;
+import com.flavors.platform.security.Role;
 import com.flavors.service.OfferService;
+import com.flavors.support.WebSliceConfig;
 import jakarta.servlet.http.Cookie;
 import java.time.DayOfWeek;
 import java.time.Instant;
@@ -48,7 +47,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
  * themselves are tested in OfferServiceImplIT; the service is a mock here.
  */
 @WebMvcTest(BrandOfferController.class)
-@Import({SecurityConfig.class, GlobalExceptionHandler.class})
+@Import(WebSliceConfig.class)
 class BrandOfferControllerTest {
 
     private static final String URL = "/api/brand/campaigns/42/offer";
@@ -164,7 +163,7 @@ class BrandOfferControllerTest {
 
     @Test
     void onlyBrandsGetInAndChangesNeedTheCsrfToken() throws Exception {
-        CurrentUser creator = new CurrentUser(9, "nour@example.com", Role.CREATOR, "x", true);
+        CurrentUser creator = new CurrentUser(9, "nour@example.com", Role.CREATOR, false);
 
         mvc.perform(get(URL)).andExpect(status().isUnauthorized());
         mvc.perform(get(URL).with(user(creator))).andExpect(status().isForbidden());
@@ -177,7 +176,7 @@ class BrandOfferControllerTest {
     }
 
     private static CurrentUser brand() {
-        return new CurrentUser(7, "karim@example.com", Role.BRAND, "x", true);
+        return new CurrentUser(7, "karim@example.com", Role.BRAND, false);
     }
 
     private static MockHttpServletRequestBuilder json(MockHttpServletRequestBuilder request, String body) {

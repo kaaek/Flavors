@@ -56,11 +56,8 @@ class PackageBoundariesTest {
      * they are frozen here, so no new class can join the list.
      */
     private static final Map<String, Set<String>> KNOWN_MONOLITH_COUPLINGS = Map.of(
-            "com.flavors.service.impl.OfferServiceImpl", Set.of("com.flavors.campaign"),
             "com.flavors.service.impl.PortfolioServiceImpl", Set.of("com.flavors.campaign"),
             "com.flavors.service.impl.PortfolioViewServiceImpl", Set.of("com.flavors.campaign"),
-            "com.flavors.service.impl.StorefrontService", Set.of("com.flavors.campaign"),
-            "com.flavors.mapper.OfferMapper", Set.of("com.flavors.campaign"),
             "com.flavors.mapper.PortfolioMapper", Set.of("com.flavors.campaign"),
             "com.flavors.mapper.CreatorPortfolioMapper", Set.of("com.flavors.campaign"));
 

@@ -3,24 +3,19 @@ package com.flavors.service.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.flavors.client.StorefrontOfferClient;
+import com.flavors.contracts.internal.v1.InternalOffersV1;
 import com.flavors.entity.AppUser;
-import com.flavors.entity.Brand;
-import com.flavors.entity.Branch;
-import com.flavors.campaign.entity.Campaign;
 import com.flavors.entity.CreatorProfile;
-import com.flavors.entity.Offer;
 import com.flavors.enums.UserStatus;
 import com.flavors.repository.AppUserRepository;
-import com.flavors.repository.BranchRepository;
-import com.flavors.repository.BrandRepository;
-import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.repository.CreatorProfileRepository;
-import com.flavors.repository.OfferRepository;
-import java.time.Clock;
+import java.time.DayOfWeek;
 import java.time.Instant;
-import java.time.ZoneId;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,12 +26,8 @@ class StorefrontServiceTest {
     private static final Instant NOW = Instant.parse("2026-11-27T10:00:00Z");
     private final CreatorProfileRepository creators = mock(CreatorProfileRepository.class);
     private final AppUserRepository users = mock(AppUserRepository.class);
-    private final OfferRepository offers = mock(OfferRepository.class);
-    private final CampaignRepository campaigns = mock(CampaignRepository.class);
-    private final BranchRepository branches = mock(BranchRepository.class);
-    private final BrandRepository brands = mock(BrandRepository.class);
-    private final StorefrontService service = new StorefrontService(creators, users, offers, campaigns, branches, brands,
-            Clock.fixed(NOW, ZoneId.of("UTC")), ZoneId.of("Asia/Beirut"));
+    private final StorefrontOfferClient offers = mock(StorefrontOfferClient.class);
+    private final StorefrontService service = new StorefrontService(creators, users, offers);
     private CreatorProfile profile;
 
     @BeforeEach
@@ -52,13 +43,10 @@ class StorefrontServiceTest {
 
     @Test
     void anonymousStorefrontHasLiveOffersWithPublicConditionsOnly() {
-        Offer offer = offer(11L, NOW.plusSeconds(86400), null);
-        when(offers.findPublicCandidates(7L, NOW)).thenReturn(List.of(offer));
-        Campaign campaign = mock(Campaign.class);
-        when(campaign.getBrandId()).thenReturn(9L);
-        when(campaigns.findById(11L)).thenReturn(Optional.of(campaign));
-        when(brands.findById(9L)).thenReturn(Optional.of(new Brand(9L, "Burger House", "Boss", "123")));
-        when(branches.findByBrandIdOrderByIdAsc(9L)).thenReturn(List.of(new Branch(9L, "Downtown", "Beirut")));
+        var offer = new InternalOffersV1.LiveOffer(11L, "Burger House", 20, LocalDate.of(2026, 11, 30),
+                List.of(DayOfWeek.MONDAY), "12:00", "15:30", 0, 1,
+                List.of(new InternalOffersV1.Location("Downtown", "Beirut")));
+        when(offers.listLiveForCreator(7L)).thenReturn(List.of(offer));
 
         var page = service.publicStorefront("lara-eats");
         assertThat(page.displayName()).isEqualTo("Lara Eats");
@@ -66,15 +54,6 @@ class StorefrontServiceTest {
         assertThat(page.offers().getFirst().restaurant()).isEqualTo("Burger House");
         assertThat(page.offers().getFirst().discountPercent()).isEqualTo(20);
         assertThat(page.offers().getFirst().branches().getFirst().name()).isEqualTo("Downtown");
-    }
-
-    @Test
-    void expiredAndFullyRedeemedOffersNeverAppearEvenIfQueried() {
-        Offer full = offer(11L, NOW.plusSeconds(86400), 2);
-        Offer expired = offer(12L, NOW, null);
-        when(offers.findPublicCandidates(7L, NOW)).thenReturn(List.of(full, expired));
-        when(offers.countRedemptions(11L)).thenReturn(2L);
-        assertThat(service.publicStorefront("lara-eats").offers()).isEmpty();
     }
 
     @Test
@@ -91,18 +70,6 @@ class StorefrontServiceTest {
         when(users.findById(7L)).thenReturn(Optional.of(suspended));
         assertThatThrownBy(() -> service.publicStorefront("lara-eats"))
                 .isInstanceOf(ResponseStatusException.class);
-    }
-
-    private static Offer offer(long id, Instant expires, Integer max) {
-        Offer offer = mock(Offer.class);
-        when(offer.getId()).thenReturn(id);
-        when(offer.getCampaignId()).thenReturn(id);
-        when(offer.getExpiresAt()).thenReturn(expires);
-        when(offer.getMaxRedemptions()).thenReturn(max);
-        when(offer.isAllBranches()).thenReturn(true);
-        when(offer.getDiscountPercent()).thenReturn((short) 20);
-        when(offer.getValidDays()).thenReturn(Offer.EVERY_DAY);
-        when(offer.getPerPersonLimit()).thenReturn((short) 1);
-        return offer;
+        verifyNoInteractions(offers);
     }
 }

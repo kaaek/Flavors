@@ -1,25 +1,27 @@
 package com.flavors.repository;
 
 import com.flavors.entity.Offer;
-import java.util.Optional;
+import com.flavors.entity.OfferCampaign;
 import java.util.List;
-import java.time.Instant;
+import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface OfferRepository extends JpaRepository<Offer, Long> {
 
-    /** Only active, unexpired offers belonging to this creator may be published. */
+    interface StorefrontCandidate {
+        Offer getOffer();
+        OfferCampaign getCampaign();
+    }
+
+    /** The service applies the same offer state rule here and on the brand's offer page. */
     @Query("""
-            select o from Offer o, Campaign c
+            select o as offer, c as campaign from Offer o, OfferCampaign c
             where o.campaignId = c.id and c.creatorId = :creatorId
-              and c.status = com.flavors.campaign.api.CampaignStatus.ACTIVE
-              and o.expiresAt > :now
             order by o.id desc
             """)
-    List<Offer> findPublicCandidates(@Param("creatorId") Long creatorId, @Param("now") Instant now);
-
+    List<StorefrontCandidate> findPublicCandidates(@Param("creatorId") long creatorId);
 
     /** A campaign has at most one offer (offer.campaign_id is unique, V4). */
     Optional<Offer> findByCampaignId(Long campaignId);

@@ -172,10 +172,9 @@ when the data is split.
 
 ### 3.3 From the rest of the monolith into campaign internals (frozen)
 
-`OfferServiceImpl`, `PortfolioServiceImpl`, `PortfolioViewServiceImpl`, `StorefrontService`, `OfferMapper`,
-`PortfolioMapper` and `CreatorPortfolioMapper` read `Campaign`, `Review` or their repositories directly. They are
-offer and creator code and stay put (they are extracted by their own phases, where the read becomes an event replica
-or an API call). The list is frozen: no new class may join it.
+`PortfolioServiceImpl`, `PortfolioViewServiceImpl`, `PortfolioMapper` and `CreatorPortfolioMapper` read `Campaign`,
+`Review` or their repositories directly. These creator-side reads stay until the creator extraction replaces them
+with an event replica or an API call. The list is frozen: no new class may join it.
 
 ### 3.4 Not couplings: the shared kernel
 
