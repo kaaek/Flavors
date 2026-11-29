@@ -90,9 +90,9 @@ class PaymentStagingIT {
                 VALUES (?, ?, 'Read test', 'ACTIVE', 20003, 20003, current_date, current_date) RETURNING id
                 """, Long.class, brand, creator);
         jdbc.update("""
-                INSERT INTO escrow_payment (campaign_id, amount_cents, provider, status, held_at)
-                VALUES (?, 20003, 'DEMO', 'HELD', now())
-                """, id);
+                INSERT INTO escrow_payment (campaign_id, creator_id, amount_cents, provider, status, held_at)
+                VALUES (?, ?, 20003, 'DEMO', 'HELD', now())
+                """, id, creator);
         var campaignStatus = new AtomicReference<>("ACTIVE");
         stubCampaign(id, brand, creator, campaignStatus);
 

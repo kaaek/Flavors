@@ -98,9 +98,9 @@ class ProofReviewApiIT {
                 RETURNING id
                 """, Long.class, brandId, creatorId);
         jdbc.update("""
-                INSERT INTO escrow_payment (campaign_id, status, amount_cents, provider, held_at)
-                VALUES (?, 'HELD', 20000, 'test-only', now())
-                """, campaignId);
+                INSERT INTO escrow_payment (campaign_id, creator_id, status, amount_cents, provider, held_at)
+                VALUES (?, ?, 'HELD', 20000, 'test-only', now())
+                """, campaignId, creatorId);
         long submissionId = proofs.submit(campaignId, "https://example.com/post");
         return new Fixture(new CurrentUser(brandId, email, Role.BRAND, "{noop}x", true), campaignId, submissionId);
     }

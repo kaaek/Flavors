@@ -293,9 +293,9 @@ class EscrowReleaseOperationIT {
                 VALUES (?, ?, 'Release persistence', 'PROOF_SUBMITTED', ?, ?, current_date, current_date) RETURNING id
                 """, Long.class, brand, creator, amount, amount);
         long escrow = jdbc.queryForObject("""
-                INSERT INTO escrow_payment (campaign_id, amount_cents, provider, status, held_at)
-                VALUES (?, ?, 'test-collection', 'HELD', now()) RETURNING id
-                """, Long.class, campaign, amount);
+                INSERT INTO escrow_payment (campaign_id, creator_id, amount_cents, provider, status, held_at)
+                VALUES (?, ?, ?, 'test-collection', 'HELD', now()) RETURNING id
+                """, Long.class, campaign, creator, amount);
         long submission = jdbc.queryForObject("""
                 INSERT INTO proof_submission (campaign_id, round, status, submitted_at)
                 VALUES (?, 1, 'SUBMITTED', now()) RETURNING id

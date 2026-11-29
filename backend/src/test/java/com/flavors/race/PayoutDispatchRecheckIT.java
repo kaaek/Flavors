@@ -224,8 +224,8 @@ class PayoutDispatchRecheckIT {
                 VALUES (?, ?, 'Recheck', 'PROOF_SUBMITTED', 20000, 20000, current_date, current_date,
                     now() + interval '5 days') RETURNING id
                 """, Long.class, brand, creator);
-        long escrow = jdbc.queryForObject("INSERT INTO escrow_payment (campaign_id, amount_cents, provider, status, held_at) "
-                + "VALUES (?, 20000, 'test-only', 'HELD', now()) RETURNING id", Long.class, campaign);
+        long escrow = jdbc.queryForObject("INSERT INTO escrow_payment (campaign_id, creator_id, amount_cents, provider, status, held_at) "
+                + "VALUES (?, ?, 20000, 'test-only', 'HELD', now()) RETURNING id", Long.class, campaign, creator);
         long submission = jdbc.queryForObject("INSERT INTO proof_submission (campaign_id, round, status, submitted_at) "
                 + "VALUES (?, 1, 'SUBMITTED', now()) RETURNING id", Long.class, campaign);
         jdbc.update("UPDATE campaign SET current_submission_id = ?, current_submission_round = 1 WHERE id = ?",

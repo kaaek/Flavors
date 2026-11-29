@@ -658,11 +658,37 @@ provider; its setup is in [README.md](README.md#whish-money-payments-eec-44).
 | `POST /api/brand/campaigns/{id}/payment` (BRAND, `Idempotency-Key` header required) | Starts the payment. Answers 200 with `checkoutUrl` (where the payer goes) |
 | `GET /api/brand/campaigns/{id}/escrow` (BRAND) | The escrow status: `PENDING`, `HELD`, `RELEASED`, `FROZEN` or `REFUNDED` (FR-F7.7) |
 | `GET /api/creator/campaigns/{id}/escrow` (CREATOR) | The same, for the creator |
+| `GET /api/creator/payments?page=0&size=20` (CREATOR) | One payment-tracking row per received campaign, with `content`, `page`, `size`, `totalElements` and `totalPages` |
+| `GET /api/creator/payments/{campaignId}` (CREATOR) | A single payment-tracking row, including campaign context before escrow exists |
 | `GET /api/public/payments/callback?externalId=…` | The provider's callback. It only asks for the status (see below) |
 | `GET /api/public/payments/return?externalId=…` | The payer's return. Checks the status, then `302` to `/brand/campaigns/{id}?payment=held\|received\|failed\|pending` (`received` is a payment confirmed after the window: not held) |
 
 Non-party and unknown ids answer 404 (NF-1). A campaign that can't be paid now (not `AWAITING_PAYMENT`, window passed) answers
 409. The provider being unreachable answers 502, and nothing has changed. Payments switched off answer 503.
+
+### Creator payment tracking (EEC-53)
+
+Payment owns both creator tracking reads. The authenticated creator determines campaign visibility and the
+`escrow_payment.creator_id` filter. V18 backfills the escrow owner from the agreed campaign, and new escrows
+store it at creation. The existing creator escrow route checks both campaign visibility and escrow ownership.
+Anonymous requests return 401, brand and admin requests return 403, and out-of-scope details return 404.
+
+The list covers the creator's non-draft campaigns, newest campaign ID first. `page` is zero based and `size`
+is limited to 1–100. Payment asks the campaign read boundary for the current page of names, brand display
+names, agreed prices, campaign states, cancellation refund decisions and dispute decisions. It loads escrow
+and operation snapshots for that page in a single payment query. Campaigns without escrow carry `escrow: null`.
+`AWAITING_PAYMENT` displays **Awaiting payment**, while other campaigns without payment activity display
+**No payment**. A checkout already started has a pending or failed charge state. A confirmed late charge that
+never entered escrow displays **Payment received outside escrow**.
+
+Amounts are USD integer cents. Escrow carries the original amount and finalized totals. The release operation
+supplies the authorized creator gross, fee and net while the payout is in progress. An authorized refund amount
+and operation state are separate from `refundedCents`, which records confirmed movement. A dispute can have one
+confirmed leg while the settlement remains pending. The finalized split reconciles as
+`amountCents = refundedCents + creatorNetCents + feeCents`. The fee applies to the creator's gross allocation.
+Payout review, refund retry and simulation flags are safe summaries for the creator. Cancellation and removal
+refunds display as pending while the escrow is held. EEC-57 confirms supported demo refunds through a persisted
+refund transaction and the resulting escrow state.
 
 - **Provider port** (`PaymentProvider`, `payment/provider/`): `name()` (stored in `escrow_payment.provider`, `WHISH`),
   `startHostedPayment(...)` (returns the hosted checkout URL) and `queryStatus(...)` (`PAID`, `PENDING` or `FAILED`).
@@ -1393,6 +1419,8 @@ gateway only (no refund capability exists for the others, design decision Q2).
 on a private service address. It uses the monolith's PostgreSQL schema with Flyway off and campaign's existing internal
 HTTP contract for the ownership check. Public payment, checkout and admin routes, payout and reconciliation jobs, and
 the P2b payment consumers continue to run in `backend` pending the coordinated cutover.
+Creator payment tracking uses the in-process campaign metadata read above. Moving it to the payment deployable
+requires the bounded metadata contract or `campaign_ref` replica, including campaigns awaiting their first payment.
 [Payment service setup and cutover](Microservices-Payment.md)
 
 ## Creator service (EEC-101)
@@ -1469,10 +1497,10 @@ recorded as `CAMPAIGN_CANCELLATION_REQUESTED_AFTER_WORK_STARTED` and answered 40
 `CancellationDisputeHookIT` covers both answers. The read `GET .../cancellation` says "cancelling opens a dispute" with
 `canCancel = true` for such a campaign.
 
-**What is not covered here.** (The dispute route is built: section 24.) Payment's execution of the refund (the handler of EEC-57 must accept the two cancellation reasons
-as well as `REMOVED_BY_ADMIN`, and the escrow turns `REFUNDED` there); a charge that arrives after a cancellation is recorded
-as received and not held, as after Timer B, and its return is the refund capability that does not exist yet (design Q2). The
-frontend shows the Cancel action, the one extension and the stage messages on the brand's and the creator's campaign page.
+EEC-57 executes `CANCELLED_BEFORE_WORK`, `NO_PROOF_BY_DEADLINE`, and `REMOVED_BY_ADMIN` refunds for demo payments.
+The handler records the refund transaction, moves escrow to `REFUNDED`, and sends confirmation to campaign. Late charges
+outside escrow follow the Timer B return flow and its provider limits (design Q2). The frontend shows the Cancel action,
+the one extension and the stage messages on the brand's and the creator's campaign page.
 
 ## 24. Resolve a campaign dispute (UC-F8.1, EEC-54) — built
 
@@ -1522,8 +1550,7 @@ work started                                                                    
   command with `payment.command-rejected(DIFFERENT_SETTLEMENT_EXISTS)`. Cancel and removal of a `DISPUTED` campaign are refused
   (409), and approval, Timer C and corrections cannot happen: the campaign is no longer waiting for a review.
 - *Release is irrevocable.* After an approval or Timer C no dispute can open (design Q5): the rejection and the cancel are 409s.
-- *Admin removal (EEC-57)* must stay refused for a `DISPUTED` campaign (design Q3); this branch has no removal code, and pull
-  request 60's `removable` switch already answers false for `DISPUTED`.
+- *Admin removal (EEC-57)* returns 409 for a `DISPUTED` campaign (design Q3).
 
 **Messages.** `campaign.dispute-opened` and `campaign.dispute-decided` of the design are not published: nobody consumes them and
 the two sides are notified directly (`DISPUTE_OPENED`, `DISPUTE_EVIDENCE_ADDED`, `DISPUTE_DECIDED`, `DISPUTE_SETTLED`). Payment
@@ -1558,5 +1585,5 @@ creator payouts and refunds are shown separately from the original escrow and th
 Both pages use zero-based indices, cap size at 100, and return `content`, `page`, `size`, `totalElements` and `totalPages`.
 The browser refreshes the selected list page, filter and open history page every 30 seconds. See
 [package boundaries](package-boundaries.md#paymentapipaymentmonitoring-eec-58) for the composition and filtering design.
-On the merged EEC-55 flow a cancellation can request a refund before payment has an operation to display. Until the
-cancellation refund handler lands, this remains visible as a request with no recorded operation.
+A cancellation can request a refund before payment executes its command. EEC-58 displays that request as pending and
+shows the confirmed refund and transaction history after the EEC-57 handler commits.

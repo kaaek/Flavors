@@ -25,9 +25,12 @@ import com.flavors.exception.CampaignCancellationException;
 import com.flavors.exception.DisputeConflictException;
 import com.flavors.exception.DisputeNotFoundException;
 import com.flavors.exception.ValidationFailedException;
+import com.flavors.payment.api.PayoutStatus;
+import com.flavors.payment.dto.EscrowResponse;
+import com.flavors.payment.dto.EscrowResponse.SettlementStatus;
+import com.flavors.payment.service.CreatorPaymentReadService;
 import com.flavors.payment.service.EscrowPayoutService;
 import com.flavors.payment.service.EscrowSettlementService;
-import com.flavors.payment.api.PayoutStatus;
 import com.flavors.platform.messaging.testing.InProcessBus;
 import com.flavors.platform.outbox.OutboxWriter;
 import com.flavors.proof.TestProofSubmitter;
@@ -77,6 +80,7 @@ class DisputeSettlementIT {
     @Autowired CampaignCancellationService cancellations;
     @Autowired EscrowPayoutService payouts;
     @Autowired EscrowSettlementService settlements;
+    @Autowired CreatorPaymentReadService creatorPayments;
     @Autowired TestProofSubmitter proofs;
     @Autowired InProcessBus bus;
     @Autowired OutboxWriter outbox;
@@ -105,6 +109,7 @@ class DisputeSettlementIT {
         var openPayment = monitoring.get(f.campaign(), 0, 20).payment();
         assertThat(openPayment.disputeStatus()).isEqualTo(DisputeStatus.OPEN);
         assertThat(openPayment.paymentStatus()).isEqualTo(Status.FROZEN); // TC-F23.1.3, through the real freeze
+        assertThat(creatorPayments.get(f.creator(), f.campaign()).disputeDecided()).isFalse();
 
         // FR-F8.3: both sides add evidence (text and links).
         disputes.addEvidence(DisputeService.Side.BRAND, f.brand(), f.campaign(),
@@ -131,6 +136,9 @@ class DisputeSettlementIT {
         assertThat(decidedPayment.paymentStatus()).isEqualTo(Status.SETTLEMENT_PENDING);
         assertThat(decidedPayment.moneyOutcome()).isNull();
         assertThat(decidedPayment.escrow().settlement()).isNull();
+        var beforeCommand = creatorPayments.get(f.creator(), f.campaign());
+        assertThat(beforeCommand.disputeDecided()).isTrue();
+        assertThat(beforeCommand.escrow().settlementStatus()).isNull();
 
         // Payment executes: one release operation of the share, one refund of the rest. Still frozen: no money yet.
         bus.drain();
@@ -152,6 +160,10 @@ class DisputeSettlementIT {
         // The creator's share goes out (the pre-dispatch check asks campaign, which says DISPUTE_DECISION, 60%).
         assertThat(payout(f)).isTrue();
         assertThat(escrowStatus(f)).as("the refund half is still outstanding").isEqualTo("FROZEN");
+        var payoutFirst = creatorPayments.get(f.creator(), f.campaign()).escrow();
+        assertThat(payoutFirst.payoutStatus()).isEqualTo(PayoutStatus.CONFIRMED);
+        assertThat(payoutFirst.refundedCents()).isZero();
+        assertThat(payoutFirst.moneyOutcome()).isNull();
         bus.drain();
         assertThat(campaignStatus(f)).as("campaign completes only when the whole decision is executed")
                 .isEqualTo("DISPUTED");
@@ -354,6 +366,12 @@ class DisputeSettlementIT {
         assertThat(monitoring.get(f.campaign(), 0, 20).payment().paymentStatus()).isEqualTo(Status.REFUNDED);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM payment_transaction WHERE escrow_id = ? AND type = 'REFUND' "
                 + "AND status = 'SUCCEEDED' AND amount_cents = 20000", Integer.class, f.escrow())).isEqualTo(1);
+        var view = creatorPayments.get(f.creator(), f.campaign()).escrow();
+        assertThat(view.refundedCents()).isEqualTo(ESCROW_CENTS);
+        assertThat(view.moneyOutcome()).isEqualTo(EscrowResponse.MoneyOutcome.REFUNDED);
+        assertThat(view.refundStatus()).isEqualTo("CONFIRMED");
+        assertThat(view.settlementStatus()).isEqualTo(SettlementStatus.SETTLED);
+        assertThat(view.creatorNetCents()).isNull();
     }
 
     @Test
@@ -381,14 +399,35 @@ class DisputeSettlementIT {
         bus.drain();
         disputes.decide(f.admin(), dispute, 50);
         bus.drain();
-        payout(f);
+        var pending = creatorPayments.get(f.creator(), f.campaign()).escrow();
+        assertThat(pending.settlementStatus()).isEqualTo(SettlementStatus.PENDING);
+        assertThat(pending.payoutStatus()).isEqualTo(PayoutStatus.AUTHORIZED);
+        assertThat(pending.refundStatus()).isEqualTo("AUTHORIZED");
+        assertThat(pending.refundAmountCents()).isEqualTo(166);
+        assertThat(pending.refundedCents()).isZero();
+        assertThat(pending.moneyOutcome()).isNull();
         refund(f);
+        var refundFirst = creatorPayments.get(f.creator(), f.campaign()).escrow();
+        assertThat(refundFirst.refundStatus()).isEqualTo("CONFIRMED");
+        assertThat(refundFirst.refundedCents()).isEqualTo(166);
+        assertThat(refundFirst.moneyOutcome()).isNull();
+        assertThat(refundFirst.settlementStatus()).isEqualTo(SettlementStatus.PENDING);
+        payout(f);
         bus.drain();
 
         assertThat(jdbc.queryForMap("SELECT status, fee_cents, creator_net_cents, refunded_cents FROM escrow_payment "
                 + "WHERE id = ?", f.escrow())).containsEntry("status", "RELEASED").containsEntry("fee_cents", 25L)
                 .containsEntry("creator_net_cents", 142L).containsEntry("refunded_cents", 166L);
         assertThat(campaignStatus(f)).isEqualTo("COMPLETED");
+        var settled = creatorPayments.list(f.creator(), 0, 20).content().getFirst().escrow();
+        assertThat(settled.moneyOutcome()).isEqualTo(EscrowResponse.MoneyOutcome.SPLIT);
+        assertThat(settled.settlementStatus()).isEqualTo(SettlementStatus.SETTLED);
+        assertThat(settled.creatorGrossCents()).isEqualTo(167);
+        assertThat(settled.feeCents()).isEqualTo(25);
+        assertThat(settled.creatorNetCents()).isEqualTo(142);
+        assertThat(settled.refundedCents()).isEqualTo(166);
+        assertThat(settled.feeCents() + settled.creatorNetCents() + settled.refundedCents())
+                .isEqualTo(settled.amountCents());
     }
 
     // ---- TC-F8.1.4: a decision is final (and a retry is not a change) --------------------------------------------------
@@ -722,8 +761,8 @@ class DisputeSettlementIT {
                 VALUES (?, ?, 'Dispute', ?, ?, ?, current_date - 3, current_date + 7, now() - interval '6 days',
                     now() - interval '5 days', now() - interval '2 days') RETURNING id
                 """, Long.class, brand, creator, status, amount, amount);
-        long escrow = jdbc.queryForObject("INSERT INTO escrow_payment (campaign_id, amount_cents, provider, status, held_at) "
-                + "VALUES (?, ?, 'DEMO', 'HELD', now()) RETURNING id", Long.class, campaign, amount);
+        long escrow = jdbc.queryForObject("INSERT INTO escrow_payment (campaign_id, creator_id, amount_cents, provider, status, held_at) "
+                + "VALUES (?, ?, ?, 'DEMO', 'HELD', now()) RETURNING id", Long.class, campaign, creator, amount);
         long charge = jdbc.queryForObject("INSERT INTO payment_transaction (escrow_id, type, status, amount_cents, "
                 + "provider_ref, activation_outcome) VALUES (?, 'CHARGE', 'SUCCEEDED', ?, ?, 'ACTIVATED') RETURNING id",
                 Long.class, escrow, amount, "demo:" + UUID.randomUUID());

@@ -76,9 +76,9 @@ export function AppRoutes() {
         <Route path="/creator/storefront" element={<StorefrontLinkPage />} />
         <Route path="/creator/social" element={<SocialAccountsPage />} />
         <Route path="/creator/status" element={<CreatorStatusPage />} />
-        <Route path="/creator/*" element={<NotFoundPage />} />
         <Route path="/creator/payments" element={<CreatorPaymentsPage />} />
         <Route path="/creator/payments/:id" element={<CreatorPaymentDetailPage />} />
+        <Route path="/creator/*" element={<NotFoundPage />} />
       </Route>
 
       <Route element={<RoleArea role="BRAND" />}>

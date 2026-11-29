@@ -1,18 +1,79 @@
-import { useCallback } from 'react'
-import { Link, useParams } from 'react-router-dom'
+﻿import { useCallback } from 'react'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { escrowLabel } from '../api/campaigns'
 import {
-  listCreatorCampaigns,
-  getCreatorCampaign,
-  escrowLabel,
-  type Campaign,
-  type CreatorCampaignSummary,
-} from '../api/campaigns'
-import { getEscrow, type Escrow } from '../api/payments'
+  getCreatorPayment,
+  listCreatorPayments,
+  showsEscrow,
+  type CreatorPayment,
+  type Escrow,
+  type PayoutStatus,
+} from '../api/payments'
 import { useFetchWith } from '../layout/useFetch'
 import { formatUSD } from '../lib/money'
+import { formatWhen } from '../proof/dates'
+
+const payoutLabel: Record<PayoutStatus, string> = {
+  AUTHORIZED: 'Authorized',
+  SUBMITTED: 'Submitted, awaiting confirmation',
+  UNKNOWN: 'Awaiting provider reconciliation',
+  FAILED: 'Failed',
+  CONFIRMED: 'Confirmed',
+}
+
+function describePayment({
+  campaignStatus,
+  escrow,
+  cancellationRefundRequested,
+  disputeDecided,
+}: CreatorPayment) {
+  const receivedOutsideEscrow = escrow?.status === 'PENDING' && escrow.chargeStatus === 'SUCCEEDED'
+  const visibleEscrow =
+    escrow && (receivedOutsideEscrow || showsEscrow(campaignStatus, escrow.status)) ? escrow : null
+  let payment = campaignStatus === 'AWAITING_PAYMENT' ? 'Awaiting payment' : 'No payment'
+  if (receivedOutsideEscrow) {
+    payment = 'Payment received outside escrow'
+  } else if (visibleEscrow?.status === 'PENDING') {
+    payment = visibleEscrow.chargeStatus === 'FAILED' ? 'Payment failed' : 'Payment pending'
+  } else if (visibleEscrow) {
+    payment = escrowLabel[visibleEscrow.status]
+  }
+
+  const dispute =
+    escrow?.settlementStatus === 'SETTLED'
+      ? 'Dispute settled'
+      : escrow?.settlementStatus === 'PENDING' || (campaignStatus === 'DISPUTED' && disputeDecided)
+        ? 'Dispute decided, settlement pending'
+        : campaignStatus === 'DISPUTED'
+          ? 'Dispute open'
+          : null
+
+  const refundRequested =
+    escrow?.status === 'HELD' && (cancellationRefundRequested || campaignStatus === 'REMOVED')
+  const refund =
+    escrow?.refundStatus === 'CONFIRMED' || escrow?.moneyOutcome === 'REFUNDED'
+      ? 'Refund confirmed'
+      : escrow?.refundRetrying
+        ? 'Refund attempt failed, retry pending'
+        : escrow?.refundStatus === 'AUTHORIZED' || refundRequested
+          ? 'Refund pending'
+          : null
+
+  const payout = escrow?.payoutStatus ? payoutLabel[escrow.payoutStatus] : null
+  const payoutConfirmed = escrow?.payoutStatus === 'CONFIRMED' || escrow?.status === 'RELEASED'
+
+  return { payment, dispute, refund, payout, payoutConfirmed, visibleEscrow, receivedOutsideEscrow }
+}
+
+function netPayoutLabel(escrow: Escrow, confirmed: boolean) {
+  if (!confirmed) return 'Expected net payout'
+  return escrow.simulated ? 'Simulated net payout' : 'Amount received'
+}
 
 export function CreatorPaymentsPage() {
-  const campaigns = useFetchWith<CreatorCampaignSummary[]>(listCreatorCampaigns)
+  const [search] = useSearchParams()
+  const requestedPage = Number(search.get('page'))
+  const page = Number.isSafeInteger(requestedPage) && requestedPage >= 0 ? requestedPage : 0
 
   return (
     <div className="fl-stack">
@@ -22,71 +83,109 @@ export function CreatorPaymentsPage() {
           <p>Track your campaign payments and escrow status.</p>
         </div>
       </header>
-
-      {campaigns.status === 'loading' && <p>Loading your campaigns...</p>}
-
-      {campaigns.status === 'error' && (
-        <p className="fl-alert fl-alert--danger" role="alert">
-          Could not load your campaigns.
-        </p>
-      )}
-
-      {campaigns.status === 'ready' && campaigns.data.length === 0 && (
-        <div className="fl-card fl-empty">
-          <h2>No campaigns yet</h2>
-        </div>
-      )}
-
-      {campaigns.status === 'ready' && campaigns.data.length > 0 && (
-        <div className="fl-tablewrap">
-          <table className="fl-table">
-            <thead>
-              <tr>
-                <th scope="col">Campaign</th>
-                <th scope="col">Brand</th>
-                <th scope="col">Agreed amount</th>
-                <th scope="col">Escrow status</th>
-                <th scope="col">Details</th>
-              </tr>
-            </thead>
-
-            <tbody>
-              {campaigns.data.map((campaign) => (
-                <CampaignPaymentRow key={campaign.id} campaign={campaign} />
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      <CreatorPaymentList key={page} page={page} />
     </div>
   )
 }
 
-function CampaignPaymentRow({ campaign }: { campaign: CreatorCampaignSummary }) {
-  const load = useCallback(() => getCreatorCampaign(campaign.id), [campaign.id])
+function CreatorPaymentList({ page }: { page: number }) {
+  const load = useCallback(() => listCreatorPayments(page), [page])
+  const result = useFetchWith(load)
 
-  const result = useFetchWith<Campaign>(load)
-
-  let status = 'Loading...'
+  if (result.status === 'loading') return <p>Loading your payments...</p>
 
   if (result.status === 'error') {
-    status = 'Unavailable'
+    return (
+      <p className="fl-alert fl-alert--danger" role="alert">
+        Could not load your payments.
+      </p>
+    )
   }
 
-  if (result.status === 'ready') {
-    const escrow = result.data.escrowStatus
+  const { content, totalElements, totalPages } = result.data
+  if (totalElements === 0) {
+    return (
+      <div className="fl-card fl-empty">
+        <h2>No payments yet</h2>
+      </div>
+    )
+  }
 
-    status = escrow === null || escrow === 'PENDING' ? 'Awaiting payment' : escrowLabel[escrow]
+  if (content.length === 0) {
+    return (
+      <p>
+        This page is empty. <Link to="?page=0">Go to the first page</Link>
+      </p>
+    )
   }
 
   return (
+    <>
+      <div className="fl-tablewrap">
+        <table className="fl-table">
+          <thead>
+            <tr>
+              <th scope="col">Campaign</th>
+              <th scope="col">Brand</th>
+              <th scope="col">Payment amount</th>
+              <th scope="col">Payment status</th>
+              <th scope="col">Details</th>
+            </tr>
+          </thead>
+          <tbody>
+            {content.map((payment) => (
+              <CampaignPaymentRow key={payment.campaignId} payment={payment} />
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {totalPages > 1 && (
+        <nav className="fl-actions" aria-label="Payments pagination">
+          {page > 0 && <Link to={`?page=${page - 1}`}>Previous</Link>}
+          <span>
+            Page {page + 1} of {totalPages}
+          </span>
+          {page + 1 < totalPages && <Link to={`?page=${page + 1}`}>Next</Link>}
+        </nav>
+      )}
+    </>
+  )
+}
+
+function CampaignPaymentRow({ payment }: { payment: CreatorPayment }) {
+  const description = describePayment(payment)
+  const escrow = description.visibleEscrow
+  const amount =
+    escrow?.amountCents ??
+    (payment.campaignStatus === 'AWAITING_PAYMENT' ? payment.agreedPriceCents : null)
+  return (
     <tr>
-      <td>{campaign.name}</td>
-      <td>{campaign.brandName}</td>
-      <td>{campaign.agreedPriceCents === null ? '—' : formatUSD(campaign.agreedPriceCents)}</td>
-      <td>{status}</td>
+      <td>{payment.name}</td>
+      <td>{payment.brandName}</td>
       <td>
-        <Link className="fl-btn fl-btn--outline fl-btn--sm" to={`/creator/payments/${campaign.id}`}>
+        <div>{amount === null ? '—' : formatUSD(amount)}</div>
+        {escrow && escrow.creatorNetCents !== null && (
+          <div>
+            {netPayoutLabel(escrow, description.payoutConfirmed)}{' '}
+            {formatUSD(escrow.creatorNetCents)}
+          </div>
+        )}
+        {!!escrow?.refundedCents && <div>Confirmed refund {formatUSD(escrow.refundedCents)}</div>}
+      </td>
+      <td>
+        <div>{description.payment}</div>
+        {description.dispute && <div>{description.dispute}</div>}
+        {description.refund && description.payment !== 'Refunded' && (
+          <div>{description.refund}</div>
+        )}
+        {description.payout && <div>Payout: {description.payout.toLowerCase()}</div>}
+        {escrow?.payoutNeedsReview && <div>Payout requires manual review</div>}
+      </td>
+      <td>
+        <Link
+          className="fl-btn fl-btn--outline fl-btn--sm"
+          to={`/creator/payments/${payment.campaignId}`}
+        >
           View payment
         </Link>
       </td>
@@ -96,47 +195,30 @@ function CampaignPaymentRow({ campaign }: { campaign: CreatorCampaignSummary }) 
 
 export function CreatorPaymentDetailPage() {
   const { id } = useParams()
-
   return <CreatorPaymentDetail key={id} campaignId={Number(id)} />
 }
 
 function CreatorPaymentDetail({ campaignId }: { campaignId: number }) {
-  const load = useCallback(() => getCreatorCampaign(campaignId), [campaignId])
+  const load = useCallback(() => getCreatorPayment(campaignId), [campaignId])
+  const result = useFetchWith(load)
 
-  const campaign = useFetchWith<Campaign>(load)
-
-  if (campaign.status === 'loading') {
-    return <p>Loading payment...</p>
-  }
-
-  if (campaign.status === 'error') {
-    return (
-      <div className="fl-stack">
-        <p role="alert">Could not load this campaign payment.</p>
-
-        <Link to="/creator/payments">Back to payments</Link>
-      </div>
-    )
-  }
+  if (result.status === 'loading') return <p>Loading payment...</p>
 
   return (
     <div className="fl-stack">
-      <header className="fl-pagehead">
-        <div>
-          <h1>{campaign.data.name}</h1>
-          <p>Campaign payment details</p>
-        </div>
-      </header>
-
-      {campaign.data.escrowStatus === null ? (
-        <section className="fl-card fl-section">
-          <h2>Payment status</h2>
-          <p>Awaiting payment</p>
-        </section>
+      {result.status === 'error' ? (
+        <p role="alert">Could not load this campaign payment.</p>
       ) : (
-        <CreatorEscrowDetails campaignId={campaignId} />
+        <>
+          <header className="fl-pagehead">
+            <div>
+              <h1>{result.data.name}</h1>
+              <p>{result.data.brandName}</p>
+            </div>
+          </header>
+          <PaymentDetails payment={result.data} />
+        </>
       )}
-
       <Link className="fl-btn fl-btn--outline" to="/creator/payments">
         Back to payments
       </Link>
@@ -144,54 +226,109 @@ function CreatorPaymentDetail({ campaignId }: { campaignId: number }) {
   )
 }
 
-function CreatorEscrowDetails({ campaignId }: { campaignId: number }) {
-  const load = useCallback(() => getEscrow('creator', campaignId), [campaignId])
-
-  const result = useFetchWith<Escrow>(load)
-
-  if (result.status === 'loading') {
-    return <p>Loading escrow details...</p>
-  }
-
-  if (result.status === 'error') {
-    return <p role="alert">Could not load escrow details.</p>
-  }
-
-  const escrow = result.data
+function PaymentDetails({ payment }: { payment: CreatorPayment }) {
+  const { campaignStatus, agreedPriceCents } = payment
+  const description = describePayment(payment)
+  const { visibleEscrow, receivedOutsideEscrow } = description
+  const amountLabel = receivedOutsideEscrow
+    ? 'Confirmed brand charge'
+    : visibleEscrow?.status === 'PENDING'
+      ? 'Expected payment'
+      : 'Original escrow amount'
 
   return (
     <section className="fl-card fl-section fl-stack">
       <h2>Payment status</h2>
-
       <dl className="fl-kv">
-        <dt>Escrow status</dt>
-        <dd>{escrow.status === 'PENDING' ? 'Awaiting payment' : escrowLabel[escrow.status]}</dd>
-
-        <dt>Original payment</dt>
-        <dd>{formatUSD(escrow.amountCents)}</dd>
-
-        {escrow.status === 'RELEASED' && escrow.creatorNetCents !== null && (
+        <dt>
+          {visibleEscrow && visibleEscrow.status !== 'PENDING' ? 'Escrow status' : 'Payment status'}
+        </dt>
+        <dd>{description.payment}</dd>
+        {description.dispute && (
           <>
-            {escrow.feeCents !== null && (
-              <>
-                <dt>Flavors fee (15%)</dt>
-                <dd>{formatUSD(escrow.feeCents)}</dd>
-              </>
-            )}
-
-            <dt>Amount received</dt>
-            <dd>{formatUSD(escrow.creatorNetCents)}</dd>
+            <dt>Dispute</dt>
+            <dd>{description.dispute}</dd>
           </>
         )}
+        {description.refund && (
+          <>
+            <dt>Refund status</dt>
+            <dd>{description.refund}</dd>
+          </>
+        )}
+        {visibleEscrow ? (
+          <>
+            <MoneyDetail label={amountLabel} cents={visibleEscrow.amountCents} />
+            {visibleEscrow.refundedCents > 0 && (
+              <MoneyDetail label="Confirmed refund" cents={visibleEscrow.refundedCents} />
+            )}
+            {visibleEscrow.refundStatus === 'AUTHORIZED' && (
+              <MoneyDetail label="Authorized refund" cents={visibleEscrow.refundAmountCents} />
+            )}
+            <MoneyDetail
+              label={
+                description.payoutConfirmed
+                  ? 'Creator gross allocation'
+                  : 'Authorized creator gross allocation'
+              }
+              cents={visibleEscrow.creatorGrossCents}
+            />
+            <MoneyDetail
+              label={description.payoutConfirmed ? 'Flavors fee' : 'Expected Flavors fee'}
+              cents={visibleEscrow.feeCents}
+            />
+            <MoneyDetail
+              label={netPayoutLabel(visibleEscrow, description.payoutConfirmed)}
+              cents={visibleEscrow.creatorNetCents}
+            />
+            {description.payout && (
+              <>
+                <dt>Payout status</dt>
+                <dd>{description.payout}</dd>
+              </>
+            )}
+            {visibleEscrow.moneyOutcome === 'SPLIT' && (
+              <>
+                <dt>Confirmed outcome</dt>
+                <dd>Split payment</dd>
+              </>
+            )}
+            <DateDetail label="Funds held" value={visibleEscrow.heldAt} />
+            <DateDetail label="Payout authorized" value={visibleEscrow.authorizedAt} />
+            <DateDetail label="Payout submitted" value={visibleEscrow.submittedAt} />
+            <DateDetail label="Payout confirmed" value={visibleEscrow.confirmedAt} />
+          </>
+        ) : (
+          campaignStatus === 'AWAITING_PAYMENT' && (
+            <MoneyDetail label="Agreed amount" cents={agreedPriceCents} />
+          )
+        )}
       </dl>
-
-      {escrow.status === 'FROZEN' && <p>Funds are frozen pending dispute resolution.</p>}
-
-      {escrow.status === 'REFUNDED' && <p>Payment refunded to the brand.</p>}
-
-      {escrow.status === 'RELEASED' && escrow.simulated && (
-        <p className="fl-hint">Simulation only — no real money was transferred.</p>
+      {visibleEscrow?.payoutNeedsReview && <p role="alert">Payout requires manual review.</p>}
+      {visibleEscrow?.simulated && <p className="fl-hint">Payout confirmations are simulated.</p>}
+      {visibleEscrow?.collectionSimulated && (
+        <p className="fl-hint">Demo checkout. Payment and refund confirmations are simulated.</p>
       )}
     </section>
+  )
+}
+
+function MoneyDetail({ label, cents }: { label: string; cents: number | null }) {
+  if (cents === null) return null
+  return (
+    <>
+      <dt>{label}</dt>
+      <dd>{formatUSD(cents)}</dd>
+    </>
+  )
+}
+
+function DateDetail({ label, value }: { label: string; value: string | null }) {
+  if (value === null) return null
+  return (
+    <>
+      <dt>{label}</dt>
+      <dd>{formatWhen(value)}</dd>
+    </>
   )
 }

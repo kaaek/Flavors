@@ -42,6 +42,10 @@ spec:
             pathType: ImplementationSpecific
             backend:
               service: { name: payment, port: { number: 8080 } }
+          - path: /api/creator/payments(/|$)
+            pathType: ImplementationSpecific
+            backend:
+              service: { name: payment, port: { number: 8080 } }
           - path: /api/public/payments(/|$)
             pathType: ImplementationSpecific
             backend:

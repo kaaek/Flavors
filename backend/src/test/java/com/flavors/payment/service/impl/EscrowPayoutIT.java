@@ -321,6 +321,11 @@ class EscrowPayoutIT {
         assertThat(operation.isRetryable()).isFalse();
         assertThat(operation.getNeedsReviewAt()).isNotNull();
 
+        long creator = jdbc.queryForObject("SELECT creator_id FROM campaign WHERE id = ?", Long.class, f.campaign());
+        var view = payments.getEscrowForCreator(creator, f.campaign());
+        assertThat(view.payoutNeedsReview()).isTrue();
+        assertThat(view.moneyOutcome()).isNull();
+
         assertThat(provider.submits.get()).isEqualTo(1);
         assertThat(provider.queries.get()).isEqualTo(1);
 
@@ -667,8 +672,8 @@ class EscrowPayoutIT {
                 VALUES (?, ?, 'Payout', 'PROOF_SUBMITTED', 20003, 20003, current_date, current_date,
                     now() + interval '5 days') RETURNING id
                 """, Long.class, brand, creator);
-        long escrow = jdbc.queryForObject("INSERT INTO escrow_payment (campaign_id, amount_cents, provider, status, held_at) "
-                + "VALUES (?, 20003, 'test-only', 'HELD', now()) RETURNING id", Long.class, campaign);
+        long escrow = jdbc.queryForObject("INSERT INTO escrow_payment (campaign_id, creator_id, amount_cents, provider, status, held_at) "
+                + "VALUES (?, ?, 20003, 'test-only', 'HELD', now()) RETURNING id", Long.class, campaign, creator);
         long submission = jdbc.queryForObject("INSERT INTO proof_submission (campaign_id, round, status, submitted_at) "
                 + "VALUES (?, 1, 'SUBMITTED', now()) RETURNING id", Long.class, campaign);
         // The proof campaign accepted (saga S2): what Timer C and the release authorization are decided on.
