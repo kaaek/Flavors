@@ -1,7 +1,10 @@
 package com.flavors.campaign.repository;
 
 import com.flavors.campaign.entity.Campaign;
+import com.flavors.campaign.entity.Campaign.MoneyOutcome;
 import com.flavors.campaign.api.CampaignStatus;
+import com.flavors.campaign.enums.CancellationOutcome;
+import com.flavors.campaign.enums.DisputeStatus;
 import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.Collection;
@@ -14,6 +17,38 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface CampaignRepository extends JpaRepository<Campaign, Long> {
+
+    @Query("""
+            select c.id from Campaign c
+            where c.status = com.flavors.campaign.api.CampaignStatus.AWAITING_PAYMENT
+              and (:beforeId is null or c.id < :beforeId)
+            order by c.id desc
+            """)
+    List<Long> findAwaitingPaymentIds(@Param("beforeId") Long beforeId, Pageable limit);
+
+    @Query("""
+            select c.id as id, c.name as name, c.status as status, c.moneyOutcome as moneyOutcome,
+                   c.brandId as brandId, c.creatorId as creatorId, c.agreedPriceCents as agreedPriceCents,
+                   d.status as disputeStatus, ca.outcome as cancellationOutcome
+            from Campaign c
+            left join Dispute d on d.campaignId = c.id
+            left join Cancellation ca on ca.campaignId = c.id
+                and ca.id = (select max(existing.id) from Cancellation existing where existing.campaignId = c.id)
+            where c.id in :ids
+            """)
+    List<PaymentFacts> findPaymentMonitoringFacts(@Param("ids") Collection<Long> ids);
+
+    interface PaymentFacts {
+        Long getId();
+        String getName();
+        CampaignStatus getStatus();
+        MoneyOutcome getMoneyOutcome();
+        Long getBrandId();
+        Long getCreatorId();
+        Long getAgreedPriceCents();
+        DisputeStatus getDisputeStatus();
+        CancellationOutcome getCancellationOutcome();
+    }
 
 /** The creator's received campaigns, excluding private brand drafts, most recently updated first. */
         List<Campaign> findByCreatorIdAndStatusNotOrderByUpdatedAtDescIdDesc(Long creatorId, CampaignStatus status);

@@ -598,7 +598,13 @@ Routing keys: `payment.cmd.close-payment-window`, `payment.cmd.authorize-release
 | `GET /internal/campaigns/{id}/release-authorization` (campaign) | payment | → `{authorized, source, submissionId, reviewId, disputeId, creatorSharePercent, campaignVersion}` | read; payment fails closed |
 | `GET /internal/campaigns/{id}/proof-context?creatorId=` (campaign) | proof | → `{status, currentProofRound, screenshotsRequired, deliverables, startDate, lastPostingDate}` | read |
 | `GET /internal/escrows?campaignIds=` and `/internal/escrows/{campaignId}` (payment) | campaign (dispute screens, EEC-51), bff | → `EscrowResponse` (today's DTO) | read |
-| Public payment views (payment): `GET /api/{brand,creator}/campaigns/{id}/escrow` (today), EEC-53 `GET /api/creator/payments`, EEC-58 `GET /api/admin/payments[/{campaignId}]` | browser | authorized from `escrow.brand_id/creator_id` and the `campaign_ref` replica (shows "Awaiting payment" for `AWAITING_PAYMENT` without escrow) | read |
+| Participant payment views (payment): `GET /api/{brand,creator}/campaigns/{id}/escrow`, EEC-53 `GET /api/creator/payments` | browser | ownership checked using the campaign or escrow ownership facts available to payment | read |
+| EEC-58 `GET /api/admin/payments[/{campaignId}]` (backend today, payment read model after extraction) | browser | `ROLE_ADMIN_MFA`; campaign metadata joined with payment facts through `PaymentMonitoring`; includes `AWAITING_PAYMENT` campaigns without escrow | read |
+
+The current EEC-58 backend uses bounded campaign and payment reads to implement exact pagination and filters.
+The `campaign_ref` replica remains the target for a payment-owned list after the data split. It needs to carry the campaign
+status and confirmed money outcome, including campaigns without escrow; payment can supply escrow, operation and
+transaction facts locally. See [package boundaries](package-boundaries.md#paymentapipaymentmonitoring-eec-58).
 
 ## 4. Race conditions, guards and tests
 

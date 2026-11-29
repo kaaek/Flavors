@@ -2,14 +2,20 @@ package com.flavors.payment.service.impl;
 
 import com.flavors.payment.api.EscrowStatus;
 import com.flavors.payment.api.PaymentMonitoring;
-import com.flavors.payment.entity.EscrowPayment;
+import com.flavors.payment.api.PayoutStatus;
 import com.flavors.payment.repository.EscrowPaymentRepository;
 import com.flavors.payment.repository.PaymentTransactionRepository;
-
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.stream.Collectors;
-
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -17,41 +23,106 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true)
 public class PaymentMonitoringImpl implements PaymentMonitoring {
 
+    // One row per escrow. A refund can exist for each charge, so aggregate refunds independently of the other joins.
+    private static final String SNAPSHOTS = """
+            select e.campaign_id, e.id, e.status, e.amount_cents,
+                   charge.status as latest_charge_status,
+                   (e.held_at is not null or exists (select 1 from payment_transaction t
+                       where t.escrow_id = e.id and t.type = 'CHARGE' and t.status = 'SUCCEEDED')) as charge_succeeded,
+                   p.status as payout_status, p.retryable, p.needs_review_at,
+                   p.creator_net_cents as payout_amount,
+                   case when p.status = 'CONFIRMED' then p.creator_net_cents else e.creator_net_cents end as paid_out,
+                   r.authorized_count, r.confirmed_count, r.authorized_cents, r.confirmed_cents, r.retry_pending,
+                   greatest(e.refunded_cents, r.confirmed_cents) as refunded_cents,
+                   s.creator_share_percent, s.creator_net_cents as settlement_net,
+                   s.refunded_cents as settlement_refund, s.decided_at, s.settled_at
+            from escrow_payment e
+            left join escrow_release_operation p on p.escrow_id = e.id
+            left join escrow_dispute_settlement s on s.escrow_id = e.id
+            left join lateral (
+                select t.status from payment_transaction t where t.escrow_id = e.id and t.type = 'CHARGE'
+                order by t.id desc limit 1
+            ) charge on true
+            cross join lateral (
+                select count(*) filter (where status = 'AUTHORIZED') as authorized_count,
+                       count(*) filter (where status = 'CONFIRMED') as confirmed_count,
+                       coalesce(sum(amount_cents) filter (where status = 'AUTHORIZED'), 0) as authorized_cents,
+                       coalesce(sum(amount_cents) filter (where status = 'CONFIRMED'), 0) as confirmed_cents,
+                       coalesce(bool_or(last_error_code is not null) filter (where status = 'AUTHORIZED'), false)
+                           as retry_pending
+                from escrow_refund_operation where escrow_id = e.id
+            ) r
+            where e.campaign_id in (:ids)
+            """;
+
     private final EscrowPaymentRepository escrows;
     private final PaymentTransactionRepository transactions;
+    private final JdbcClient jdbc;
 
-    public PaymentMonitoringImpl(
-            EscrowPaymentRepository escrows,
-            PaymentTransactionRepository transactions) {
+    public PaymentMonitoringImpl(EscrowPaymentRepository escrows, PaymentTransactionRepository transactions,
+                                 JdbcClient jdbc) {
         this.escrows = escrows;
         this.transactions = transactions;
+        this.jdbc = jdbc;
     }
 
     @Override
-    public Map<Long, EscrowStatus> statuses() {
-        return escrows.findAll()
+    public List<Long> campaignIdsBefore(Long beforeId, int limit) {
+        return escrows.findMonitoringCampaignIds(beforeId, PageRequest.ofSize(limit));
+    }
+
+    @Override
+    public long escrowCount() {
+        return escrows.count();
+    }
+
+    @Override
+    public long escrowCountForCampaigns(List<Long> campaignIds) {
+        return escrows.countByCampaignIdIn(campaignIds);
+    }
+
+    @Override
+    public Map<Long, PaymentSnapshot> snapshots(List<Long> campaignIds) {
+        if (campaignIds.isEmpty()) {
+            return Map.of();
+        }
+        return jdbc.sql(SNAPSHOTS).param("ids", campaignIds)
+                .query((rs, row) -> Map.entry(rs.getLong("campaign_id"), snapshot(rs)))
                 .stream()
-                .collect(Collectors.toMap(
-                        EscrowPayment::getCampaignId,
-                        EscrowPayment::getStatus));
+                .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, PaymentMonitoringImpl::merge));
+    }
+
+    /** V5 makes campaign_id unique. Only identical projections can represent the same escrow. */
+    private static PaymentSnapshot merge(PaymentSnapshot first, PaymentSnapshot second) {
+        if (!first.equals(second)) {
+            throw new IllegalStateException("Conflicting payment snapshots for one campaign");
+        }
+        return first;
     }
 
     @Override
-    public Optional<PaymentDetails> details(long campaignId) {
+    public Page<TransactionView> history(long escrowId, Pageable page) {
+        return transactions.findByEscrowIdOrderByIdDesc(escrowId, page)
+                .map(transaction -> new TransactionView(transaction.getId(), transaction.getType().name(),
+                        transaction.getStatus().name(), transaction.getAmountCents(), transaction.getCreatedAt()));
+    }
 
-        return escrows.findByCampaignId(campaignId)
-                .map(escrow -> new PaymentDetails(
-                        escrow.getStatus(),
-                        escrow.getAmountCents(),
-                        transactions
-                                .findByEscrowIdOrderByIdDesc(escrow.getId())
-                                .stream()
-                                .map(transaction -> new TransactionView(
-                                        transaction.getId(),
-                                        transaction.getType().name(),
-                                        transaction.getStatus().name(),
-                                        transaction.getAmountCents(),
-                                        transaction.getCreatedAt()))
-                                .toList()));
+    private static PaymentSnapshot snapshot(ResultSet rs) throws SQLException {
+        String payoutStatus = rs.getString("payout_status");
+        Instant decidedAt = instant(rs, "decided_at");
+        var settlement = decidedAt == null ? null : new Settlement(rs.getInt("creator_share_percent"),
+                rs.getLong("settlement_net"), rs.getLong("settlement_refund"), decidedAt, instant(rs, "settled_at"));
+        var refunds = new RefundOperations(rs.getLong("authorized_count"), rs.getLong("confirmed_count"),
+                rs.getLong("authorized_cents"), rs.getLong("confirmed_cents"), rs.getBoolean("retry_pending"));
+        return new PaymentSnapshot(rs.getLong("id"), EscrowStatus.valueOf(rs.getString("status")),
+                rs.getLong("amount_cents"), rs.getString("latest_charge_status"), rs.getBoolean("charge_succeeded"),
+                payoutStatus == null ? null : PayoutStatus.valueOf(payoutStatus), rs.getBoolean("retryable"),
+                rs.getTimestamp("needs_review_at") != null, rs.getObject("payout_amount", Long.class),
+                rs.getLong("paid_out"), refunds, rs.getLong("refunded_cents"), settlement);
+    }
+
+    private static Instant instant(ResultSet rs, String column) throws SQLException {
+        Timestamp timestamp = rs.getTimestamp(column);
+        return timestamp == null ? null : timestamp.toInstant();
     }
 }

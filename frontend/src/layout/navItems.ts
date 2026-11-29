@@ -33,8 +33,8 @@ export const navItems: Record<Role, NavItem[]> = {
   ADMIN: [
     { label: 'Home', to: homeByRole.ADMIN, end: true },
     { label: 'Approvals', to: '/admin/creators', badge: 'pendingCreators' },
-    { label: 'Payments', to: '/admin/payments' },
     { label: 'Disputes', to: '/admin/disputes' },
+    { label: 'Payments', to: '/admin/payments' },
   ],
 }
 

@@ -3,19 +3,44 @@ package com.flavors.payment.api;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
 public interface PaymentMonitoring {
 
-    Map<Long, EscrowStatus> statuses();
+    /** Escrow-backed campaign IDs, unique and descending. Null starts at the newest ID. */
+    List<Long> campaignIdsBefore(Long beforeId, int limit);
 
-    Optional<PaymentDetails> details(long campaignId);
+    long escrowCount();
 
-    record PaymentDetails(
+    long escrowCountForCampaigns(List<Long> campaignIds);
+
+    Map<Long, PaymentSnapshot> snapshots(List<Long> campaignIds);
+
+    Page<TransactionView> history(long escrowId, Pageable page);
+
+    record PaymentSnapshot(
+            long escrowId,
             EscrowStatus escrowStatus,
             long amountCents,
-            List<TransactionView> history
+            String latestChargeStatus,
+            boolean chargeSucceeded,
+            PayoutStatus payoutStatus,
+            boolean payoutRetryable,
+            boolean needsReview,
+            Long payoutAmountCents,
+            long paidOutCents,
+            RefundOperations refunds,
+            long refundedCents,
+            Settlement settlement
     ) {}
+
+    /** At most one operation per charge, so pending and confirmed refunds can coexist on one escrow. */
+    record RefundOperations(long authorizedCount, long confirmedCount, long authorizedCents,
+                            long confirmedCents, boolean retryPending) {}
+
+    record Settlement(int creatorSharePercent, long creatorNetCents, long refundCents,
+                      Instant decidedAt, Instant settledAt) {}
 
     record TransactionView(
             Long id,
