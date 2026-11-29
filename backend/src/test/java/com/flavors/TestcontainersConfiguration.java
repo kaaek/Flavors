@@ -13,8 +13,9 @@ import org.testcontainers.utility.DockerImageName;
  * needs the database.
  */
 @TestConfiguration(proxyBeanMethods = false)
-// Registration calls the identity service; every test context gets a stand-in for it (it is not running here).
-@Import(FakeIdentityConfiguration.class)
+// Registration calls the identity service and campaign reads proof over HTTP; every test context gets a stand-in
+// for each (neither is running here).
+@Import({FakeIdentityConfiguration.class, com.flavors.proof.FakeProofConfiguration.class})
 public class TestcontainersConfiguration {
 
     @Bean

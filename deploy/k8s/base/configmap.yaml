@@ -16,4 +16,8 @@ data:
   FLAVORS_REVOCATION_ENABLED: "true"
   # The monolith's registration calls identity's internal API (not routed by the Ingress).
   FLAVORS_IDENTITY_URL: http://identity:8080
+  # Campaign and proof call each other's internal APIs (EEC-95 P2a; not routed by the Ingress). Campaign is still the
+  # monolith.
+  FLAVORS_PROOF_URL: http://proof:8080
+  FLAVORS_CAMPAIGN_URL: http://backend:8080
   MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"

@@ -9,11 +9,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.flavors.TestcontainersConfiguration;
+import com.flavors.proof.TestProofSubmitter;
 import com.flavors.dto.CurrentUser;
-import com.flavors.proof.dto.ProofDraftRequest;
 import com.flavors.campaign.enums.ProofReviewDecision;
 import com.flavors.enums.Role;
-import com.flavors.proof.service.DeliveryProofService;
 import jakarta.servlet.http.Cookie;
 import java.time.Duration;
 import java.util.List;
@@ -42,7 +41,7 @@ class ProofReviewApiIT {
     MockMvc mvc;
 
     @Autowired
-    DeliveryProofService proofs;
+    TestProofSubmitter proofs;
 
     @Autowired
     JdbcTemplate jdbc;
@@ -97,9 +96,7 @@ class ProofReviewApiIT {
                 INSERT INTO escrow_payment (campaign_id, status, amount_cents, provider, held_at)
                 VALUES (?, 'HELD', 20000, 'test-only', now())
                 """, campaignId);
-        long submissionId = proofs.submit(creatorId, campaignId,
-                new ProofDraftRequest(List.of("https://example.com/post"), null), List.of())
-                .submissions().getFirst().id();
+        long submissionId = proofs.submit(campaignId, "https://example.com/post");
         return new Fixture(new CurrentUser(brandId, email, Role.BRAND, "{noop}x", true), campaignId, submissionId);
     }
 

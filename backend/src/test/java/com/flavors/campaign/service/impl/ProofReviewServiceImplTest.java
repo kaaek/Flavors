@@ -34,7 +34,7 @@ import com.flavors.payment.repository.EscrowReleaseOperationRepository;
 import com.flavors.payment.repository.PaymentTransactionRepository;
 import com.flavors.payment.service.impl.PaymentFacadeImpl;
 import com.flavors.proof.repository.ProofSubmissionRepository;
-import com.flavors.proof.service.impl.ProofFacadeImpl;
+import com.flavors.proof.DbProofFacade;
 import com.flavors.service.AuditLogger;
 import com.flavors.payment.service.EscrowReleaseService;
 import java.time.Clock;
@@ -65,7 +65,7 @@ class ProofReviewServiceImplTest {
     private final PaymentFacadeImpl paymentFacade = new PaymentFacadeImpl(mock(EscrowPaymentRepository.class),
             mock(EscrowReleaseOperationRepository.class), mock(PaymentTransactionRepository.class), releases);
     private final List<ProofReview> saved = new ArrayList<>();
-    private final ProofReviewServiceImpl service = new ProofReviewServiceImpl(campaigns, new ProofFacadeImpl(submissions), reviews,
+    private final ProofReviewServiceImpl service = new ProofReviewServiceImpl(campaigns, new DbProofFacade(submissions), reviews,
             new ProofReviewMapper(), audit, paymentFacade, Clock.fixed(NOW, ZoneOffset.UTC));
     private Campaign campaign;
     private ProofSubmission submission;
@@ -223,7 +223,7 @@ class ProofReviewServiceImplTest {
     @Test
     void decisionAndCampaignUpdateUsePostgresMicrosecondPrecision() {
         Clock preciseClock = Clock.fixed(Instant.parse("2026-11-07T08:00:00.123456789Z"), ZoneOffset.UTC);
-        var preciseService = new ProofReviewServiceImpl(campaigns, new ProofFacadeImpl(submissions), reviews,
+        var preciseService = new ProofReviewServiceImpl(campaigns, new DbProofFacade(submissions), reviews,
                 new ProofReviewMapper(), audit, paymentFacade, preciseClock);
 
         var result = preciseService.review(9, 42, 5, request(ProofReviewDecision.APPROVED, null));

@@ -48,10 +48,14 @@ public class SecurityConfig {
                 new com.flavors.platform.security.ProblemDetailSecurityHandler(jsonMapper), jwtDecoder,
                 new PlatformSecurityConfiguration.Options(
                         jwt -> authentication(jwt),
-                        null,
+                        // The internal API (/internal/**) is never routed by the gateway and has its own lock, the
+                        // shared internal key (InternalApiKeyFilter): no user is signed in on those calls.
+                        auth -> auth.requestMatchers("/internal/**").permitAll(),
                         // This jar also serves the SPA's files and client-side routes (SpaForwardingConfig)
                         // and the API documentation; the SPA itself checks the role (RequireRole).
                         true));
+        // Service-to-service calls carry no browser cookie, so there is nothing to forge.
+        http.csrf(csrf -> csrf.ignoringRequestMatchers("/internal/**"));
         return http.build();
     }
 

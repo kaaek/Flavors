@@ -41,10 +41,10 @@ spec:
             - name: PGPASSWORD
               valueFrom:
                 secretKeyRef: { name: flavors-secrets, key: monolith-db-password }
-            - name: FLAVORS_PROOF_STORAGE_PATH
-              value: /tmp/proof-files
             # Logins are JWTs from identity (FLAVORS_JWKS_URI etc. come from the ConfigMap); revocation events
             # arrive over RabbitMQ.
+            # Shared key of the internal APIs: guards campaign's /internal/** (the proof service calls it) and is sent to
+            # the proof service's (FLAVORS_PROOF_URL, flavors-config).
             - name: FLAVORS_INTERNAL_KEY
               valueFrom:
                 secretKeyRef: { name: flavors-secrets, key: internal-api-key }

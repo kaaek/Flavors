@@ -770,9 +770,17 @@ campaigns, tracked redemptions, and reviews. The browser never receives JPA enti
 
 ## 18. Campaign delivery proof (UC-F5.1, EEC-46) - built
 
+> **Since EEC-95 P2a this section describes the proof service (`services/proof`), no longer a package of the monolith**
+> (`docs/Microservices-Proof.md`). Same endpoints, rules and class names; what changed: campaign is reached over its
+> internal HTTP API, so the final submit is no longer one transaction with the campaign (below), and the campaign row lock
+> is not held while editing. This is an **interim partial saga**, to be replaced by the outbox event flow (saga S2) in P2b.
+
 The creator can prepare one draft for the campaign's current round, replace its links/screenshots, and submit it once.
-The campaign must be `ACTIVE`, or `CORRECTIONS_REQUESTED` for a later round. Submitting changes it to `PROOF_SUBMITTED`
-and sets Timer C to five days from the submission. A proof holds at most 10 links. Screenshots are optional unless the
+The campaign must be `ACTIVE`, or `CORRECTIONS_REQUESTED` for a later round. Submitting commits the submission in the
+proof service and then asks campaign to accept it (`POST /internal/campaigns/{id}/proof-submitted`: campaign locks itself,
+re-checks the state and round, moves to `PROOF_SUBMITTED` and sets Timer C to five days from the submission; idempotent).
+If campaign cannot be reached the creator gets 503 and sending again replays the call; if campaign refuses, the
+submission goes back to a draft and she gets 409. A proof holds at most 10 links. Screenshots are optional unless the
 brand ticked **Ask for screenshots with the proof** on the campaign form (`campaign.screenshots_required`, V9, frozen with
 the other terms when the campaign is sent); then a final submission needs at least one (FR-F5.1). There may be at most
 five, each at most 5 MiB; the declared content type must match a PNG, JPEG, GIF or WebP signature, and the file must be
@@ -808,7 +816,8 @@ a complete, undamaged image of at most 25 megapixels (see image checks below). S
   reads from memory (no temporary files), and at most two uploads are decoded at a time.
 - `DeliveryProofMapper` converts the proof rows into `DeliveryProofResponse` (the mapper rule in §3); the service only
   decides which versions each role may see.
-- `PROOF_DRAFT_SAVED` and `PROOF_SUBMITTED` are written through the append-only audit log in the same transaction.
+- `PROOF_DRAFT_SAVED` and `PROOF_SUBMITTED` are written through the append-only audit log in the same transaction as the
+  change in the proof service; `PROOF_SUBMISSION_REVERTED` records a compensation (campaign refused the submission).
 - Screenshot metadata is transactional PostgreSQL data. Bytes use `ProofFileStorage`: filesystem under the `dev` and test
   profiles, and a private S3-compatible Railway Bucket elsewhere. New objects are removed after a database rollback; replaced
   draft objects are removed only after commit. An unknown commit outcome keeps the objects to avoid losing evidence.
@@ -831,6 +840,10 @@ a complete, undamaged image of at most 25 megapixels (see image checks below). S
   new id) starts them from scratch, and an answer that arrives after leaving (a save, a send, a check) is ignored
   instead of being shown on, or reported to, the next campaign. The brand page also drops a `campaignOverride` that
   belongs to another campaign.
+- Since P2a these tests run in `services/proof` against a stand-in for campaign (`FakeCampaignConfiguration`), plus
+  `ProofSubmissionSagaIT` (success, campaign unreachable then replay, campaign refuses then proof compensates, duplicate
+  accept), `RestCampaignFacadeTest`, `InternalProofApiIT`; campaign's side is `InternalCampaignApiIT` and
+  `CampaignFacadeImplTest`, and campaign's client is `RestProofFacadeTest`.
 - Tests: `DeliveryProofControllerTest`, `DeliveryProofServiceImplTest` (including required and optional screenshots),
   `ProofImageValidatorTest` (real images of each type; cut off anywhere, damaged chunks, damaged data with valid
   checksums, broken WebP headers, header-only WebP files, too many pixels, the 25-megapixel edge),

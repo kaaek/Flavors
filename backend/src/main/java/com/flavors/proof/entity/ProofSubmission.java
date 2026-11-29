@@ -11,7 +11,11 @@ import jakarta.persistence.Id;
 import java.time.Instant;
 import org.hibernate.annotations.CreationTimestamp;
 
-/** One draft or final delivery-proof version for a campaign round (V5). */
+/**
+ * One draft or final delivery-proof version for a campaign round (V5). The proof service ({@code services/proof}) owns
+ * and writes this table. This copy stays in the monolith for payment and the campaign queries that still read it
+ * (see docs/package-boundaries.md); the monolith's own code never writes {@code proof_submission}.
+ */
 @Entity
 public class ProofSubmission {
 

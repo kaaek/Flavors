@@ -1,5 +1,6 @@
 package com.flavors.exception;
 
+import com.flavors.proof.api.ProofUnavailableException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -10,7 +11,6 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
-import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 /**
  * Turns domain exceptions into JSON {@code ProblemDetail} responses, like the 401 and 403 ones.
@@ -138,26 +138,16 @@ public class GlobalExceptionHandler {
         return problem(HttpStatus.NOT_FOUND, "Delivery proof not found", e.getMessage());
     }
 
-    @ExceptionHandler(InvalidDeliveryProofException.class)
-    ResponseEntity<ProblemDetail> invalidDeliveryProof(InvalidDeliveryProofException e) {
-        return problem(HttpStatus.BAD_REQUEST, "Invalid delivery proof", e.getMessage());
-    }
-
     @ExceptionHandler(DeliveryProofConflictException.class)
     ResponseEntity<ProblemDetail> deliveryProofConflict(DeliveryProofConflictException e) {
         return problem(HttpStatus.CONFLICT, "Delivery proof cannot be changed", e.getMessage());
     }
 
-    @ExceptionHandler(ProofStorageException.class)
-    ResponseEntity<ProblemDetail> proofStorage(ProofStorageException e) {
-        return problem(HttpStatus.SERVICE_UNAVAILABLE, "Proof storage unavailable",
-                "The screenshot service is temporarily unavailable. Please try again.");
-    }
-
-    @ExceptionHandler(MaxUploadSizeExceededException.class)
-    ResponseEntity<ProblemDetail> uploadTooLarge(MaxUploadSizeExceededException e) {
-        return problem(HttpStatus.CONTENT_TOO_LARGE, "Screenshot too large",
-                "Each screenshot must be no larger than 5 MB, with at most 5 screenshots per proof.");
+    /** The proof service did not answer a read: nothing changed, and the caller can try again. */
+    @ExceptionHandler(ProofUnavailableException.class)
+    ResponseEntity<ProblemDetail> proofUnavailable(ProofUnavailableException e) {
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "Proof unavailable",
+                "The proof service is temporarily unavailable. Please try again.");
     }
 
     /**

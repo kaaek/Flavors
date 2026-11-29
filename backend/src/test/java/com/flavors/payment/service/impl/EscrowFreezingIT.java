@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.flavors.TestcontainersConfiguration;
-import com.flavors.proof.dto.ProofDraftRequest;
+import com.flavors.proof.TestProofSubmitter;
 import com.flavors.campaign.dto.ProofReviewRequest;
 import com.flavors.payment.entity.EscrowReleaseOperation;
 import com.flavors.campaign.enums.ProofReviewDecision;
@@ -14,7 +14,6 @@ import com.flavors.exception.DeliveryProofConflictException;
 import com.flavors.exception.DeliveryProofNotFoundException;
 import com.flavors.payment.repository.EscrowReleaseOperationRepository;
 import com.flavors.payment.repository.EscrowPaymentRepository;
-import com.flavors.proof.service.DeliveryProofService;
 import com.flavors.payment.service.EscrowReleaseService;
 import com.flavors.campaign.service.ProofReviewService;
 import java.time.Instant;
@@ -38,7 +37,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @SpringBootTest(properties = "flavors.escrow.release-deadline-cron=-")
 class EscrowFreezingIT {
     @Autowired ProofReviewService reviews;
-    @Autowired DeliveryProofService proofs;
+    @Autowired TestProofSubmitter proofs;
     @Autowired EscrowReleaseService releases;
     @Autowired EscrowReleaseOperationRepository operations;
     @Autowired EscrowPaymentRepository escrows;
@@ -286,9 +285,8 @@ class EscrowFreezingIT {
                 """, Long.class, brand, creator);
         long escrow = jdbc.queryForObject("INSERT INTO escrow_payment (campaign_id, amount_cents, provider, status, held_at) "
                 + "VALUES (?, 20000, 'test-only', 'HELD', now()) RETURNING id", Long.class, campaign);
-        var proof = proofs.submit(creator, campaign,
-                new ProofDraftRequest(List.of("https://example.com/post"), null), List.of());
-        return new Fixture(brand, creator, campaign, escrow, proof.submissions().getFirst().id());
+        long proof = proofs.submit(campaign, "https://example.com/post");
+        return new Fixture(brand, creator, campaign, escrow, proof);
     }
 
     private long user(String role) {
