@@ -15,6 +15,8 @@ import com.flavors.payment.enums.ReleaseAuthorizationSource;
 import com.flavors.payment.repository.EscrowReleaseOperationRepository;
 import com.flavors.payment.service.EscrowPayoutService;
 import com.flavors.campaign.service.ProofReviewService;
+import com.flavors.campaign.service.AdminPaymentMonitoringService;
+import com.flavors.campaign.service.AdminPaymentMonitoringService.Status;
 import java.time.Instant;
 import java.util.List;
 import java.util.ArrayList;
@@ -46,6 +48,7 @@ class EscrowPayoutIT {
     @Autowired InProcessBus bus;
     @Autowired ControlledProvider provider;
     @Autowired ProofReviewService reviews;
+    @Autowired AdminPaymentMonitoringService monitoring;
     @Autowired EscrowReleaseOperationRepository operations;
     @Autowired JdbcTemplate jdbc;
     @Autowired EscrowReleaseDeadlineJob deadlineJob;
@@ -206,11 +209,13 @@ class EscrowPayoutIT {
         provider.mode = Mode.PENDING;
         payouts.processOperation(f.operation());
         assertThat(state(f)).isEqualTo("SUBMITTED");
+        assertThat(monitoring.get(f.campaign(), 0, 20).payment().paymentStatus()).isEqualTo(Status.PAYOUT_PENDING);
         assertHeld(f);
         assertThat(paymentState(f)).isEqualTo("PENDING");
         due(f);
         payouts.processOperation(f.operation());
         assertConfirmed(f);
+        assertThat(monitoring.get(f.campaign(), 0, 20).payment().paymentStatus()).isEqualTo(Status.RELEASED);
         assertThat(provider.submits.get()).isEqualTo(1);
         assertThat(provider.queries.get()).isEqualTo(1);
     }
@@ -272,6 +277,9 @@ class EscrowPayoutIT {
         assertThat(operation.getStatus())
                 .isEqualTo(com.flavors.payment.api.PayoutStatus.FAILED);
         assertThat(operation.isRetryable()).isTrue();
+        var monitored = monitoring.get(f.campaign(), 0, 20).payment();
+        assertThat(monitored.paymentStatus()).isEqualTo(Status.PAYOUT_FAILED);
+        assertThat(monitored.escrow().payoutRetryable()).isTrue();
 
         // Redispatch is permitted using the original idempotency key.
         provider.queryNotFound = false;
@@ -338,6 +346,9 @@ class EscrowPayoutIT {
         assertThat(operation.getNeedsReviewAt()).isNotNull();
         assertThat(audits(f, "PAYOUT_NEEDS_REVIEW")).isEqualTo(1);
         assertThat(state(f)).isEqualTo("UNKNOWN");
+        var monitored = monitoring.get(f.campaign(), 0, 20).payment();
+        assertThat(monitored.paymentStatus()).isEqualTo(Status.PAYOUT_UNKNOWN);
+        assertThat(monitored.escrow().needsReview()).isTrue();
         assertHeld(f);
     }
 
