@@ -1,0 +1,152 @@
+# EEC-95 P2c: race and contract tests (Gate P2)
+
+> The design's tests T1 to T28 ([EEC-95-money-flow-design.md](EEC-95-money-flow-design.md) section 4) replace what the
+> monolith's campaign row lock used to guarantee. P2b already wrote most of them next to the sagas. P2c adds the races it
+> had not covered, the contract tests, a run on a real broker, the cutover hazards, and a black-box run on the compose
+> stack. This page maps every design test to the test that proves it, says which cannot be written yet and why, and ends
+> with the cutover checklist.
+
+## How to run
+
+| What | Command (from the repository root) | Needs |
+|---|---|---|
+| Contract tests (`libs/platform`) | `cd libs && ./mvnw -pl platform -am test -Dtest=ContractCompatibilityTest` | nothing |
+| In-process race, contract and cutover tests | `cd libs && ./mvnw install -DskipTests && cd ../backend && ./mvnw verify` | Docker (Testcontainers: Postgres, and RabbitMQ for `MoneyFlowRabbitIT`) |
+| Proof-side replay | `cd services/proof && ./mvnw verify` | Docker |
+| Black-box run on the compose stack | see "On the compose stack" below | the stack up, Docker |
+
+The tests wait for conditions and never for time. Races are made deterministic with `LockChoreography`
+(`backend/src/test/java/com/flavors/support`): the test holds the row lock the production code serializes on, starts the
+competitors one at a time and waits until the database shows each one blocked, then lets go, so "A before B" and "B before A"
+are both reproduced exactly. Where the boundary is a deadline, the competitor that must see it passed runs with a clock a
+few days ahead (the same classes, their package-private clock constructor).
+
+## Design tests T1 to T28
+
+Legend: **P2b** = already covered by a P2b test, **P2c** = covered or extended by a test added here, **not built** = the
+behaviour the test needs does not exist in the code yet (no code is invented for a test), with the story that builds it.
+Test classes are in `backend/src/test/java/com/flavors/` unless a module is named.
+
+| Test | Release blocker | Status | Where |
+|---|---|---|---|
+| T1 late charge after Timer B: refused, not held, audited | yes | **pass** (P2b, P2c). The `NOT_HELD_RETURN` refund operation is **not built** (no refund capability, decision Q2) | P2b `payment/service/impl/PaymentSagaIT`; P2c `campaign/service/impl/PaymentWindowRaceIT` (Timer B first in the lock queue; payer pays after payment already closed the attempt); `race/MoneyFlowReplayIT` (late charge, then replay) |
+| T2 activation first, Timer B leaves the campaign alone | yes | **pass** | P2b `PaymentSagaIT`; P2c `PaymentWindowRaceIT` (activation first in the lock queue) |
+| T3 eight concurrent `reconcile` calls hold once | yes | **pass** | P2b `PaymentSagaIT`; P2c `payment/service/impl/CutoverHazardsIT` (eight calls split across two payment owners); stack case R1 |
+| T4 two paid charges: second refused `OTHER_CHARGE_ACTIVATED` | yes | **pass**; the refund operation is **not built** (Q2) | P2b `PaymentSagaIT`; P2c `race/InternalApiContractIT` (the same refusal over the internal API) |
+| T5 activation committed, payment crashed before the hold | yes | **pass** | P2b `PaymentSagaIT` |
+| T6 stale payability, Timer B, then payment | yes | **pass**; refund operation **not built** | P2b `PaymentSagaIT`; stack case R2 |
+| T7 campaign down during the paid callback | yes | **pass** | P2b `PaymentSagaIT` (before and after the deadline) |
+| T8 late `PAID` after cancel or expiry | yes | **pass** for expiry (Timer B) and a status forced to `CANCELLED`; real cancellation is **not built** (EEC-55); refund operation **not built** | P2b `PaymentSagaIT`; P2c `PaymentWindowRaceIT` |
+| T9 approve vs Timer C at the boundary: one `AuthorizeRelease` | yes | **pass** | P2b `ReleaseSagaIT`, `EscrowReleaseTimerCIT`; P2c `campaign/service/impl/ReviewDecisionRaceIT` (all six orders of approve, reject and Timer C) |
+| T10 reject, then Timer C: no `AuthorizeRelease`, escrow `FROZEN` | yes | **pass** for freeze and no authorization. The `DISPUTED` status and the dispute row are **not built** (EEC-54): a rejection leaves the campaign `PROOF_SUBMITTED` | P2b `EscrowFreezingIT`; P2c `ReviewDecisionRaceIT`, `race/MoneyFlowReplayIT`, stack flow 2 |
+| T11 after authorization, cancel, dispute or removal gives 409 and no command | yes | **partial**: the decisions that exist (approve, reject, corrections) are refused after authorization, also while the transfer is in flight. Cancel, dispute and removal are **not built** (EEC-54, 55, 57) | P2b `ReleaseSagaIT`, `EscrowFreezingIT`; P2c `race/PayoutDispatchRecheckIT` |
+| T12 `AuthorizeRelease` before the hold is retried, not lost | yes | **pass** | P2b `ReleaseSagaIT`, `EscrowFreezingIT` |
+| T13 duplicates and replays have no second effect | yes | **pass**, now for every message of three whole sagas, in order and newest first, on the in-process bus and on a real broker | P2b `ReleaseSagaIT`, `EscrowFreezingIT`, `EscrowCommandServiceImplTest`, `libs/platform` `MessagingIT`; P2c `race/MoneyFlowReplayIT`, `race/MoneyFlowRabbitIT`, `services/proof` `ProofSubmissionReplayIT`; stack case R3 |
+| T14 out-of-order commands (`SettleDispute` before `FreezeEscrow`) | yes | **partial**: a command that is not newer than the escrow's last version is dropped and audited (unit), and replays newest first are harmless. `SettleDispute` is answered with a rejection until it exists (EEC-54) | P2b `EscrowCommandServiceImplTest`; P2c `MoneyFlowReplayIT` |
+| T15 pre-dispatch check false or unreachable: no `submit`, retried later | yes | **pass**. The "alert after 10 tries" is **not built** (a warning is logged each time) | P2b `payment/service/impl/EscrowPayoutIT`; P2c `race/PayoutDispatchRecheckIT` (campaign unreachable 12 times, then back) |
+| T16 `payout-confirmed` twice and after `status-changed`: `COMPLETED` once | yes | **pass** | P2b `campaign/messaging/CampaignEventHandlersIT`; P2c `MoneyFlowReplayIT`, `MoneyFlowRabbitIT` |
+| T17 provider `CONFIRMED` is recorded even if campaign disagrees later | yes | **pass** | P2b `EscrowPayoutIT`; P2c `PayoutDispatchRecheckIT` (rejection and freeze during the transfer) |
+| T18 proof submit and cancel in either order | yes | **partial**: the proof half (replay, refusal and compensation) passes; cancel is **not built** (EEC-55) | P2b `services/proof` `ProofSubmissionSagaIT`; P2c `ProofSubmissionReplayIT` |
+| T19 two admins decide a dispute | yes | **not built** (EEC-54: no decision endpoint, no `settled_at`) | none |
+| T20 60% split settles once | yes | **not built** (EEC-54: `SettleDispute` has no executor, no refund operation) | none |
+| T21 0% and 100% splits | yes | **not built** (EEC-54) | none |
+| T22 two campaign replicas, Timer B and Timer C | yes | **pass** for "one effect per campaign" (the row lock rechecks). The per-job advisory lock that keeps a second runner from even starting is **not built** (efficiency only; the design's "one runner per tick") | P2b `EscrowReleaseTimerCIT`; P2c `PaymentWindowRaceIT` (two Timer B runners) |
+| T23 removal during settlement | no | **not built** (EEC-57) | none |
+| T24 removal of an active campaign | no | **not built** (EEC-57) | none |
+| T25 cancel before work, full refund | no | **not built** (EEC-55) | none |
+| T26 `money_outcome` set after a refund or split | no | **partial**: `RELEASED` only; `REFUNDED` and `SPLIT` need EEC-54, 55 | P2b `CampaignEventHandlersIT` |
+| T27 nightly cross-check of campaign and escrow | no | **not built** (no job, no admin alert) | none |
+| T28 broker down, outbox drains in order | no | **pass** | P2b `libs/platform` `MessagingIT`; P2c `MoneyFlowRabbitIT` (an approval while the broker is paused), stack case R4 |
+
+Result: T1 to T22 hold wherever the code they test exists. Six of the 22 release blockers cannot be fully proven yet,
+because the behaviour does not exist: T19, T20 and T21 not at all, and T11, T14 and T18 for their cancel, dispute and
+settlement halves; and the refund-operation clause of T1, T4, T6 and T8 waits for refunds. All of it waits on three stories:
+refunds and disputes (EEC-54), cancellation (EEC-55) and removal (EEC-57). **Those stories must add their tests when they
+build the behaviour; Gate P2 cannot cover money paths that do not exist.**
+
+## What P2c added
+
+| Test | Proves |
+|---|---|
+| `campaign/service/impl/PaymentWindowRaceIT` | R1, R19, R20: activation and Timer B queued on the campaign lock in both orders (the first wins, the other sees its state, every effect follows the winner); two Timer B runners; a late charge behind Timer B; money that arrives after payment closed the attempt is still recorded |
+| `campaign/service/impl/ReviewDecisionRaceIT` | R6, R7, R8: approve, reject and Timer C in all six lock orders: one decision, one command, payment executes exactly it, one version bump |
+| `race/MoneyFlowReplayIT` | R10, R11, R13: pay, submit, approve, pay out; pay, submit, reject, Timer C; expire and pay late; then every message again in order and newest first: no change in any state, version, audit row, notification, outbox or inbox row, nothing dead-lettered. Removing the inbox makes it fail (the test has teeth) |
+| `race/MoneyFlowRabbitIT` | the same on Postgres and RabbitMQ with the real relay and consumers: the whole outbox republished, and an approval made while the broker is paused |
+| `race/PayoutDispatchRecheckIT` | R2, R12, R14: campaign unreachable at the check, 12 times; a rejection and a forged freeze command while the transfer is in flight |
+| `race/ContractWiringIT` | every message a consumer handles is bound to its queue on the exchange it is published to, a queue gets only what its consumer handles, every command has exactly one executor |
+| `race/InternalApiContractIT` | campaign's internal REST answers have exactly the contract's fields, read strictly into the records, with the saga's semantics (a refusal is an outcome, not an error; 404 for another brand; idempotent activation; the key is required) |
+| `libs/platform` `ContractCompatibilityTest` | every event, command and internal DTO of `libs/contracts` against a frozen sample: what is written is exactly the sample (an added, removed, renamed or retyped field fails), the sample is readable strictly, a consumer built earlier ignores a later field, a consumer reads a message that predates an optional field, the envelope wire format is frozen, type and version rules |
+| `services/proof` `ProofSubmissionReplayIT` | two simultaneous submits send once; replays after acceptance and after compensation; a refusal replayed after a new acceptance does not revert it |
+| `payment/service/impl/CutoverHazardsIT` | see the checklist |
+| `deploy/compose/e2e/race_contract_e2e.py` | the black-box subset on the compose stack |
+
+Contracts are frozen in `libs/platform/src/test/resources/contracts` (one JSON sample per record). When a contract changes
+on purpose (the rule is: add fields only; a breaking change gets a new `.v2` type), the sample changes in the same commit and
+the reviewer sees it. `ContractCatalog` finds contracts by scanning, so a new record without a sample fails the build.
+
+## On the compose stack
+
+```sh
+WHISH_MODE=demo FLAVORS_PAYOUT_MODE=simulated FLAVORS_APP_BASE_URL=http://localhost:8088 \
+  docker compose -f deploy/compose/docker-compose.yml --profile payment up -d --build
+python deploy/compose/e2e/race_contract_e2e.py --gateway http://localhost:8088 \
+  --campaign-url http://backend:8080 --payment-url http://payment:8080 --proof-url http://proof:8080
+```
+
+The URLs are parameters: pass `--payment-url ''` for a stack without the payment container (the monolith then owns payment),
+or point them at the deployments of another environment (`--exec-service` names a container in the same network from which
+the internal calls are made). The script reads the contract field lists from the frozen samples, so the in-process and the
+stack runs check the same contract. See the PR description for the result of the run on this branch.
+
+**What cannot run across processes, and why.** The staged `services/payment` has no money routes, no queue consumers, no
+workers and no relay (docs/Microservices-Payment.md): until the coordinated cutover every payment *action* is executed by
+`backend`, whichever container the escrow *reads* come from. So with `--profile payment` the stack proves the reads and the
+saga end to end, not payment executing commands from its own process. Also not possible from outside: holding a row lock or
+freezing a clock (everything in `LockChoreography`, the skewed-clock Timer B and Timer C runs), making campaign
+unreachable for a single call, making the payout provider die after accepting a transfer (`PayoutDispatchRecheckIT`,
+`CutoverHazardsIT`) and two payment owners with their own in-memory demo checkouts and payout ledger. Those stay in-process.
+When payment executes commands in its own service, `ContractWiringIT`'s "every command has exactly one executor" moves to
+`services/payment` and `MoneyFlowRabbitIT` is the template for a run of the two services against one broker.
+
+## Cutover checklist (payment changes owner)
+
+What the tests prove (`CutoverHazardsIT`, `MoneyFlowRabbitIT`, `MoneyFlowReplayIT`):
+
+- [x] **No double charge, no double hold.** Whichever owner confirms a charge, or both at once, the escrow is held once: one
+  charge, one `ESCROW_HELD` audit row, one `payment.escrow-held`, two notifications.
+- [x] **Open demo checkouts do not vanish and do not double.** A checkout only the old process knows stays `PENDING` for the
+  new owner (not failed, not held). The payer's next Pay click re-registers the same reference with the new owner: same
+  charge, no second one.
+- [x] **Both owners must run the same provider.** An owner with another provider refuses to continue a demo attempt (409) and
+  changes nothing.
+- [x] **No double payout.** The new owner does nothing while the old owner's lease is live; afterwards it asks the provider
+  and never sends again. A provider that remembers the key confirms it once (payout, escrow, campaign completion, one event).
+- [x] **A forgetful provider never causes a second transfer.** An in-memory simulated ledger that did not travel leaves the
+  operation `UNKNOWN`, flagged for review after ten questions, escrow still `HELD`.
+- [x] **Campaign's escrow read through `PaymentFacade` equals payment's own read** in every state (none, `PENDING`, `HELD`,
+  `FROZEN`, `RELEASED`, and the payout status).
+- [x] **The hold notification is written once** however often the events repeat and however many owners reconcile.
+- [x] **Messages survive a relay crash and a broker outage** and replay without effect (real broker).
+- [x] **The internal REST contract and the queue wiring** campaign and payment depend on are frozen and checked.
+
+What remains, and must be done in the rollout:
+
+- [ ] **Drain open demo checkouts first.** A checkout paid at the old process but never confirmed there is lost to the new
+  one (it stays `PENDING` until Timer B fails it). Run `SELECT provider_ref FROM payment_transaction WHERE type = 'CHARGE'
+  AND status = 'PENDING' AND provider_ref LIKE 'demo:%'` until it is empty (the demo checkout lives minutes).
+- [ ] **Drain payouts.** `SELECT id FROM escrow_release_operation WHERE status <> 'CONFIRMED'` must be empty, with no live
+  lease, before the payout job moves. If the simulated ledger is lost mid-payout the operation needs a person (the admin
+  evidence endpoint); this is the in-memory simulator's limit, not a real provider's (which is queried by operation key).
+- [ ] **Set the same `WHISH_MODE` and `FLAVORS_PAYOUT_MODE` on both deployments** before traffic moves.
+- [ ] **Enable the payment queue consumers and the payout and reconciliation jobs in one rollout** with the route change, and
+  stop them in the monolith in the same step. Two owners are safe for charges, holds and payout dispatch (tested), but there is
+  no test that runs two payment *command consumers* at once; the single-active-consumer queue makes it one by design.
+- [ ] **Run `race_contract_e2e.py` and the P2b end-to-end script against the staged stack with the consumers moved**, which
+  this branch cannot do (the staged service has no consumers).
+- [ ] **The local notification write** (`PaymentServiceImpl.notify`) is a table write in payment's transaction, in the shared
+  database. It is exactly-once today. It must move to a `payment.escrow-held` consumer in the notification service when the
+  databases are split (P3); the test `theHoldNotificationIsWrittenOnceWhateverRepairsAndRedeliveriesFollow` is the one to keep.
+- [ ] **Campaign's `PaymentFacade` read** works because campaign and payment share a database. It is replaced by a call to
+  payment's escrow API in P3; `campaignsReadOfTheEscrow...` becomes the contract test of that call.
+- [ ] **Behaviour that does not exist yet**: everything marked "not built" above, plus the pre-dispatch "alert after 10
+  tries" and the per-job advisory lock for Timers B and C.

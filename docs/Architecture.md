@@ -1307,7 +1307,7 @@ still recorded and its message waits, but nothing is held, released or completed
 has one for `./mvnw spring-boot:run`; Railway needs a RabbitMQ service and the `RABBITMQ_*` variables. Look at the dead-letter
 queues (`rabbitmqctl list_queues name messages | grep dlq`) and at unpublished outbox rows. Tests do not need a broker: the
 monolith's and the proof service's tests carry the outbox rows to the consumers with `InProcessBus`
-(`libs/platform`, `messaging.testing`); `MessagingIT` and `deploy/compose/e2e/money_flow_e2e.py` use the real thing.
+(`libs/platform`, `messaging.testing`); `MessagingIT`, `MoneyFlowRabbitIT` and `deploy/compose/e2e/money_flow_e2e.py` use the real thing. The race and contract tests that prove what the row lock used to guarantee are mapped to the design's T1 to T28 in [EEC-95-race-tests.md](EEC-95-race-tests.md).
 
 **Schema (V15).** `campaign`: `state_version`, `activated_charge_txn_id`, `release_authorized_at`, `release_source`,
 `release_review_id`, `release_submission_id` (the irrevocable authorization), `current_submission_id`, `current_submission_round`,

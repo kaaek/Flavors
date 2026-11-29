@@ -1,0 +1,10 @@
+{
+  "payable": true,
+  "status": "AWAITING_PAYMENT",
+  "agreedPriceCents": 65000,
+  "paymentDeadline": "2026-11-28T10:00:00Z",
+  "brandId": 3,
+  "creatorId": 7,
+  "name": "Burger week",
+  "campaignVersion": 2
+}

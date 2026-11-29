@@ -47,8 +47,8 @@ Service selects that deployment. The existing `payment` Service continues to sel
 ## Coordinated cutover
 
 After Khalil confirms readiness, coordinate the route change, removal of the corresponding backend implementations and
-enabling the payment workers and queue consumers in one rollout. Check the P2b race and contract tests with the services
-deployed separately. The new REST adapter already maps the existing payability, activation, release-authorization and
+enabling the payment workers and queue consumers in one rollout. Check the P2b and P2c race and contract tests with the services
+deployed separately ([EEC-95-race-tests.md](EEC-95-race-tests.md): what they prove, how to run the stack subset, and the cutover checklist). The new REST adapter already maps the existing payability, activation, release-authorization and
 campaign context endpoints. The in-memory demo checkout and simulated payout providers must stay with their callers, so
 drain open demo checkouts and handle existing payout leases before changing ownership. Keep campaign's read facade until
 its replacement is agreed.

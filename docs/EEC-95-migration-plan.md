@@ -3,10 +3,12 @@
 > **Status:** reflects the approved EEC-95 plan. Already merged: Phase 0 (shared platform libs, contracts, service template),
 > the identity and brand services, and the campaign/proof/payment package reorganisation ([package-boundaries.md](package-boundaries.md)).
 > The companion money-flow design is [EEC-95-money-flow-design.md](EEC-95-money-flow-design.md).
-> **P2a and P2b are done:** the proof service is extracted (P2a), and the money flow between campaign, proof and payment is
+> **P2a, P2b and P2c are done:** the proof service is extracted (P2a), the money flow between campaign, proof and payment is
 > RabbitMQ commands and events with a transactional outbox and inbox (P2b: sagas S1 to S5 and the refund and settle command
-> contracts; see Architecture.md §22). Payment code still lives in the monolith but talks to campaign only through them. Race and
-> contract test suites beyond the P2b tests (P2c) and per-service databases (P3) are not done.
+> contracts; see Architecture.md §22), and the race and contract tests are written (P2c: [EEC-95-race-tests.md](EEC-95-race-tests.md)
+> maps T1 to T28 to tests, lists the ones that wait for refunds, disputes, cancellation and removal, and has the payment cutover
+> checklist). Payment code still lives in the monolith but talks to campaign only through them. Per-service databases (P3) are
+> not done.
 
 Scout report, 2026-11-28. Companion to `report.md`; §1 of that report ("current architecture") is the evidence base.
 Read-only: nothing in the project was changed. Line references are to `origin/develop` @ 2380223.
