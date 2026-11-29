@@ -165,6 +165,23 @@ public class EscrowPayment {
         }
     }
 
+    public void refundHeldEscrow(Instant now) {
+        if (status != EscrowStatus.HELD
+                && status != EscrowStatus.FROZEN) {
+            throw new IllegalStateException(
+                    "Only held or frozen escrow can be refunded.");
+        }
+
+        if (refundedCents != 0 || feeCents != 0 || creatorNetCents != 0) {
+            throw new IllegalStateException(
+                    "Escrow funds have already been allocated.");
+        }
+
+        status = EscrowStatus.REFUNDED;
+        refundedCents = amountCents;
+        updatedAt = Objects.requireNonNull(now);
+    }
+
     public long getLastCampaignVersion() {
         return lastCampaignVersion;
     }

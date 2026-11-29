@@ -11,6 +11,7 @@ import com.flavors.contracts.commands.v1.SettleDisputeV1;
 import com.flavors.contracts.events.v1.CampaignActivatedV1;
 import com.flavors.platform.outbox.OutboxWriter;
 import java.time.Instant;
+import com.flavors.contracts.commands.v1.RefundEscrowV1;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 
@@ -96,5 +97,20 @@ public class CampaignOutbox {
         UUID id = MessageIds.commandId(campaign.getId(), type, campaign.getStateVersion());
         outbox.writeOnce(id, type, version, "campaign", String.valueOf(campaign.getId()), campaign.getStateVersion(),
                 payload);
+    }
+
+    public void refundRemovedCampaign(Campaign campaign) {
+        write(
+            campaign,
+            RefundEscrowV1.TYPE,
+            RefundEscrowV1.VERSION,
+            new RefundEscrowV1(
+                campaign.getId(),
+                "REMOVED_BY_ADMIN",
+                campaign.getAgreedPriceCents(),
+                null,
+                campaign.getStateVersion()
+            )
+        );
     }
 }

@@ -1,0 +1,138 @@
+package com.flavors.campaign.service;
+
+import com.flavors.campaign.api.CampaignStatus;
+import com.flavors.campaign.entity.Campaign;
+import com.flavors.campaign.messaging.CampaignOutbox;
+import com.flavors.campaign.repository.CampaignRepository;
+import com.flavors.service.AuditLogger;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+@Service
+public class AdminCampaignService {
+
+    private final CampaignRepository campaigns;
+    private final CampaignOutbox outbox;
+    private final AuditLogger audit;
+
+    public AdminCampaignService(
+            CampaignRepository campaigns,
+            CampaignOutbox outbox,
+            AuditLogger audit) {
+        this.campaigns = campaigns;
+        this.outbox = outbox;
+        this.audit = audit;
+    }
+
+    public record CampaignView(
+            Long id,
+            String name,
+            Long brandId,
+            Long creatorId,
+            CampaignStatus status,
+            String contentRequirements,
+            boolean removable
+    ) {}
+
+    @Transactional(readOnly = true)
+    public List<CampaignView> list() {
+        return campaigns.findAll()
+                .stream()
+                .map(this::view)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public CampaignView get(long campaignId) {
+        return view(campaigns.findById(campaignId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Campaign not found."
+                )));
+    }
+
+    @Transactional
+    public CampaignView remove(
+            long campaignId,
+            long adminId,
+            String reason) {
+
+        if (reason == null || reason.isBlank()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "A removal reason is required."
+            );
+        }
+
+        Campaign campaign = campaigns.findByIdForUpdate(campaignId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Campaign not found."
+                ));
+
+        CampaignStatus previousStatus = campaign.getStatus();
+        Instant now = Instant.now();
+
+        try {
+            campaign.remove(adminId, reason, now);
+        } catch (IllegalStateException e) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    e.getMessage()
+            );
+        }
+
+        audit.record(
+                "CAMPAIGN_REMOVED",
+                "campaign",
+                campaignId,
+                Map.of(
+                        "adminId", adminId,
+                        "reason", reason.trim(),
+                        "removedAt", now.toString(),
+                        "previousStatus", previousStatus.name()
+                )
+        );
+
+        switch (previousStatus) {
+            case AWAITING_PAYMENT ->
+                    outbox.closePaymentWindow(campaign, "REMOVED");
+
+            case ACTIVE, PROOF_SUBMITTED, CORRECTIONS_REQUESTED ->
+                    outbox.refundRemovedCampaign(campaign);
+
+            default -> {
+                // Completed campaigns require no money operation.
+            }
+        }
+
+        return view(campaign);
+    }
+
+    private CampaignView view(Campaign campaign) {
+        boolean removable = switch (campaign.getStatus()) {
+            case COMPLETED -> true;
+            case AWAITING_PAYMENT, ACTIVE,
+                 PROOF_SUBMITTED, CORRECTIONS_REQUESTED ->
+                    !campaign.isReleaseAuthorized();
+            default -> false;
+        };
+
+        return new CampaignView(
+                campaign.getId(),
+                campaign.getName(),
+                campaign.getBrandId(),
+                campaign.getCreatorId(),
+                campaign.getStatus(),
+                campaign.getContentRequirements(),
+                removable
+        );
+    }
+}

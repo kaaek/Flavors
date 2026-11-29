@@ -132,6 +132,8 @@ public class Campaign {
 
     private Short currentSubmissionRound;
 
+    private String removedReason;
+
     @Enumerated(EnumType.STRING)
     @Column(length = 20)
     private MoneyOutcome moneyOutcome;
@@ -164,6 +166,34 @@ public class Campaign {
         this.name = name;
         this.status = CampaignStatus.DRAFT;
         this.updatedAt = now;
+    }
+
+    public void remove(long adminId, String reason, Instant now) {
+        if (reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("A removal reason is required.");
+        }
+
+        if (status == CampaignStatus.REMOVED) {
+            throw new IllegalStateException("Campaign is already removed.");
+        }
+
+        if (status != CampaignStatus.AWAITING_PAYMENT
+                && status != CampaignStatus.ACTIVE
+                && status != CampaignStatus.PROOF_SUBMITTED
+                && status != CampaignStatus.CORRECTIONS_REQUESTED
+                && status != CampaignStatus.COMPLETED) {
+            throw new IllegalStateException("Campaign cannot be removed in its current state.");
+        }
+
+        if (isReleaseAuthorized() && status != CampaignStatus.COMPLETED) {
+            throw new IllegalStateException("Escrow release is already authorized.");
+        }
+
+        status = CampaignStatus.REMOVED;
+        removedReason = reason.trim();
+        proofReviewDeadline = null;
+        updatedAt = now;
+        stateVersion++;
     }
 
     /**
@@ -319,6 +349,10 @@ public class Campaign {
 
     public Long getId() {
         return id;
+    }
+
+    public String getRemovedReason() {
+        return removedReason;
     }
 
     public Long getBrandId() {

@@ -9,6 +9,7 @@ import { AdminMfaPage } from './auth/AdminMfaPage'
 import { RequireRole } from './auth/RequireRole'
 import { ResetPasswordPage } from './auth/ResetPasswordPage'
 import type { Role } from './auth/authContext'
+import { AdminCampaignPage } from './admin/AdminCampaignPage'
 import './auth/authPages.css'
 import { BrandAccountPage } from './brand/BrandAccountPage'
 import { BrandHome } from './brand/BrandHome'
@@ -103,6 +104,7 @@ export function AppRoutes() {
         <Route path="/admin/disputes" element={<DisputeListPage />} />
         <Route path="/admin/disputes/:id" element={<DisputeReviewPage />} />
         <Route path="/admin/*" element={<NotFoundPage />} />
+        <Route path="/admin/campaigns" element={<AdminCampaignPage />} />
       </Route>
 
       <Route
