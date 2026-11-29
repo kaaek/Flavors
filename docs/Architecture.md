@@ -1322,6 +1322,14 @@ dispute row and `DISPUTED` status of the design belong to EEC-54, so the `Freeze
 A charge that campaign refuses is recorded as received and not held, exactly as before; its automatic return exists for the demo
 gateway only (no refund capability exists for the others, design decision Q2).
 
+### Payment service staging (EEC-104)
+
+`services/payment` builds the live payment domain sources as a standalone image and can serve authenticated escrow reads
+on a private service address. It uses the monolith's PostgreSQL schema with Flyway off and campaign's existing internal
+HTTP contract for the ownership check. Public payment, checkout and admin routes, payout and reconciliation jobs, and
+the P2b payment consumers continue to run in `backend` pending the coordinated cutover.
+[Payment service setup and cutover](Microservices-Payment.md)
+
 ## Creator service (EEC-101)
 
 `services/creator` owns creator registration and status, admin creator review, creator discovery and

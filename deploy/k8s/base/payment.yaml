@@ -9,7 +9,7 @@ metadata:
     app.kubernetes.io/part-of: flavors
     flavors.io/tier: service
   annotations:
-    flavors.io/placeholder: "true"   # image not built yet (Phase 1); replicas stay 0 until it is
+    flavors.io/staged: "true"
 spec:
   replicas: 0
   selector:
@@ -24,7 +24,7 @@ spec:
     spec:
       containers:
         - name: payment
-          image: flavors/payment:placeholder-not-built
+          image: flavors/payment:dev
           ports:
             - name: http
               containerPort: 8080
@@ -32,13 +32,22 @@ spec:
             - configMapRef:
                 name: flavors-config
           env:
-            - name: SPRING_DATASOURCE_URL
-              value: jdbc:postgresql://payment-db:5432/payment
-            - name: SPRING_DATASOURCE_USERNAME
-              value: payment
-            - name: SPRING_DATASOURCE_PASSWORD
+            - name: PGHOST
+              value: monolith-db
+            - name: PGPORT
+              value: "5432"
+            - name: PGDATABASE
+              value: monolith
+            - name: PGUSER
+              value: monolith
+            - name: PGPASSWORD
               valueFrom:
-                secretKeyRef: { name: flavors-secrets, key: payment-db-password }
+                secretKeyRef: { name: flavors-secrets, key: monolith-db-password }
+            - name: FLAVORS_INTERNAL_KEY
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: internal-api-key }
+            - name: FLAVORS_PAYOUT_MODE
+              value: disabled
             - name: SPRING_RABBITMQ_USERNAME
               valueFrom:
                 secretKeyRef: { name: flavors-secrets, key: rabbitmq-username }
@@ -71,9 +80,26 @@ metadata:
     app.kubernetes.io/part-of: flavors
     flavors.io/tier: service
 spec:
-  # STRANGLER: points at the monolith until payment ships. At cutover change this selector to `payment` and set replicas on the Deployment.
+  # Public payment routes continue to reach the monolith while the Deployment is staged.
   selector:
     app.kubernetes.io/name: backend
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: payment-staging
+  namespace: flavors
+  labels:
+    app.kubernetes.io/name: payment-staging
+    app.kubernetes.io/part-of: flavors
+    flavors.io/tier: service
+spec:
+  selector:
+    app.kubernetes.io/name: payment
   ports:
     - name: http
       port: 8080
