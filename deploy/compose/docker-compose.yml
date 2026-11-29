@@ -316,6 +316,7 @@ services:
       PGUSER: monolith
       PGPASSWORD: *monolith-dev-password
       FLAVORS_IDENTITY_URL: http://identity:8080
+      FLAVORS_OFFER_URL: http://offer:8080
       FLAVORS_INTERNAL_KEY: *local-identity-internal-key
       FLAVORS_SOCIAL_REFRESH_ENABLED: "false"
       FLAVORS_INSTAGRAM_CLIENT_ID: ${FLAVORS_INSTAGRAM_CLIENT_ID:-}

@@ -1352,11 +1352,13 @@ and account mappings for creator display, approval checks, and connected-account
 | `redemption` | `PortfolioViewServiceImpl` | `PortfolioReadRepository.totalsByCampaign` groups redemption counts, pre-discount bill totals, and discount totals by featured campaign for verified results and ROI. |
 | `review`, `campaign` | `PortfolioViewServiceImpl` | `PortfolioReadRepository.reviewsForCreator` returns reviews of the creator's campaigns newest first, including reviews of unfeatured campaigns. |
 | `app_user` | `StorefrontService` | `IdentityRegistrationReadRepository.statusOf` checks the account is active before serving a storefront. |
-| `offer`, `campaign` | `StorefrontService` | `StorefrontReadRepository.findPublicCandidates` selects unexpired offers on the creator's active campaigns in descending offer ID order. |
-| `redemption` | `StorefrontService` | `StorefrontReadRepository.countRedemptions` counts uses of a capped offer to exclude exhausted offers. |
-| `campaign` | `StorefrontService` | `StorefrontReadRepository.campaignBrandId` resolves the surviving offer's brand. A missing campaign still yields the storefront 404. |
-| `branch`, `offer_branch` | `StorefrontService` | `StorefrontReadRepository.offerBranches` selects the campaign brand's branches in ascending ID order, honoring the all-branches or selected-branches rule. |
-| `brand` | `StorefrontService` | `StorefrontReadRepository.brandName` looks up the business name, with the existing `Restaurant` fallback. |
+Creator no longer reads `offer`, `offer_branch`, `redemption`, `campaign`, `branch`,
+or `brand` for storefront eligibility or display. Instead, `StorefrontOfferClient`
+calls the approved EEC-102 `InternalOffersV1` API using the shared internal key;
+the offer service alone applies live-offer rules. The profile and account-status
+checks remain in creator, and the public storefront JSON is unchanged. Creator
+returns 503 if offer is unavailable. Merge/cutover depends on EEC-102 being live.
+
 
 Backend's development OpenAPI document lists backend endpoints only after extraction. Creator currently
 provides neither its own OpenAPI document nor an aggregated document.

@@ -39,23 +39,28 @@ one decimal. Revenue is the sum of bills before discounts. Cost is the
 agreed campaign price plus total discounts. A missing agreed price counts
 as zero. An unverified result or nonpositive cost has null ROI.
 
-## Temporary storefront reads
+## Storefront and offer-service integration (EEC-101 + EEC-102)
 
-Both storefront routes use `StorefrontService` and the shared PostgreSQL database.
-The creator profile and storefront slug are creator-owned.
+Creator owns the profile, approval/account checks, slug, and public storefront JSON.
+Both storefront routes call EEC-102's approved `InternalOffersV1` API through
+`StorefrontOfferClient`. Offer owns ACTIVE/expiry/redemption-cap eligibility,
+restaurant names, and allowed locations. There are no longer direct
+`offer`, `offer_branch`, `redemption`, `campaign` or `brand` reads for storefronts
+from creator. Portfolio ROI still has separately documented redemption reads.
 
-| Source tables | Query implementation and purpose |
-| --- | --- |
-| `app_user` | `IdentityRegistrationReadRepository.statusOf` reads the account status by user ID. A storefront requires an active account and an approved, published profile. |
-| `offer`, `campaign` | `StorefrontReadRepository.findPublicCandidates` joins by campaign ID and selects the creator's active campaigns with strictly unexpired offers, in descending offer ID order. The projection carries only the offer conditions and cap needed by the storefront. |
-| `redemption` | `StorefrontReadRepository.countRedemptions` counts rows by offer ID for capped candidates. A candidate at or above its cap is hidden. |
-| `campaign` | `StorefrontReadRepository.campaignBrandId` resolves the surviving offer's campaign to its restaurant. A missing campaign preserves the existing storefront 404. |
-| `branch`, `offer_branch` | `StorefrontReadRepository.offerBranches` selects only the campaign brand's branches, in ascending branch ID order, with the existing all-branches or selected-branches rule. |
-| `brand` | `StorefrontReadRepository.brandName` reads the business name, with the existing `Restaurant` fallback. |
+The temporary shared-DB `app_user` read via `IdentityRegistrationReadRepository.statusOf`
+remains for account status. The internal request authenticates with
+`X-Flavors-Internal-Key` from `FLAVORS_INTERNAL_KEY`; configure
+`FLAVORS_OFFER_URL` (default inside Compose/Kubernetes: `http://offer:8080`).
+If the offer service is unavailable, the storefront returns 503 rather than
+silently hiding offers. A valid storefront with no live offers still returns 200
+with an empty offers array. The public response schema is unchanged.
 
-Validity days and hours are returned as offer conditions. Expiry dates still use
-`FLAVORS_CAMPAIGN_ZONE`, defaulting to `Asia/Beirut`, and represent the local date
-before the stored expiry instant's local date.
+**Merge ordering:** Creator now requires the EEC-102 offer service to be running
+before serving storefronts. This PR includes the identical `InternalOffersV1`
+contract approved by Khalil so standalone CI can compile, but deployment/cutover
+must be coordinated with EEC-102. Do not merge EEC-101 into an environment
+that still routes creator to its service but lacks offer.
 
 ## Local deployment
 

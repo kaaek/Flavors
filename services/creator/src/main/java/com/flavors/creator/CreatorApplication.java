@@ -7,7 +7,8 @@ import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 
 @SpringBootApplication(scanBasePackages = {
         "com.flavors.creator", "com.flavors.repository", "com.flavors.controller",
-        "com.flavors.service", "com.flavors.exception", "com.flavors.mapper", "com.flavors.config"
+        "com.flavors.service", "com.flavors.exception", "com.flavors.mapper",
+        "com.flavors.config", "com.flavors.client"
 })
 @EntityScan("com.flavors.entity")
 @EnableJpaRepositories("com.flavors.repository")

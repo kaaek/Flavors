@@ -51,6 +51,8 @@ spec:
             - name: FLAVORS_INTERNAL_KEY
               valueFrom:
                 secretKeyRef: { name: flavors-secrets, key: internal-api-key }
+            - name: FLAVORS_OFFER_URL
+              value: http://offer:8080
             - name: FLAVORS_SOCIAL_REFRESH_ENABLED
               value: "false"
             - name: FLAVORS_INSTAGRAM_CLIENT_SECRET

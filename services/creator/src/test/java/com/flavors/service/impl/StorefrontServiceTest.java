@@ -2,82 +2,77 @@ package com.flavors.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
+import com.flavors.client.StorefrontOfferClient;
+import com.flavors.dto.StorefrontResponse;
 import com.flavors.dto.StorefrontResponse.Location;
 import com.flavors.entity.CreatorProfile;
 import com.flavors.repository.CreatorProfileRepository;
 import com.flavors.repository.IdentityRegistrationReadRepository;
-import com.flavors.repository.StorefrontReadRepository;
-import com.flavors.repository.StorefrontReadRepository.OfferCandidate;
-import java.time.Clock;
 import java.time.Instant;
-import java.time.ZoneId;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 class StorefrontServiceTest {
-    private static final Instant NOW = Instant.parse("2026-11-27T10:00:00Z");
     private final CreatorProfileRepository creators = mock(CreatorProfileRepository.class);
     private final IdentityRegistrationReadRepository users = mock(IdentityRegistrationReadRepository.class);
-    private final StorefrontReadRepository offers = mock(StorefrontReadRepository.class);
-    private final StorefrontService service = new StorefrontService(creators, users, offers,
-            Clock.fixed(NOW, ZoneId.of("UTC")), ZoneId.of("Asia/Beirut"));
+    private final StorefrontOfferClient offers = mock(StorefrontOfferClient.class);
+    private final StorefrontService service = new StorefrontService(creators, users, offers);
     private CreatorProfile profile;
 
     @BeforeEach
     void approvedCreator() {
         profile = new CreatorProfile(7L, "Lara Eats", "Burgers", "Beirut", 0, 0);
-        profile.approve(1L, "lara-eats", NOW);
+        profile.approve(1L, "lara-eats", Instant.parse("2026-11-27T10:00:00Z"));
         when(creators.findByStorefrontSlug("lara-eats")).thenReturn(Optional.of(profile));
         when(creators.findById(7L)).thenReturn(Optional.of(profile));
         when(users.statusOf(7L)).thenReturn(Optional.of("ACTIVE"));
     }
 
     @Test
-    void anonymousStorefrontHasLiveOffersWithPublicConditionsOnly() {
-        OfferCandidate offer = offer(11L, NOW.plusSeconds(86400), null);
-        when(offers.findPublicCandidates(7L, NOW)).thenReturn(List.of(offer));
-        when(offers.campaignBrandId(11L)).thenReturn(Optional.of(9L));
-        when(offers.brandName(9L)).thenReturn(Optional.of("Burger House"));
-        when(offers.offerBranches(9L, 11L, true)).thenReturn(List.of(new Location("Downtown", "Beirut")));
-
+    void publicStorefrontUsesOfferServiceWithoutReevaluatingItsEligibility() {
+        var selected = new StorefrontResponse.LiveOffer(11L, "Burger House", 20,
+                LocalDate.of(2030, 2, 1), List.of(), "12:00", "15:30", 2000L, 1,
+                List.of(new Location("Downtown", "Beirut")));
+        when(offers.listLiveForCreator(7L)).thenReturn(List.of(selected));
         var page = service.publicStorefront("lara-eats");
         assertThat(page.displayName()).isEqualTo("Lara Eats");
-        assertThat(page.offers()).hasSize(1);
-        assertThat(page.offers().getFirst().restaurant()).isEqualTo("Burger House");
-        assertThat(page.offers().getFirst().discountPercent()).isEqualTo(20);
-        assertThat(page.offers().getFirst().branches().getFirst().name()).isEqualTo("Downtown");
+        assertThat(page.offers()).containsExactly(selected);
+        assertThat(service.ownStorefront(7L)).isEqualTo(page);
+        verify(offers, times(2)).listLiveForCreator(7L);
     }
 
     @Test
-    void expiredAndFullyRedeemedOffersNeverAppearEvenIfQueried() {
-        OfferCandidate full = offer(11L, NOW.plusSeconds(86400), 2);
-        OfferCandidate expired = offer(12L, NOW, null);
-        when(offers.findPublicCandidates(7L, NOW)).thenReturn(List.of(full, expired));
-        when(offers.countRedemptions(11L)).thenReturn(2L);
+    void approvedCreatorWithNoLiveOffersStillHasAStorefront() {
         assertThat(service.publicStorefront("lara-eats").offers()).isEmpty();
+        verify(offers).listLiveForCreator(7L);
     }
 
     @Test
-    void noOffersGivesEmptyStorefrontNot404() {
-        assertThat(service.publicStorefront("lara-eats").offers()).isEmpty();
-    }
-
-    @Test
-    void unknownSlugAndUnapprovedOrSuspendedCreatorsAreHidden() {
-        assertThatThrownBy(() -> service.publicStorefront("not-a-storefront"))
-                .isInstanceOf(ResponseStatusException.class);
+    void unknownSlugAndInactiveCreatorDoNotCallOfferService() {
+        assertThatThrownBy(() -> service.publicStorefront("unknown"))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
         when(users.statusOf(7L)).thenReturn(Optional.of("SUSPENDED"));
         assertThatThrownBy(() -> service.publicStorefront("lara-eats"))
-                .isInstanceOf(ResponseStatusException.class);
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
+        verifyNoInteractions(offers);
     }
 
-    private static OfferCandidate offer(long id, Instant expires, Integer max) {
-        return new OfferCandidate(id, id, (short) 20, expires, (short) 127, null, null, true, 0, max, (short) 1);
+    @Test
+    void offerServiceOutagePropagatesServiceUnavailable() {
+        when(offers.listLiveForCreator(7L))
+                .thenThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                        "Offers are temporarily unavailable."));
+        assertThatThrownBy(() -> service.publicStorefront("lara-eats"))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
     }
 }
