@@ -447,6 +447,10 @@ services:
       PGUSER: monolith
       PGPASSWORD: monolith-dev-pw
       FLAVORS_INTERNAL_KEY: dev-internal-key
+      # Diner claims (EEC-42): two different 32-byte Base64 keys. Throwaway dev values, like the admin MFA key above;
+      # override them from the shell or a Git-ignored .env file.
+      FLAVORS_CLAIM_ENCRYPTION_KEY: ${FLAVORS_CLAIM_ENCRYPTION_KEY:-ZGV2LW9ubHktY2xhaW0tZW5jcnlwdGlvbi1rZXktMzI=}
+      FLAVORS_CLAIM_LOOKUP_KEY: ${FLAVORS_CLAIM_LOOKUP_KEY:-ZGV2LW9ubHktY2xhaW0tbG9va3VwLWhtYWMta2V5LTM=}
 
   notification:
     <<: *service-defaults

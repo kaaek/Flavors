@@ -45,6 +45,13 @@ spec:
             - name: FLAVORS_INTERNAL_KEY
               valueFrom:
                 secretKeyRef: { name: flavors-secrets, key: internal-api-key }
+            # Diner claims (EEC-42): phone encryption and the keyed phone lookup. Keep both stable per environment.
+            - name: FLAVORS_CLAIM_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: offer-claim-encryption-key }
+            - name: FLAVORS_CLAIM_LOOKUP_KEY
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: offer-claim-lookup-key }
             - name: SPRING_RABBITMQ_USERNAME
               valueFrom:
                 secretKeyRef: { name: flavors-secrets, key: rabbitmq-username }

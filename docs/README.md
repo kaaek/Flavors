@@ -125,6 +125,17 @@ and back in. The first run downloads the `postgres:17-alpine` image.
 `backend/src/test/java/com/flavors/TestFlavorsApplication.java` starts the app against a
 Testcontainers Postgres. Run its `main` from VS Code, or use `./mvnw spring-boot:test-run`.
 
+### Offer claim keys (EEC-42)
+
+The diner claim flow runs through the Compose gateway and the offer service, which needs two different keys:
+`FLAVORS_CLAIM_ENCRYPTION_KEY` (encrypts the phone number) and `FLAVORS_CLAIM_LOOKUP_KEY` (keys the phone lookup
+hash). Each is 32 random bytes in Base64; generate one with `openssl rand -base64 32`.
+
+Compose and the Kubernetes base (`flavors-secrets`: `offer-claim-encryption-key`, `offer-claim-lookup-key`) ship
+throwaway values, so claiming works locally out of the box. Every real environment sets its own and keeps them
+stable: changing them makes earlier claims unreadable and unmatchable. Without the keys, new claims return 503
+while the other offer routes stay available. No new database migration is needed.
+
 ## Branch conventions
 
 ```
