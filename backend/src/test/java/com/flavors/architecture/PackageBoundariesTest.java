@@ -51,12 +51,10 @@ class PackageBoundariesTest {
     private static final Map<String, Set<String>> KNOWN_DOMAIN_COUPLINGS = Map.of();
 
     /**
-     * Offer code that stays in the monolith outside the three packages and reads campaign data directly.
-     * The list is frozen until offer is extracted.
+     * Code that stays in the monolith outside the three packages and reads campaign data directly. Empty since the
+     * offer (EEC-102) and creator (EEC-101) services were extracted. The list is frozen: no new class may join it.
      */
-    private static final Map<String, Set<String>> KNOWN_MONOLITH_COUPLINGS = Map.of(
-            "com.flavors.service.impl.OfferServiceImpl", Set.of("com.flavors.campaign"),
-            "com.flavors.mapper.OfferMapper", Set.of("com.flavors.campaign"));
+    private static final Map<String, Set<String>> KNOWN_MONOLITH_COUPLINGS = Map.of();
 
     /**
      * Repository queries (JPQL) that join an entity of another package. They are not Java dependencies, so the checks

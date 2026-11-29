@@ -14,6 +14,9 @@ vi.mock('../lib/redirect', () => ({ redirectTo: vi.fn() }))
 // A paid campaign also shows its delivery proof (EEC-46), which BrandProofSection.test.tsx covers; these tests are
 // about the payment only, so the proof section and its extra request are left out.
 vi.mock('./BrandProofSection', () => ({ BrandProofSection: () => null }))
+// The cancel panel (EEC-55, CancelCampaignPanel.test.tsx) makes its own request; these tests feed the page a fixed
+// sequence of answers about the payment, so the panel is left out the same way.
+vi.mock('../cancellation/CancelCampaignPanel', () => ({ CancelCampaignPanel: () => null }))
 
 const apiFetchMock = vi.mocked(apiFetch)
 const redirectMock = vi.mocked(redirectTo)

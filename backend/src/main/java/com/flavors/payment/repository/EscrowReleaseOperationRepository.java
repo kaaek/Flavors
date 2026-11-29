@@ -30,7 +30,9 @@ public interface EscrowReleaseOperationRepository
     @Query("""
             select o.id from EscrowReleaseOperation o, EscrowPayment e
             where o.escrowId = e.id
-              and e.status = com.flavors.payment.api.EscrowStatus.HELD
+              and (e.status = com.flavors.payment.api.EscrowStatus.HELD
+                   or (e.status = com.flavors.payment.api.EscrowStatus.FROZEN
+                       and o.authorizationSource = com.flavors.payment.enums.ReleaseAuthorizationSource.DISPUTE_DECISION))
               and (
                   o.status in (
                       com.flavors.payment.api.PayoutStatus.AUTHORIZED,

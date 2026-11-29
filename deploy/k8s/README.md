@@ -40,6 +40,7 @@ docker build -f services/identity/Dockerfile -t flavors-identity:dev .   # ident
 docker build -f services/brand/Dockerfile -t flavors-brand:dev .         # the brand service (same)
 docker build -f services/proof/Dockerfile -t flavors-proof:dev .         # the proof service (same)
 docker build -f services/creator/Dockerfile -t flavors/creator:dev .     # the creator service (same)
+docker build -f services/offer/Dockerfile -t flavors/offer:dev .
 # other services, once they exist (Phase 1):  docker build -f services/<name>/Dockerfile -t flavors/<name>:dev .
 ```
 

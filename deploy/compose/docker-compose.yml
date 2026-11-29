@@ -5,7 +5,7 @@
 #   open http://localhost:15672                     # RabbitMQ management UI (flavors / flavors-dev-pw)
 #
 # Always on: one Postgres per service (+ one for the monolith), RabbitMQ, the monolith (`backend`), `identity`
-# (since EEC-95 P1a: logins are JWTs it issues), `brand`, `proof`, `creator`, `web`, `gateway`.
+# (since EEC-95 P1a: logins are JWTs it issues), `brand`, `proof`, `offer`, `creator`, `web`, `gateway`.
 # The other service containers are placeholders behind compose profiles: they stay off until the service exists
 # (its Maven project under services/<name>) and you ask for them:
 #
@@ -214,6 +214,7 @@ services:
       MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
       # Campaign reads proof over the proof service's internal API (the screenshots are in that service now).
       FLAVORS_PROOF_URL: http://proof:8080
+      FLAVORS_OFFER_URL: http://offer:8080
       WHISH_MODE: ${WHISH_MODE:-mock}
       FLAVORS_PAYOUT_MODE: ${FLAVORS_PAYOUT_MODE:-disabled}
       FLAVORS_APP_BASE_URL: ${FLAVORS_APP_BASE_URL:-http://localhost:5173}
@@ -257,6 +258,7 @@ services:
       identity: { condition: service_started }
       brand: { condition: service_started }
       proof: { condition: service_started }
+      offer: { condition: service_started }
       creator: { condition: service_healthy }
       web: { condition: service_started }
     networks: [flavors]
@@ -428,18 +430,23 @@ services:
 
   offer:
     <<: *service-defaults
-    profiles: ["offer", "services"]
     image: flavors/offer:dev
     build:
-      context: ../../services/offer      # does not exist yet (Phase 1)
+      context: ../..
+      dockerfile: services/offer/Dockerfile
     depends_on:
-      offer-db: { condition: service_healthy }
+      backend: { condition: service_healthy }
+      identity: { condition: service_healthy }
+      monolith-db: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
     environment:
       <<: *service-env
-      SPRING_DATASOURCE_URL: jdbc:postgresql://offer-db:5432/offer
-      SPRING_DATASOURCE_USERNAME: offer
-      SPRING_DATASOURCE_PASSWORD: offer-dev-pw
+      PGHOST: monolith-db
+      PGPORT: "5432"
+      PGDATABASE: monolith
+      PGUSER: monolith
+      PGPASSWORD: monolith-dev-pw
+      FLAVORS_INTERNAL_KEY: dev-internal-key
 
   notification:
     <<: *service-defaults

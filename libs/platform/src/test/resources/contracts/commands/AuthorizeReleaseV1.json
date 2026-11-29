@@ -1,0 +1,9 @@
+{
+  "campaignId": 11,
+  "submissionId": 21,
+  "reviewId": 71,
+  "source": "APPROVAL",
+  "amountCents": 65000,
+  "authorizedAt": "2026-11-28T10:00:00Z",
+  "campaignVersion": 5
+}

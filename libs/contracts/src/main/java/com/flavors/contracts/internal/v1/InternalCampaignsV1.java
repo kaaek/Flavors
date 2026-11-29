@@ -58,12 +58,15 @@ public final class InternalCampaignsV1 {
 
     /**
      * @param authorized  true once campaign made the release irrevocable
-     * @param source      {@code APPROVAL} or {@code TIMER_C} (null when not authorized)
-     * @param submissionId the proof submission the release is for
-     * @param reviewId    the approving review (null for TIMER_C)
+     * @param source      {@code APPROVAL}, {@code TIMER_C} or {@code DISPUTE_DECISION} (null when not authorized)
+     * @param submissionId the proof submission the release is for (null for a dispute decision)
+     * @param reviewId    the approving review (null for TIMER_C and for a dispute decision)
      * @param creatorId   who the money is paid to (payment derives the payout destination from it)
+     * @param disputeId   the decided dispute, for {@code DISPUTE_DECISION}; null otherwise (added by EEC-54)
+     * @param creatorSharePercent the admin's decision, 0 to 100, for {@code DISPUTE_DECISION}; null otherwise (EEC-54)
      */
     public record ReleaseAuthorization(boolean authorized, String source, Long submissionId, Long reviewId,
-                                       Long creatorId, long agreedPriceCents, long campaignVersion) {
+                                       Long creatorId, long agreedPriceCents, long campaignVersion, Long disputeId,
+                                       Integer creatorSharePercent) {
     }
 }

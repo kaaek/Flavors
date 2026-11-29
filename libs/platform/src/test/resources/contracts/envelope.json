@@ -1,0 +1,11 @@
+{
+  "messageId": "0b0d6f5e-5a54-5d49-9e0a-3f8d6a4f1c11",
+  "type": "template.ping",
+  "version": 1,
+  "correlationId": "req-1",
+  "occurredAt": "2026-11-28T10:00:00Z",
+  "aggregateType": "campaign",
+  "aggregateId": "11",
+  "stateVersion": 5,
+  "payload": "x"
+}

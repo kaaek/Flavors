@@ -6,6 +6,8 @@ import { useFetch } from '../layout/useFetch'
 export function AdminHome() {
   const pending = useFetch<unknown[]>('/api/admin/creators/pending')
   const count = pending.status === 'ready' ? pending.data.length : null
+  const disputes = useFetch<unknown[]>('/api/admin/disputes')
+  const openDisputes = disputes.status === 'ready' ? disputes.data.length : null
 
   return (
     <div className="fl-stack">
@@ -14,9 +16,14 @@ export function AdminHome() {
           <h1>Admin console</h1>
           <p>What needs a decision today.</p>
         </div>
-        <Link className="fl-btn fl-btn--primary" to="/admin/creators">
-          Review creators
-        </Link>
+        <div className="fl-actions">
+          <Link className="fl-btn fl-btn--primary" to="/admin/creators">
+            Review creators
+          </Link>
+          <Link className="fl-btn fl-btn--outline" to="/admin/disputes">
+            Resolve disputes
+          </Link>
+        </div>
       </header>
 
       {pending.status === 'error' && (
@@ -31,6 +38,13 @@ export function AdminHome() {
           <div className="fl-stat__label">Waiting for approval</div>
           <div className="fl-stat__value">{count ?? '—'}</div>
           <div className="fl-stat__note">{count === 0 ? 'all caught up' : 'creator profiles'}</div>
+        </div>
+        <div className={`fl-stat${openDisputes ? ' fl-stat--highlight' : ''}`}>
+          <div className="fl-stat__label">Open disputes</div>
+          <div className="fl-stat__value">{openDisputes ?? '—'}</div>
+          <div className="fl-stat__note">
+            {openDisputes === 0 ? 'all caught up' : 'waiting for a decision'}
+          </div>
         </div>
       </div>
     </div>

@@ -51,7 +51,7 @@ class EscrowFreezingIT {
     }
 
     @Test
-    void rejectionCommandsTheFreezeAndPaymentFreezesOnceAndTheRejectionRemainsVisibleWithoutADispute() {
+    void rejectionOpensTheDisputeCommandsTheFreezeAndPaymentFreezesOnceAndTheRejectionRemainsVisible() {
         Fixture f = fixture();
         var rejected = reject(f);
         assertThat(reject(f)).isEqualTo(rejected);
@@ -74,8 +74,16 @@ class EscrowFreezingIT {
                 assertThat(r.reason()).isEqualTo("Missing delivery");
             });
         }
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM dispute WHERE campaign_id = ?",
-                Integer.class, f.campaign())).isZero();
+        // EEC-54, FR-F8.1: the rejection opened the dispute (REJECTION, open, three days of evidence), and the freeze
+        // command names it.
+        assertThat(jdbc.queryForMap("SELECT origin, status, review_id, opened_by, "
+                + "evidence_deadline = opened_at + interval '3 days' AS three_days FROM dispute WHERE campaign_id = ?",
+                f.campaign())).containsEntry("origin", "REJECTION").containsEntry("status", "OPEN")
+                .containsEntry("review_id", rejected.id()).containsEntry("opened_by", f.brand())
+                .containsEntry("three_days", true);
+        assertThat(jdbc.queryForObject("SELECT (payload->>'disputeId')::bigint = (SELECT id FROM dispute WHERE "
+                + "campaign_id = ?) FROM outbox WHERE type = 'payment.cmd.freeze-escrow' AND payload->>'campaignId' = ?",
+                Boolean.class, f.campaign(), Long.toString(f.campaign()))).isTrue();
         assertThat(reviews.authorizeOverdue(f.campaign())).isFalse();
         assertThatThrownBy(() -> reviews.review(f.brand(), f.campaign(), f.submission(),
                 new ProofReviewRequest(ProofReviewDecision.APPROVED, null)))
@@ -304,8 +312,9 @@ class EscrowFreezingIT {
     private void assertFrozen(Fixture f) {
         assertThat(status(f)).isEqualTo("FROZEN");
         assertThat(operationCount(f)).isZero();
+        // A rejection leaves the campaign DISPUTED (no new status), the escrow FROZEN, and nothing released.
         assertThat(jdbc.queryForObject("SELECT status FROM campaign WHERE id = ?", String.class, f.campaign()))
-                .isEqualTo("PROOF_SUBMITTED");
+                .isEqualTo("DISPUTED");
         assertThat(jdbc.queryForObject("SELECT amount_cents = 20000 AND fee_cents = 0 AND creator_net_cents = 0 "
                 + "AND refunded_cents = 0 AND released_at IS NULL FROM escrow_payment WHERE id = ?",
                 Boolean.class, f.escrow())).isTrue();

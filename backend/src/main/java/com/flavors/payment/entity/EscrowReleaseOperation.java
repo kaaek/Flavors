@@ -29,11 +29,16 @@ public class EscrowReleaseOperation {
     @Column(nullable = false, unique = true, updatable = false)
     private Long escrowId;
 
-    @Column(nullable = false, updatable = false)
+    /** The proof this release is for; null for a dispute decision (a dispute may have no proof at all). */
+    @Column(updatable = false)
     private Long submissionId;
 
     @Column(updatable = false)
     private Long reviewId;
+
+    /** The dispute whose decision this release carries out (V16); set exactly for {@code DISPUTE_DECISION}. */
+    @Column(updatable = false)
+    private Long disputeId;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20, updatable = false)
@@ -126,6 +131,22 @@ public class EscrowReleaseOperation {
         this.operationKey = "escrow-release:" + escrowId;
         this.authorizedAt = Objects.requireNonNull(now, "now");
         this.updatedAt = now;
+    }
+
+    /**
+     * Saga S8 (EEC-54): the creator's share of a decided dispute. {@code shareCents} is what the creator is owed before the
+     * fee, so the 15% fee applies to the share only (FR-F8.5) and the snapshot keeps every cent.
+     */
+    public static EscrowReleaseOperation forDispute(long escrowId, long disputeId, long shareCents, Instant now) {
+        if (escrowId <= 0 || disputeId <= 0 || shareCents <= 0) {
+            throw new IllegalArgumentException("Dispute release identifiers and share must be positive.");
+        }
+        EscrowReleaseOperation operation = new EscrowReleaseOperation(escrowId, 1L, null,
+                ReleaseAuthorizationSource.TIMER_C, shareCents, now);
+        operation.submissionId = null;
+        operation.disputeId = disputeId;
+        operation.authorizationSource = ReleaseAuthorizationSource.DISPUTE_DECISION;
+        return operation;
     }
 
     /** Persist UNKNOWN before dispatch: a crash after this point requires reconciliation, not a blind retry. */
@@ -331,6 +352,10 @@ public class EscrowReleaseOperation {
 
     public Long getReviewId() {
         return reviewId;
+    }
+
+    public Long getDisputeId() {
+        return disputeId;
     }
 
     public ReleaseAuthorizationSource getAuthorizationSource() {

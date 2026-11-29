@@ -6,6 +6,8 @@ import com.flavors.contracts.MessageIds;
 import com.flavors.contracts.commands.v1.AuthorizeReleaseV1;
 import com.flavors.contracts.commands.v1.ClosePaymentWindowV1;
 import com.flavors.contracts.commands.v1.FreezeEscrowV1;
+import com.flavors.contracts.commands.v1.RefundEscrowV1;
+import com.flavors.contracts.commands.v1.SettleDisputeV1;
 import com.flavors.contracts.events.v1.CampaignActivatedV1;
 import com.flavors.platform.outbox.OutboxWriter;
 import java.time.Instant;
@@ -43,20 +45,44 @@ public class CampaignOutbox {
     }
 
     /**
-     * Saga S5: the brand rejected the proof; payment freezes the escrow. Raises the campaign's version, since a rejection
-     * changes no status but is a money-intent change.
+     * Saga S5 (EEC-54): a dispute opened (the brand rejected the proof, or a cancellation came after work started); payment
+     * freezes the escrow. The caller already opened the dispute on the campaign ({@code Campaign.openDispute} raised the
+     * version), so the command carries the version that goes with the DISPUTED status.
+     *
+     * @param origin   {@code REJECTION} or {@code CANCELLATION}
+     * @param reviewId the rejecting review; null for a cancellation
      */
-    public void freezeEscrowForRejection(Campaign campaign, long reviewId, Instant now) {
-        campaign.bumpStateVersion(now);
-        // No dispute exists yet (EEC-54): the command's disputeId stays null and a rejection only freezes the escrow.
-        write(campaign, FreezeEscrowV1.TYPE, FreezeEscrowV1.VERSION, new FreezeEscrowV1(campaign.getId(), "REJECTION",
-                null, reviewId, campaign.getStateVersion()));
+    public void freezeEscrowForDispute(Campaign campaign, String origin, long disputeId, Long reviewId) {
+        write(campaign, FreezeEscrowV1.TYPE, FreezeEscrowV1.VERSION, new FreezeEscrowV1(campaign.getId(), origin,
+                disputeId, reviewId, campaign.getStateVersion()));
+    }
+
+    /**
+     * Saga S8 (EEC-54): the admin decided the creator's share; payment pays it (less the 15% fee, on the share only) and
+     * returns the rest. The caller already decided the dispute on the campaign (the version went up).
+     */
+    public void settleDispute(Campaign campaign, long disputeId, int creatorSharePercent, long adminId,
+                              Instant decidedAt) {
+        write(campaign, SettleDisputeV1.TYPE, SettleDisputeV1.VERSION, new SettleDisputeV1(campaign.getId(), disputeId,
+                creatorSharePercent, adminId, decidedAt, campaign.getStateVersion()));
     }
 
     /** Saga S1b: Timer B (or a cancellation before payment) ended the payment window; payment closes its open attempts. */
     public void closePaymentWindow(Campaign campaign, String reason) {
         write(campaign, ClosePaymentWindowV1.TYPE, ClosePaymentWindowV1.VERSION,
                 new ClosePaymentWindowV1(campaign.getId(), reason, campaign.getStateVersion()));
+    }
+
+    /**
+     * Saga S6 (EEC-55): the campaign was cancelled with a full refund (before work started, or no proof by the last
+     * posting date). Campaign decided the money outcome; payment executes it and answers with
+     * {@code payment.escrow-refunded}. The amount is the whole escrow, which activation checked equals the agreed price.
+     *
+     * @param reason {@code CANCELLED_BEFORE_WORK} or {@code NO_PROOF_BY_DEADLINE}
+     */
+    public void refundEscrowForCancellation(Campaign campaign, String reason, long cancellationId) {
+        write(campaign, RefundEscrowV1.TYPE, RefundEscrowV1.VERSION, new RefundEscrowV1(campaign.getId(), reason,
+                campaign.getAgreedPriceCents(), cancellationId, campaign.getStateVersion()));
     }
 
     /** Saga S1: this charge activated the campaign. Payment uses it to repair a hold that did not commit. */

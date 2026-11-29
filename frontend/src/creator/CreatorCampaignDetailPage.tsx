@@ -20,6 +20,10 @@ import { parseUSDToCents } from '../lib/moneyInput'
 import { timeLeftText } from '../lib/timeLeft'
 import { isAwaitingPayment, showsEscrow } from '../api/payments'
 import { showsProof } from '../api/proof'
+import { showsCancellation } from '../api/cancellation'
+import { CancelCampaignPanel } from '../cancellation/CancelCampaignPanel'
+import { showsDispute } from '../api/disputes'
+import { DisputePanel } from '../dispute/DisputePanel'
 import { CampaignStatusChip } from '../brand/CampaignStatusChip'
 import { CreatorProofSection } from './CreatorProofSection'
 import '../brand/campaigns.css'
@@ -339,6 +343,23 @@ function CreatorCampaignDetail({ campaignId }: { campaignId: number }) {
           </p>
           <p>{timeLeftText(campaign.paymentDeadline, Date.now())}</p>
         </section>
+      )}
+
+      {showsDispute(campaign.status) && (
+        <DisputePanel
+          campaignId={campaign.id}
+          viewer="creator"
+          refreshKey={`${campaign.status}:${campaign.updatedAt}`}
+        />
+      )}
+
+      {showsCancellation('creator', campaign.status) && (
+        <CancelCampaignPanel
+          campaignId={campaign.id}
+          viewer="creator"
+          refreshKey={`${campaign.status}:${campaign.updatedAt}`}
+          onChanged={refreshCampaign}
+        />
       )}
 
       {canRespond && (
