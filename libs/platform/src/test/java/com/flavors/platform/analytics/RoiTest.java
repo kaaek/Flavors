@@ -1,10 +1,16 @@
-package com.flavors.util;
+package com.flavors.platform.analytics;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 import org.junit.jupiter.api.Test;
 
 class RoiTest {
+
+    @Test
+    void campaignRoiUsesAgreedPriceAndDiscountsAndNeedsARedemption() {
+        assertThat(Roi.campaignPercent(5, 50_000, 20_000, 10_000)).isEqualByComparingTo("66.7");
+        assertThat(Roi.campaignPercent(0, 0, 20_000, 0)).isNull();
+    }
 
     @Test
     void isRevenueMinusCostOverCostAsAPercentage() {

@@ -4,8 +4,24 @@ import com.flavors.entity.SocialPostMetric;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
 
 public interface SocialPostMetricRepository extends JpaRepository<SocialPostMetric, Long> {
+
+    interface CampaignEngagement {
+        long getViews();
+        long getLikes();
+        long getComments();
+        long getShares();
+    }
+
+    @Query("""
+            select coalesce(sum(p.views), 0) as views, coalesce(sum(p.likes), 0) as likes,
+                   coalesce(sum(p.comments), 0) as comments, coalesce(sum(p.shares), 0) as shares
+            from SocialPostMetric p join SocialAccount a on a.id = p.socialAccountId
+            where p.campaignId = :campaignId and a.creatorId = :creatorId
+            """)
+    CampaignEngagement engagement(long creatorId, long campaignId);
 
     /** The stored figures of one post, so a new pull overwrites them instead of adding a row. */
     Optional<SocialPostMetric> findBySocialAccountIdAndExternalPostId(Long socialAccountId, String externalPostId);

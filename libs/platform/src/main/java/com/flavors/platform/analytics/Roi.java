@@ -1,4 +1,4 @@
-package com.flavors.util;
+package com.flavors.platform.analytics;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -12,6 +12,11 @@ import java.math.RoundingMode;
 public final class Roi {
 
     private Roi() {
+    }
+
+    public static BigDecimal campaignPercent(long redemptions, long revenueCents, long agreedPriceCents,
+                                             long discountCents) {
+        return redemptions == 0 ? null : percent(revenueCents, agreedPriceCents + discountCents);
     }
 
     /**

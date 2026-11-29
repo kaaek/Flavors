@@ -104,6 +104,10 @@ flavors:
       # The compose and Kubernetes stacks set it to false: services/payment executes, and this process keeps campaign's
       # side and its read of the escrow. docs/EEC-95-payment-cutover-runbook.md
       enabled: ${FLAVORS_PAYMENT_EXECUTION_ENABLED:true}
+  creator:
+    base-url: ${FLAVORS_CREATOR_URL:http://creator:8080}
+  offer:
+    base-url: ${FLAVORS_OFFER_URL:http://offer:8080}
   payout:
     # Independent of collection. Simulation requires explicit opt-in AND an active dev/test profile.
     mode: ${FLAVORS_PAYOUT_MODE:disabled}

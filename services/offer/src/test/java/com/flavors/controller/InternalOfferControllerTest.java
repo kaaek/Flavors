@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.flavors.contracts.internal.v1.InternalOffersV1;
+import com.flavors.repository.RedemptionRepository;
 import com.flavors.service.OfferService;
 import com.flavors.support.WebSliceConfig;
 import java.time.DayOfWeek;
@@ -28,6 +29,9 @@ class InternalOfferControllerTest {
 
     @MockitoBean
     OfferService offers;
+
+    @MockitoBean
+    RedemptionRepository redemptions;
 
     @Test
     void anInternalCallGetsOnlyPublicOfferFields() throws Exception {
