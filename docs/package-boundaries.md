@@ -41,9 +41,12 @@ com.flavors
 │   ├── controller/   brand and creator campaign endpoints, counter-offer, review, proof review
 │   ├── dto/ entity/ enums/ mapper/ repository/
 │   ├── messaging/    (P2b) CampaignOutbox (writes the commands and events), CampaignEventHandlers and CampaignMessaging
-│   │                 (the consumer of the queue `campaign.events-in`: proof submitted, payout confirmed, command rejected)
+│   │                 (the consumer of the queue `campaign.events-in`: proof submitted, payout confirmed, command rejected,
+│   │                 refunded); (EEC-54) DisputeEventHandlers (`payment.dispute-settled`)
 │   └── service/      CampaignService, CampaignResponseService, CampaignReviewService, ProofReviewService,
-│                     PaymentWindowService (Timer B), EscrowReleaseProcessingService (Timer C)
+│                     PaymentWindowService (Timer B), EscrowReleaseProcessingService (Timer C);
+│                     (EEC-54) DisputeService (evidence, the admin's list and decision) and DisputeOpener (opens a dispute
+│                     for a rejection and, as the CancellationDisputeGateway, for a cancellation after work started)
 │       └── impl/     the implementations, CampaignFacadeImpl, and the three Timer jobs
 ├── proof/      (P2a) the service `services/proof` owns proof submission and evidence storage; here only its client
 │   ├── api/          ProofFacade, SubmissionRef, ProofUnavailableException
@@ -56,7 +59,8 @@ com.flavors
 │   │                 SimulatedPaymentProvider, WhishPaymentProvider, UnavailablePaymentProvider, the payout adapters
 │   ├── controller/ dto/ entity/ enums/ mapper/ repository/
 │   ├── messaging/    (P2b) PaymentMessaging: the consumers of `payment.commands` and `payment.events-in`
-│   └── service/      PaymentService, EscrowCommandService (P2b, executes campaign's commands), EscrowPayoutService;
+│   └── service/      PaymentService, EscrowCommandService (P2b, executes campaign's commands), EscrowPayoutService,
+│                     EscrowSettlementService (EEC-54: executes `SettleDispute` and the refund of a dispute's remainder);
 │                     impl/ has PaymentFacadeImpl, the payout and reconciliation jobs
 └── (everything else stays where it was: see "Outside the three packages")
 ```

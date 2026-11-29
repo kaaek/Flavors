@@ -13,6 +13,7 @@ to hide drafts from creators. Campaign unavailability yields a retryable 503.
 | Pay, demo checkout, callbacks and returns | Compiled with the service | Public URLs and all provider execution |
 | Payout review evidence, payout and reconciliation | Compiled with the service | Admin route and both scheduled jobs |
 | Escrow commands and campaign activation events | Existing payment handlers compile with the service | Payment queue consumers and shared outbox relay |
+| Dispute settlement (`SettleDispute`, EEC-54) and its refund job (`EscrowRefundJob`) | Compiled with the service, no beans | The consumer, the payout worker (for the creator's share) and the refund job |
 | Campaign lifecycle and timers | Uses the published campaign REST contract | Campaign decisions, stage transitions, Timers A, B and C |
 
 The Maven build takes the payment package and explicitly listed Java dependencies from `backend/src/main/java`. The
@@ -24,8 +25,9 @@ records in `libs/contracts` are used as shipped by P2b.
 
 The service validates the shared PostgreSQL schema. Its Flyway is off and migrations remain in `backend`. The integration
 test applies the same migrations to a disposable database. Payment state and payout evidence storage retain their existing
-schema and semantics. The current admin operation records evidence in the audit log. General cancellation and dispute
-refunds belong to later stories, while late demo payments use the existing automatic return.
+schema and semantics. The current admin operation records evidence in the audit log. The refund of a dispute's remainder
+(EEC-54, `escrow_refund_operation`, demo provider only) is the one refund this service's sources execute; the cancellation
+and removal refunds belong to later stories, while late demo payments use the existing automatic return.
 
 ## Run the local preview
 
