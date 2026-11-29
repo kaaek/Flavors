@@ -150,7 +150,7 @@ class EscrowRefundServiceImplTest {
                 eq("escrow_payment"),
                 eq(5L),
                 anyMap());
-        
+
         verify(outbox).write(
                 eq(PaymentEscrowRefundedV1.TYPE),
                 eq(PaymentEscrowRefundedV1.VERSION),
