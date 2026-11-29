@@ -11,10 +11,12 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import java.time.Instant;
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.UpdateTimestamp;
 
 /** A login account (table {@code app_user}, V1). Role-specific details live in V2's profile tables. */
 @Entity
+@DynamicUpdate // A password reset must not overwrite a concurrently changed account status.
 public class AppUser {
 
     @Id

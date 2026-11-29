@@ -3,6 +3,7 @@ package com.flavors.identity.token;
 import com.flavors.entity.AppUser;
 import com.flavors.entity.RefreshToken;
 import com.flavors.enums.UserStatus;
+import com.flavors.exception.SuspendedAccountException;
 import com.flavors.identity.IdentityProperties;
 import com.flavors.platform.audit.AuditLogger;
 import com.flavors.repository.AppUserRepository;
@@ -57,23 +58,32 @@ public class RefreshTokens {
     }
 
     /** What a successful rotation hands back: the account, whether the session had passed MFA, the next token. */
-    public record Rotation(AppUser user, boolean mfa, Issued next) {
+    public record Rotation(AppUser user, boolean mfa, Issued next, Instant authenticatedAt) {
     }
 
     @Transactional
     public Issued start(long userId, boolean mfa) {
+        if (users.findByIdForSession(userId).filter(user -> user.getStatus() == UserStatus.ACTIVE).isEmpty()) {
+            throw new SuspendedAccountException();
+        }
         return issue(userId, UUID.randomUUID(), mfa);
     }
 
     /** @return the next token, or empty when the presented one is unknown, spent, revoked or expired */
     @Transactional
     public Optional<Rotation> rotate(String rawToken) {
-        Instant now = clock.instant();
-        Optional<RefreshToken> found = tokens.findByTokenHashForUpdate(hash(rawToken));
+        String tokenHash = hash(rawToken);
+        // Use the same lock order as suspension so a rotation finishes before revocation or sees SUSPENDED.
+        AppUser user = tokens.findUserIdByTokenHash(tokenHash).flatMap(users::findByIdForSession).orElse(null);
+        if (user == null) {
+            return Optional.empty();
+        }
+        Optional<RefreshToken> found = tokens.findByTokenHashForUpdate(tokenHash);
         if (found.isEmpty()) {
             return Optional.empty();
         }
         RefreshToken token = found.get();
+        Instant now = clock.instant();
         if (token.getRotatedAt() != null) {
             // Spent already: someone is replaying a copied token. Cut the whole family off.
             tokens.revokeFamily(token.getFamilyId(), now);
@@ -84,13 +94,13 @@ public class RefreshTokens {
         if (!token.isUsableAt(now)) {
             return Optional.empty();
         }
-        AppUser user = users.findById(token.getUserId()).orElse(null);
-        if (user == null || user.getStatus() != UserStatus.ACTIVE) {
+        if (user.getStatus() != UserStatus.ACTIVE) {
             tokens.revokeFamily(token.getFamilyId(), now);
             return Optional.empty();
         }
         token.markRotated(now);
-        return Optional.of(new Rotation(user, token.isMfa(), issue(token.getUserId(), token.getFamilyId(), token.isMfa())));
+        return Optional.of(new Rotation(user, token.isMfa(),
+                issue(token.getUserId(), token.getFamilyId(), token.isMfa()), now));
     }
 
     /** Logout: this login's refresh tokens stop working; the user's other logins are untouched. */

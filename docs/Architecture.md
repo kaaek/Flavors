@@ -1255,7 +1255,8 @@ audit rows (`AuditLogger`), uses `IdempotencyService` and the outbox from `libs/
 | `GET /api/me` | who is logged in, from the token's claims (no database read) |
 | `POST /api/public/auth/password-reset/{request, confirm}` | one-use tokens; a reset ends every login of the user |
 | `GET /.well-known/jwks.json` | the public keys every service validates tokens with |
-| `/api/admin/users/**` | routed to identity for EEC-56 (suspend); no endpoint exists there yet |
+| `GET /api/admin/users?email=...` | exact, case-insensitive email lookup for an MFA-verified admin |
+| `POST /api/admin/users/{id}/suspend` | an MFA-verified admin suspends an active creator or brand after entering a reason |
 | `POST /internal/users`, `POST /internal/users/{id}/activate`, `DELETE /internal/users/{id}/pending` | registration (below). **Not routed by the gateway**; they need the `X-Flavors-Internal-Key` header |
 
 **Token flow.**
@@ -1301,6 +1302,10 @@ browser                      gateway                identity                    
   They call `POST /internal/users` (status `PENDING_PROFILE`), write the profile in one local transaction,
   call `activate` only after that transaction has committed, and call `DELETE .../pending` if anything fails before. A sweeper in identity deletes
   pending users nobody finished. A `PENDING_PROFILE` user cannot log in.
+- **Suspension (EEC-56):** the admin console links to Manage users. A suspension stores the actor and reason
+  in `audit_log` and queues `UserStatusChangedV1` and `UserSessionsRevokedV1` in the same transaction.
+  Repeating a suspension returns 409. Admin accounts and incomplete registrations cannot be suspended.
+  An affected user sees the existing suspension message at sign-in.
 
 **The monolith** is now a JWT resource server: `SecurityConfig` builds the platform's rules (`libs/platform`)
 with a `CurrentUser` rebuilt from the claims. Spring Session JDBC, mail, login, logout, reset and MFA code were

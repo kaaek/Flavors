@@ -12,6 +12,9 @@ import org.springframework.data.jpa.repository.Query;
 
 public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long> {
 
+    @Query("select t.userId from RefreshToken t where t.tokenHash = :tokenHash")
+    Optional<Long> findUserIdByTokenHash(String tokenHash);
+
     /** Locked, so two requests presenting the same token queue up and the second one sees it as rotated. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select t from RefreshToken t where t.tokenHash = :tokenHash")
