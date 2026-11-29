@@ -14,6 +14,8 @@ import { isAwaitingPayment, showsEscrow, startCampaignPayment } from '../api/pay
 import { showsProof } from '../api/proof'
 import { showsCancellation } from '../api/cancellation'
 import { CancelCampaignPanel } from '../cancellation/CancelCampaignPanel'
+import { showsDispute } from '../api/disputes'
+import { DisputePanel } from '../dispute/DisputePanel'
 import { Icon } from '../layout/Icon'
 import { useFetchWith } from '../layout/useFetch'
 import { LOCALE } from '../lib/locale'
@@ -340,6 +342,13 @@ function CampaignDetail({ campaignId }: { campaignId: number }) {
           viewer="brand"
           refreshKey={`${campaign.status}:${campaign.updatedAt}`}
           onChanged={refreshCampaign}
+        />
+      )}
+      {showsDispute(campaign.status) && (
+        <DisputePanel
+          campaignId={campaign.id}
+          viewer="brand"
+          refreshKey={`${campaign.status}:${campaign.updatedAt}`}
         />
       )}
       {campaign.status === 'COMPLETED' && (

@@ -246,8 +246,8 @@ export function ProofReviewPanel({
         <div className="fl-confirm" role="group" aria-labelledby="reject-title">
           <h3 id="reject-title">Reject this proof</h3>
           <p>
-            {who} will see your reason. The payment stays held in escrow; opening a dispute is not
-            available in Flavors yet.
+            {who} will see your reason. Rejecting opens a dispute: the payment stays frozen, both
+            sides can add evidence for three days, and an admin decides how it is shared.
           </p>
           <div className={`fl-field${reasonMissing ? ' is-invalid' : ''}`}>
             <label className="fl-label" htmlFor="reject-reason">

@@ -363,7 +363,7 @@ it('shows a rejection with its reason', async () => {
   const title = await screen.findByText(/The brand rejected your proof on/)
   const alert = title.closest('.fl-alert') as HTMLElement
   expect(within(alert).getByText('The reels were never posted.')).toBeInTheDocument()
-  expect(within(alert).getByText(/Escrow is FROZEN.*Sprint 3 EEC-54/)).toBeInTheDocument()
+  expect(within(alert).getByText(/Escrow is FROZEN.*A dispute is open/)).toBeInTheDocument()
 })
 
 it('still works when the decisions cannot be loaded', async () => {

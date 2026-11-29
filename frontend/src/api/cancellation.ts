@@ -6,8 +6,8 @@ export type Viewer = 'brand' | 'creator'
 export type CancellationStage =
   'BEFORE_ACCEPTANCE' | 'BEFORE_WORK' | 'WORK_STARTED' | 'NO_PROOF_BY_DEADLINE'
 
-/** What cancelling would do with the money; DISPUTE_REQUIRED = work started and the dispute process is not available yet. */
-export type CancellationOutcomePreview = 'NO_CHARGE' | 'FULL_REFUND' | 'DISPUTE_REQUIRED'
+/** What cancelling would do with the money; DISPUTE_OPENED = work started, so it opens a dispute instead (EEC-54). */
+export type CancellationOutcomePreview = 'NO_CHARGE' | 'FULL_REFUND' | 'DISPUTE_OPENED'
 
 /** How a cancelled campaign ended (FR-F9.5). */
 export interface CancelledInfo {

@@ -84,20 +84,43 @@ describe('what the Cancel button says (UC-F9.1 stage rules)', () => {
     expect(screen.getByText(/warning is added/)).toBeInTheDocument()
   })
 
-  it('explains that work started and the dispute process is not there yet, with no Cancel button', async () => {
-    serve({
-      ...base,
-      canCancel: false,
-      stage: 'WORK_STARTED',
-      outcome: 'DISPUTE_REQUIRED',
-      warnsCanceller: false,
-      blockedReason:
-        'Work on this campaign has started, so a cancellation goes through the dispute process.',
-    })
-    renderPanel('creator')
+  it('says that cancelling after work started opens a dispute, and the button says so (EEC-54)', async () => {
+    const user = userEvent.setup()
+    serve(
+      {
+        ...base,
+        stage: 'WORK_STARTED',
+        outcome: 'DISPUTE_OPENED',
+        warnsCanceller: false,
+        blockedReason: 'Work on this campaign has started, so cancelling it opens a dispute.',
+      },
+      {
+        campaignId: 42,
+        status: 'DISPUTED',
+        stage: 'WORK_STARTED',
+        outcome: 'DISPUTE_OPENED',
+        warningIssued: false,
+        refundPending: false,
+        cancellationId: 9,
+      },
+    )
+    const onChanged = renderPanel('creator')
 
-    expect(await screen.findByText(/goes through the dispute process/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/It opens a dispute: the payment stays frozen/),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Cancel and open a dispute' })).toBeInTheDocument()
+    expect(screen.queryByText(/warning is added/)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /cancel campaign/i })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Open a dispute' }))
+    await user.click(await screen.findByRole('button', { name: 'Yes, open the dispute' }))
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalled())
+    expect(apiFetchMock).toHaveBeenCalledWith(
+      '/api/creator/campaigns/42/cancel',
+      expect.objectContaining({ method: 'POST' }),
+    )
   })
 
   it('shows why a campaign whose payment release is authorized cannot be cancelled', async () => {
@@ -212,13 +235,13 @@ describe('no proof by the last posting date (FR-F9.4)', () => {
     serve({
       ...late,
       stage: 'WORK_STARTED',
-      canCancel: false,
-      outcome: 'DISPUTE_REQUIRED',
+      canCancel: true,
+      outcome: 'DISPUTE_OPENED',
       blockedReason: 'Dispute.',
     })
     renderPanel('creator')
 
-    await screen.findByText('Dispute.')
+    await screen.findByText(/It opens a dispute/)
     expect(screen.queryByRole('button', { name: 'Extend posting date' })).not.toBeInTheDocument()
   })
 
