@@ -88,6 +88,16 @@ public class GlobalExceptionHandler {
         return problem(HttpStatus.CONFLICT, "Request can't be answered", e.getMessage());
     }
 
+    @ExceptionHandler(CampaignCancellationException.class)
+    ResponseEntity<ProblemDetail> campaignCancellation(CampaignCancellationException e) {
+        return problem(HttpStatus.CONFLICT, "Campaign can't be cancelled", e.getMessage());
+    }
+
+    @ExceptionHandler(CancellationRequiresDisputeException.class)
+    ResponseEntity<ProblemDetail> cancellationRequiresDispute(CancellationRequiresDisputeException e) {
+        return problem(HttpStatus.CONFLICT, "Cancellation needs a dispute", e.getMessage());
+    }
+
     @ExceptionHandler(PaymentNotFoundException.class)
     ResponseEntity<ProblemDetail> paymentNotFound(PaymentNotFoundException e) {
         return problem(HttpStatus.NOT_FOUND, "Payment not found", e.getMessage());

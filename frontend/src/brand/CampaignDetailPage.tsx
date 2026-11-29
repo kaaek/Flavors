@@ -12,6 +12,8 @@ import { ApiError } from '../api/client'
 import { OFFER_EDITABLE } from '../api/offers'
 import { isAwaitingPayment, showsEscrow, startCampaignPayment } from '../api/payments'
 import { showsProof } from '../api/proof'
+import { showsCancellation } from '../api/cancellation'
+import { CancelCampaignPanel } from '../cancellation/CancelCampaignPanel'
 import { Icon } from '../layout/Icon'
 import { useFetchWith } from '../layout/useFetch'
 import { LOCALE } from '../lib/locale'
@@ -330,6 +332,14 @@ function CampaignDetail({ campaignId }: { campaignId: number }) {
           fallbackStatus={campaign.escrowStatus}
           refreshKey={campaign.updatedAt}
           onStatusChanged={refreshCampaign}
+        />
+      )}
+      {showsCancellation('brand', campaign.status) && (
+        <CancelCampaignPanel
+          campaignId={campaign.id}
+          viewer="brand"
+          refreshKey={`${campaign.status}:${campaign.updatedAt}`}
+          onChanged={refreshCampaign}
         />
       )}
       {campaign.status === 'COMPLETED' && (

@@ -1329,3 +1329,46 @@ on a private service address. It uses the monolith's PostgreSQL schema with Flyw
 HTTP contract for the ownership check. Public payment, checkout and admin routes, payout and reconciliation jobs, and
 the P2b payment consumers continue to run in `backend` pending the coordinated cutover.
 [Payment service setup and cutover](Microservices-Payment.md)
+
+## 23. Cancel a campaign (UC-F9.1, EEC-55) — built, dispute route and refund execution pending
+
+The brand or the creator cancels a campaign; the brand may move its last posting date once. Campaign decides under its row
+lock; the money is a command (saga S6 of [EEC-95-money-flow-design.md](EEC-95-money-flow-design.md)), never a call.
+
+| Route | Who | What |
+|---|---|---|
+| `POST /api/brand/campaigns/{id}/cancel`, `POST /api/creator/campaigns/{id}/cancel` | the campaign's own brand, or the creator it was sent to (anyone else: 404) | Cancels by the stage rules below. Needs an `Idempotency-Key` header; a retry with the same key returns the same answer. |
+| `GET /api/brand/campaigns/{id}/cancellation`, `GET /api/creator/campaigns/{id}/cancellation` | same | What a cancel would do now (stage, outcome, warning, why not), whether the posting date can be extended, and how a cancelled campaign ended. A plain read. |
+| `POST /api/brand/campaigns/{id}/posting-extension` `{lastPostingDate}` | brand | FR-F9.4: once, only while `ACTIVE`, with no accepted proof, after the last posting date. The new date is after today and at most 14 days from today (the card gives no length). |
+| `GET /api/brand/warnings`, `GET /api/creator/warnings` | the caller | The warnings on the caller's profile (table `profile_warning`, V2). |
+
+**Stage rules** (`CancellationRules`; the Beirut date is `flavors.campaign.zone`, default `Asia/Beirut`):
+
+| Campaign | Who | Result | Money | Warning |
+|---|---|---|---|---|
+| `DRAFT`, `AWAITING_CREATOR_RESPONSE`, `COUNTERED` | brand | `CANCELLED`, stage `BEFORE_ACCEPTANCE`, `NO_CHARGE` | none | no |
+| the same | creator | 409: she rejects or counters instead | | |
+| `AWAITING_PAYMENT` | either | `CANCELLED`, `BEFORE_WORK`, `NO_CHARGE` | `ClosePaymentWindow(CANCELLED)` | canceller |
+| `ACTIVE`, start date not passed, no accepted proof | either | `CANCELLED`, `BEFORE_WORK`, `FULL_REFUND` | `RefundEscrow(CANCELLED_BEFORE_WORK)`, the whole escrow | canceller |
+| `ACTIVE`, past the last posting date, no accepted proof | brand | `CANCELLED`, `NO_PROOF_BY_DEADLINE`, `FULL_REFUND` | `RefundEscrow(NO_PROOF_BY_DEADLINE)` | no |
+| work started: the Beirut date is after the start date, or a proof was accepted (`ACTIVE`, `PROOF_SUBMITTED`, `CORRECTIONS_REQUESTED`) | either | goes to the dispute process; **until EEC-54 exists, 409 and nothing is cancelled** | none | no |
+| release authorized (approval or Timer C), `DISPUTED`, `COMPLETED`, `CANCELLED`, `REMOVED`, `REJECTED`, `DECLINED`, `EXPIRED` | either | 409 | none | no |
+
+Every cancellation writes a `cancellation` row (V3: who, stage, outcome) and the audit entry `CAMPAIGN_CANCELLED`; a warning
+adds a `profile_warning` row and `PROFILE_WARNING_ISSUED`. Both sides are notified (`CAMPAIGN_CANCELLED`). The status change,
+the rows, the audit entries and the command commit in one transaction (the outbox), and `state_version` goes up by one, so
+payment can drop a stale command. When payment confirms the refund (`payment.escrow-refunded`, reason
+`CANCELLED_BEFORE_WORK` or `NO_PROOF_BY_DEADLINE`), campaign sets `money_outcome = REFUNDED` once, audits
+`CAMPAIGN_REFUND_CONFIRMED` and notifies both sides; a confirmation it cannot apply (a wrong amount, a campaign that was not
+cancelled) goes to the dead-letter queue with an alert, because the money has moved.
+
+**The hook for EEC-54.** A cancel after work started calls `CancellationDisputeGateway`. The default bean
+(`NoDisputeProcessYet`) answers "not available": campaign records `CAMPAIGN_CANCELLATION_REQUESTED_AFTER_WORK_STARTED` in the
+audit log (who, which side, why work counts as started) and answers 409 (`CancellationRequiresDisputeException`). EEC-54
+replaces the bean with one that opens the dispute, moves the campaign to `DISPUTED` and writes `FreezeEscrow(CANCELLATION)`
+under the lock the caller holds; the service then records the cancellation as `WORK_STARTED` / `DISPUTE_OPENED`.
+
+**What is not covered here.** Payment's execution of the refund (the handler of EEC-57 must accept the two cancellation reasons
+as well as `REMOVED_BY_ADMIN`, and the escrow turns `REFUNDED` there); a charge that arrives after a cancellation is recorded
+as received and not held, as after Timer B, and its return is the refund capability that does not exist yet (design Q2). The
+frontend shows the Cancel action, the one extension and the stage messages on the brand's and the creator's campaign page.

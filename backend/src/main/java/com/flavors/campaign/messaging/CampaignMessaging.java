@@ -2,6 +2,7 @@ package com.flavors.campaign.messaging;
 
 import com.flavors.contracts.Exchanges;
 import com.flavors.contracts.events.v1.PaymentCommandRejectedV1;
+import com.flavors.contracts.events.v1.PaymentEscrowRefundedV1;
 import com.flavors.contracts.events.v1.PaymentPayoutConfirmedV1;
 import com.flavors.contracts.events.v1.ProofSubmissionSubmittedV1;
 import com.flavors.platform.messaging.EventConsumer;
@@ -25,16 +26,17 @@ public class CampaignMessaging {
     @Bean
     Declarables campaignQueue(MessagingTopology topology) {
         return topology.consumerQueue(QUEUE, Exchanges.EVENTS, true, ProofSubmissionSubmittedV1.TYPE,
-                PaymentPayoutConfirmedV1.TYPE, PaymentCommandRejectedV1.TYPE);
+                PaymentPayoutConfirmedV1.TYPE, PaymentCommandRejectedV1.TYPE, PaymentEscrowRefundedV1.TYPE);
     }
 
     @Bean
     EventConsumer campaignEventConsumer(EventConsumer.Factory factory, CampaignEventHandlers handlers) {
         return factory.forQueue(QUEUE, ProofSubmissionSubmittedV1.TYPE, PaymentPayoutConfirmedV1.TYPE,
-                        PaymentCommandRejectedV1.TYPE)
+                        PaymentCommandRejectedV1.TYPE, PaymentEscrowRefundedV1.TYPE)
                 .on(ProofSubmissionSubmittedV1.TYPE, ProofSubmissionSubmittedV1.class, handlers::onProofSubmitted)
                 .on(PaymentPayoutConfirmedV1.TYPE, PaymentPayoutConfirmedV1.class, handlers::onPayoutConfirmed)
                 .on(PaymentCommandRejectedV1.TYPE, PaymentCommandRejectedV1.class, handlers::onCommandRejected)
+                .on(PaymentEscrowRefundedV1.TYPE, PaymentEscrowRefundedV1.class, handlers::onEscrowRefunded)
                 .build();
     }
 

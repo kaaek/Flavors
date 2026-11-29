@@ -79,6 +79,10 @@ public class Campaign {
 
     private LocalDate lastPostingDate;
 
+    /** The brand may move the last posting date once (FR-F9.4); set by {@link #extendPostingDate}. */
+    @Column(nullable = false)
+    private boolean postingExtensionUsed;
+
     private String contentRequirements;
 
     /** Part of the terms: a final proof needs at least one screenshot (FR-F5.1). */
@@ -349,6 +353,10 @@ public class Campaign {
         return lastPostingDate;
     }
 
+    public boolean isPostingExtensionUsed() {
+        return postingExtensionUsed;
+    }
+
     public String getContentRequirements() {
         return contentRequirements;
     }
@@ -444,6 +452,48 @@ public class Campaign {
     public void bumpStateVersion(Instant now) {
         stateVersion++;
         updatedAt = now;
+    }
+
+    /**
+     * UC-F9.1: the campaign is cancelled (status {@code CANCELLED}, no new status). The caller (the cancellation service)
+     * has applied the stage rules under the row lock; a campaign whose release is authorized never gets here.
+     */
+    public void cancel(Instant now) {
+        if (isReleaseAuthorized()) {
+            throw new IllegalStateException("The release is already authorized: the campaign cannot be cancelled.");
+        }
+        status = CampaignStatus.CANCELLED;
+        proofReviewDeadline = null;
+        updatedAt = now;
+        stateVersion++;
+    }
+
+    /**
+     * FR-F9.4: the brand moves the last posting date, once. The caller has checked the rules (no proof by the deadline,
+     * the new date is in range). Not a money-intent change, so the version stays.
+     */
+    public void extendPostingDate(LocalDate newLastPostingDate, Instant now) {
+        if (postingExtensionUsed) {
+            throw new IllegalStateException("The posting date was already extended once.");
+        }
+        if (lastPostingDate == null || !newLastPostingDate.isAfter(lastPostingDate)) {
+            throw new IllegalArgumentException("The new posting date must be after the current one.");
+        }
+        lastPostingDate = newLastPostingDate;
+        postingExtensionUsed = true;
+        updatedAt = now;
+    }
+
+    /**
+     * Saga S6: payment confirmed that the held escrow went back to the brand after a cancellation. The status was already
+     * {@code CANCELLED} when the refund was authorized; this records how the money ended (design Q4).
+     */
+    public void confirmCancellationRefund(Instant now) {
+        if (status != CampaignStatus.CANCELLED || moneyOutcome != null) {
+            throw new IllegalStateException("Campaign cannot accept a cancellation refund confirmation.");
+        }
+        moneyOutcome = MoneyOutcome.REFUNDED;
+        bumpStateVersion(now);
     }
 
     /** Saga S1: the paid charge activated the campaign. */

@@ -8,7 +8,9 @@ import com.flavors.campaign.api.CampaignFacade;
 import com.flavors.campaign.api.CampaignUnavailableException;
 import com.flavors.campaign.dto.ProofReviewRequest;
 import com.flavors.campaign.enums.ProofReviewDecision;
+import com.flavors.campaign.service.CampaignCancellationService;
 import com.flavors.campaign.service.ProofReviewService;
+import com.flavors.exception.CampaignCancellationException;
 import com.flavors.contracts.commands.v1.FreezeEscrowV1;
 import com.flavors.exception.DeliveryProofConflictException;
 import com.flavors.payment.provider.PayoutRequest;
@@ -98,6 +100,7 @@ class PayoutDispatchRecheckIT {
     }
 
     @Autowired ProofReviewService reviews;
+    @Autowired CampaignCancellationService cancellations;
     @Autowired EscrowPayoutService payouts;
     @Autowired EscrowCommandService commands;
     @Autowired SpyProvider provider;
@@ -175,6 +178,36 @@ class PayoutDispatchRecheckIT {
         // The forged freeze was answered with a rejection event for operations; campaign audits it and undoes nothing.
         assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_log WHERE action = 'PAYMENT_COMMAND_REJECTED' "
                 + "AND entity_type = 'campaign' AND entity_id = ?", Integer.class, f.campaign())).isEqualTo(1);
+    }
+
+    @Test // T11 (EEC-55): a cancel from either side while the transfer is in flight is refused, and the transfer completes
+    void aCancelFromEitherSideWhileTheTransferIsInFlightIsRefusedAndTheTransferIsRecordedAndCompleted() {
+        Fixture f = approvedRelease();
+        long creator = jdbc.queryForObject("SELECT creator_id FROM campaign WHERE id = ?", Long.class, f.campaign());
+        long version = jdbc.queryForObject("SELECT state_version FROM campaign WHERE id = ?", Long.class, f.campaign());
+        AtomicInteger refusedCancels = new AtomicInteger();
+        provider.whileTheTransferIsInFlight = () -> {
+            assertThatThrownBy(() -> cancellations.cancel(CampaignCancellationService.Side.BRAND, f.brand(),
+                    f.campaign(), UUID.randomUUID().toString())).isInstanceOf(CampaignCancellationException.class);
+            assertThatThrownBy(() -> cancellations.cancel(CampaignCancellationService.Side.CREATOR, creator,
+                    f.campaign(), UUID.randomUUID().toString())).isInstanceOf(CampaignCancellationException.class);
+            refusedCancels.addAndGet(2);
+        };
+
+        assertThat(payouts.processOperation(f.operation())).isTrue();
+        bus.drain();
+
+        assertThat(refusedCancels.get()).isEqualTo(2);
+        assertThat(provider.submits.get()).isEqualTo(1);
+        assertThat(operation(f, "status")).isEqualTo("CONFIRMED");
+        assertThat(escrow(f)).isEqualTo("RELEASED"); // never refunded
+        assertThat(campaign(f)).isEqualTo("COMPLETED");
+        assertThat(jdbc.queryForObject("SELECT state_version FROM campaign WHERE id = ?", Long.class, f.campaign()))
+                .isEqualTo(version + 1); // only the completion
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox WHERE type = 'payment.cmd.refund-escrow' "
+                + "AND payload->>'campaignId' = ?", Integer.class, Long.toString(f.campaign()))).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM cancellation WHERE campaign_id = ?", Integer.class,
+                f.campaign())).isZero();
     }
 
     // ---- helpers ---------------------------------------------------------------------------------------------------
