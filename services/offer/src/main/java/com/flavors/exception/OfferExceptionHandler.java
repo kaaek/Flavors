@@ -13,6 +13,13 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @RestControllerAdvice
 class OfferExceptionHandler {
 
+    @ExceptionHandler(CampaignNotFoundException.class)
+    ProblemDetail campaignNotFound(CampaignNotFoundException e) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
+        problem.setTitle("Campaign not found");
+        return problem;
+    }
+
     /** Same shape as "Invalid campaign": {@code errors} names each wrong field so the form can highlight it. */
     @ExceptionHandler(OfferValidationException.class)
     ResponseEntity<ProblemDetail> invalid(OfferValidationException e) {

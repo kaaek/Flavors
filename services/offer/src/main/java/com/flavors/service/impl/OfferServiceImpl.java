@@ -2,22 +2,22 @@ package com.flavors.service.impl;
 
 import static java.util.stream.Collectors.toSet;
 
+import com.flavors.campaign.api.CampaignStatus;
+import com.flavors.contracts.internal.v1.InternalOffersV1;
 import com.flavors.dto.OfferRequest;
 import com.flavors.dto.OfferResponse;
-import com.flavors.entity.Branch;
-import com.flavors.campaign.entity.Campaign;
 import com.flavors.entity.Offer;
-import com.flavors.campaign.api.CampaignStatus;
+import com.flavors.entity.OfferCampaign;
 import com.flavors.enums.OfferState;
 import com.flavors.exception.CampaignNotFoundException;
 import com.flavors.exception.OfferCreatorRequiredException;
 import com.flavors.exception.OfferLockedException;
 import com.flavors.exception.OfferValidationException;
 import com.flavors.mapper.OfferMapper;
-import com.flavors.repository.BranchRepository;
-import com.flavors.campaign.repository.CampaignRepository;
+import com.flavors.platform.audit.AuditLogger;
+import com.flavors.repository.OfferBrandReader;
+import com.flavors.repository.OfferCampaignRepository;
 import com.flavors.repository.OfferRepository;
-import com.flavors.service.AuditLogger;
 import com.flavors.service.OfferService;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -33,7 +33,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -67,8 +66,8 @@ class OfferServiceImpl implements OfferService {
     static final int MAX_PER_PERSON = 100;
 
     private final OfferRepository offers;
-    private final CampaignRepository campaigns;
-    private final BranchRepository branches;
+    private final OfferCampaignRepository campaigns;
+    private final OfferBrandReader brands;
     private final OfferMapper mapper;
     private final AuditLogger auditLogger;
     private final Clock clock;
@@ -78,28 +77,22 @@ class OfferServiceImpl implements OfferService {
      * @param zone the restaurants' time zone: "today" for the expiry rule, and the midnight the offer stops at. The same
      *             setting as the campaign's start date rule.
      */
-    @Autowired
-    OfferServiceImpl(OfferRepository offers, CampaignRepository campaigns, BranchRepository branches,
-                     OfferMapper mapper, AuditLogger auditLogger,
+    OfferServiceImpl(OfferRepository offers, OfferCampaignRepository campaigns, OfferBrandReader brands,
+                     OfferMapper mapper, AuditLogger auditLogger, Clock clock,
                      @Value("${flavors.campaign.zone:Asia/Beirut}") String zone) {
-        this(offers, campaigns, branches, mapper, auditLogger, Clock.systemUTC(), ZoneId.of(zone));
-    }
-
-    OfferServiceImpl(OfferRepository offers, CampaignRepository campaigns, BranchRepository branches,
-                     OfferMapper mapper, AuditLogger auditLogger, Clock clock, ZoneId zone) {
         this.offers = offers;
         this.campaigns = campaigns;
-        this.branches = branches;
+        this.brands = brands;
         this.mapper = mapper;
         this.auditLogger = auditLogger;
         this.clock = clock;
-        this.zone = zone;
+        this.zone = ZoneId.of(zone);
     }
 
     @Override
     @Transactional(readOnly = true)
     public Optional<OfferResponse> get(long brandId, long campaignId) {
-        Campaign campaign = campaigns.findByIdAndBrandId(campaignId, brandId)
+        OfferCampaign campaign = campaigns.findByIdAndBrandId(campaignId, brandId)
                 .orElseThrow(CampaignNotFoundException::new);
         return offers.findByCampaignId(campaignId).map(offer -> toResponse(offer, campaign));
     }
@@ -109,7 +102,7 @@ class OfferServiceImpl implements OfferService {
         // The campaign row is locked (the same lock the payment takes to activate it), so the offer can't change
         // while the campaign goes active: one waits for the other, and this one then sees ACTIVE and refuses.
         // It also makes two first saves run one after the other, so the second updates instead of inserting twice.
-        Campaign campaign = campaigns.findByIdAndBrandIdForUpdate(campaignId, brandId)
+        OfferCampaign campaign = campaigns.findByIdAndBrandIdForUpdate(campaignId, brandId)
                 .orElseThrow(CampaignNotFoundException::new);
         if (!EDITABLE.contains(campaign.getStatus())) {
             throw new OfferLockedException();
@@ -160,11 +153,35 @@ class OfferServiceImpl implements OfferService {
         return OfferState.NOT_LIVE_YET;
     }
 
-    private OfferResponse toResponse(Offer offer, Campaign campaign) {
+    private OfferResponse toResponse(Offer offer, OfferCampaign campaign) {
         long redemptions = offers.countRedemptions(offer.getId());
         OfferState state = stateOf(campaign.getStatus(), offer.getExpiresAt(), offer.getMaxRedemptions(), redemptions,
                 clock.instant());
         return mapper.toResponse(offer, campaign, zone, redemptions, state, EDITABLE.contains(campaign.getStatus()));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<InternalOffersV1.LiveOffer> listLiveForCreator(long creatorId) {
+        Instant now = clock.instant();
+        return campaigns.findPublicCandidates(creatorId).stream()
+                .filter(candidate -> {
+                    Offer offer = candidate.getOffer();
+                    long uses = offer.getMaxRedemptions() == null ? 0 : offers.countRedemptions(offer.getId());
+                    return stateOf(candidate.getCampaign().getStatus(), offer.getExpiresAt(),
+                            offer.getMaxRedemptions(), uses, now) == OfferState.LIVE;
+                })
+                .map(candidate -> {
+                    Offer offer = candidate.getOffer();
+                    long brandId = candidate.getCampaign().getBrandId();
+                    List<InternalOffersV1.Location> locations = brands.branches(brandId).stream()
+                            .filter(branch -> offer.isAllBranches() || offer.getBranchIds().contains(branch.id()))
+                            .map(branch -> new InternalOffersV1.Location(branch.name(), branch.location()))
+                            .toList();
+                    return mapper.toStorefront(offer, zone, brands.businessName(brandId).orElse("Restaurant"),
+                            locations);
+                })
+                .toList();
     }
 
     /** Every field rule at once, so the form can highlight all the wrong fields together (EX-F10.1.3). */
@@ -211,7 +228,7 @@ class OfferServiceImpl implements OfferService {
             if (branchIds.isEmpty() || branchIds.stream().anyMatch(Objects::isNull)) {
                 errors.put("branchIds", "Pick at least one branch, or choose all branches.");
             } else {
-                Set<Long> own = branches.findByBrandId(brandId).stream().map(Branch::getId).collect(toSet());
+                Set<Long> own = brands.branches(brandId).stream().map(OfferBrandReader.Branch::id).collect(toSet());
                 if (!own.containsAll(branchIds)) {
                     // EX-F10.1.2 limits the offer to the chosen branches, so they have to be the brand's own.
                     errors.put("branchIds", "Pick only your own branches.");

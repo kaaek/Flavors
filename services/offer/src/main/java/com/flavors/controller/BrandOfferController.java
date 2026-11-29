@@ -1,8 +1,8 @@
 package com.flavors.controller;
 
-import com.flavors.dto.CurrentUser;
 import com.flavors.dto.OfferRequest;
 import com.flavors.dto.OfferResponse;
+import com.flavors.platform.security.CurrentUser;
 import com.flavors.service.OfferService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
