@@ -1,21 +1,19 @@
+import { useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { useFetch } from '../layout/useFetch'
 import type { Storefront } from '../api/storefront'
+import { OfferClaimForm } from './OfferClaimForm'
+import { OfferTerms } from './OfferTerms'
 import './creatorStorefront.css'
 
-const dayLabel = (day: string) =>
-  day
-    .slice(0, 3)
-    .toLowerCase()
-    .replace(/^./, (c) => c.toUpperCase())
-
-/** Public, no account required. Claiming an offer is deliberately reserved for EEC-42. */
+/** Public, no account required. */
 export function CreatorStorefrontPage() {
   const { slug = '' } = useParams<{ slug: string }>()
   return <StorefrontContent key={slug} slug={slug} />
 }
 
 function StorefrontContent({ slug }: { slug: string }) {
+  const [claiming, setClaiming] = useState<number | null>(null)
   const result = useFetch<Storefront>(`/api/public/storefronts/${encodeURIComponent(slug)}`)
 
   if (result.status === 'loading')
@@ -56,33 +54,19 @@ function StorefrontContent({ slug }: { slug: string }) {
               <article className="storefront-offer" key={offer.id}>
                 <span className="storefront-discount">{offer.discountPercent}% off</span>
                 <h3>{offer.restaurant}</h3>
-                <p>Valid until {offer.expiresOn}</p>
-                <p>Valid days: {offer.validDays.map(dayLabel).join(', ')}</p>
-                <p>
-                  Hours:{' '}
-                  {offer.validFrom && offer.validTo
-                    ? `${offer.validFrom}–${offer.validTo}`
-                    : 'All day'}
-                </p>
-                <p>Minimum purchase: ${(offer.minPurchaseCents / 100).toFixed(2)}</p>
-                <p>Limit: {offer.perPersonLimit} per person</p>
-                <div className="storefront-locations">
-                  <strong>Participating branches</strong>
-                  {offer.branches.length > 0 ? (
-                    <ul>
-                      {offer.branches.map((branch, index) => (
-                        <li key={`${index}-${branch.name}`}>
-                          {branch.name} · {branch.location}
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p>Ask the restaurant for participating locations.</p>
-                  )}
-                </div>
-                <p className="storefront-note">
-                  Offer claiming and personal QR codes are coming soon.
-                </p>
+                <OfferTerms offer={offer} />
+                {claiming === offer.id ? (
+                  <OfferClaimForm offerId={offer.id} onCancel={() => setClaiming(null)} />
+                ) : (
+                  <button
+                    className="fl-btn fl-btn--primary"
+                    type="button"
+                    disabled={claiming !== null}
+                    onClick={() => setClaiming(offer.id)}
+                  >
+                    Claim offer
+                  </button>
+                )}
               </article>
             ))}
           </div>

@@ -171,16 +171,7 @@ class OfferServiceImpl implements OfferService {
                     return stateOf(candidate.getCampaign().getStatus(), offer.getExpiresAt(),
                             offer.getMaxRedemptions(), uses, now) == OfferState.LIVE;
                 })
-                .map(candidate -> {
-                    Offer offer = candidate.getOffer();
-                    long brandId = candidate.getCampaign().getBrandId();
-                    List<InternalOffersV1.Location> locations = brands.branches(brandId).stream()
-                            .filter(branch -> offer.isAllBranches() || offer.getBranchIds().contains(branch.id()))
-                            .map(branch -> new InternalOffersV1.Location(branch.name(), branch.location()))
-                            .toList();
-                    return mapper.toStorefront(offer, zone, brands.businessName(brandId).orElse("Restaurant"),
-                            locations);
-                })
+                .map(candidate -> mapper.toStorefront(candidate.getOffer(), candidate.getCampaign(), zone))
                 .toList();
     }
 
