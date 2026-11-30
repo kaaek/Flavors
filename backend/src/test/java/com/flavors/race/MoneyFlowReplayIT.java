@@ -1,6 +1,10 @@
 package com.flavors.race;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static com.flavors.support.CampaignReviewApiAssertions.assertBrandHasNoAccess;
+import static com.flavors.support.CampaignReviewApiAssertions.assertDuplicateCannotChangeReview;
+import static com.flavors.support.CampaignReviewApiAssertions.assertEligibleAndSubmit;
+import static com.flavors.support.CampaignReviewApiAssertions.assertIneligible;
 
 import com.flavors.TestcontainersConfiguration;
 import com.flavors.campaign.dto.ProofReviewRequest;
@@ -30,9 +34,11 @@ import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -54,6 +60,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @ActiveProfiles("test")
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(properties = {"flavors.payout.mode=simulated", "flavors.payment.deadline-expiration-cron=-"})
+@AutoConfigureMockMvc
 class MoneyFlowReplayIT {
 
     @Autowired PaymentService payments;
@@ -66,6 +73,7 @@ class MoneyFlowReplayIT {
     @Autowired OutboxWriter outbox;
     @Autowired TransactionTemplate tx;
     @Autowired JdbcTemplate jdbc;
+    @Autowired MockMvc mvc;
 
     @BeforeEach
     void settle() {
@@ -74,7 +82,7 @@ class MoneyFlowReplayIT {
     }
 
     @Test // T13, T16: pay, submit, approve, pay out, complete; then every message again, in order and newest first
-    void aCompletedSagaIsNotChangedByReplayingEveryMessageInOrderOrNewestFirst() {
+    void aCompletedSagaIsNotChangedByReplayingEveryMessageInOrderOrNewestFirst() throws Exception {
         Fixture f = fixture();
         pay(f);
         assertThat(campaign(f, "status")).isEqualTo("ACTIVE");
@@ -86,6 +94,7 @@ class MoneyFlowReplayIT {
         reviews.review(f.brand(), f.campaign(), f.submission(), new ProofReviewRequest(ProofReviewDecision.APPROVED, null));
         bus.drain();
         assertThat(operationStatus(f)).isEqualTo("AUTHORIZED");
+        assertIneligible(mvc, f.brand(), f.campaign());
 
         assertThat(payouts.processPendingPayouts()).isEqualTo(1);
         bus.drain();
@@ -95,6 +104,12 @@ class MoneyFlowReplayIT {
         assertThat(operationStatus(f)).isEqualTo("CONFIRMED");
 
         assertReplayChangesNothing(f);
+        long otherBrand = user("BRAND");
+        jdbc.update("INSERT INTO brand (user_id, business_name, contact_person, phone) VALUES (?, 'Other Brand', 'K', '1')",
+                otherBrand);
+        assertBrandHasNoAccess(mvc, otherBrand, f.campaign());
+        assertEligibleAndSubmit(mvc, f.brand(), f.campaign());
+        assertDuplicateCannotChangeReview(mvc, f.brand(), f.campaign());
     }
 
     @Test // T10, T13, T14: pay, submit, reject (dispute opens, freeze), Timer C passes, replay: still frozen, nothing authorized

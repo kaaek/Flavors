@@ -11,7 +11,7 @@ import java.time.Instant;
  * A brand's review of a creator after a completed campaign (table {@code review}, V3; UC-F1.4).
  * One review per campaign. Reviews can't be edited after submission.
  *
- * Reviews are created after an eligible campaign is completed and displayed
+ * Reviews are created only after a campaign is completed and displayed
  * on the creator's portfolio.
  */
 @Entity

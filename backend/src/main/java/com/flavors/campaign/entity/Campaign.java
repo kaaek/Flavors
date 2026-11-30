@@ -230,6 +230,14 @@ public class Campaign {
         this.updatedAt = now;
     }
 
+    /**
+     * FR-F1.10: only a completed campaign can be reviewed. Completion includes every settled dispute, whatever the
+     * split. Cancelled and removed campaigns are never eligible, even when the brand was refunded.
+     */
+    public boolean isReviewEligible() {
+        return status == CampaignStatus.COMPLETED;
+    }
+
     /** The creator accepts the request as the brand wrote it (FR-F4.1, FR-F4.6). */
     public void accept(Instant now) {
         requireStatus(CampaignStatus.AWAITING_CREATOR_RESPONSE);

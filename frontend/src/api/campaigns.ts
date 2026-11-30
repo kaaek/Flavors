@@ -64,6 +64,8 @@ export interface Campaign {
   acceptedAt: string | null
   /** The escrow status (FR-F7.7); null until the brand starts paying. */
   escrowStatus: EscrowStatus | null
+  /** Whether the campaign's outcome allows the brand to submit a review (FR-F1.10). */
+  reviewEligible: boolean
   createdAt: string
   updatedAt: string
 }

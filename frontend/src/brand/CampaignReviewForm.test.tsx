@@ -107,7 +107,7 @@ it('keeps the form after other conflicts', async () => {
   getReviewMock.mockResolvedValue(null)
   submitReviewMock.mockRejectedValue(
     new ApiError(409, {
-      detail: 'Campaign is not completed',
+      detail: 'Campaign is not eligible for review',
     }),
   )
 
@@ -117,7 +117,7 @@ it('keeps the form after other conflicts', async () => {
 
   await user.click(screen.getByRole('button', { name: 'Submit review' }))
 
-  expect(await screen.findByRole('alert')).toHaveTextContent('Campaign is not completed')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Campaign is not eligible for review')
 
   expect(screen.getByRole('button', { name: 'Submit review' })).toBeInTheDocument()
 })

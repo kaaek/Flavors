@@ -98,7 +98,7 @@ class CampaignReviewControllerTest {
     void activeCampaignReturns409() throws Exception {
         when(service.submit(1L, 10L, (short) 4, "Good"))
                 .thenThrow(new ReviewNotAllowedException(
-                        "Campaign is not completed"));
+                        "Campaign is not eligible for review"));
 
         mvc.perform(post("/api/brand/campaigns/10/review")
                         .with(user(brand))

@@ -1419,6 +1419,21 @@ the dispute's id.
 A charge that campaign refuses is recorded as received and not held, exactly as before; its automatic return exists for the demo
 gateway only (no refund capability exists for the others, design decision Q2).
 
+### Campaign review eligibility (EEC-96, FR-F1.10)
+
+`Campaign.isReviewEligible()` is true only when the campaign status is `COMPLETED`. That covers normal completion and
+every settled dispute, whatever the split, because settlement completes the campaign. `CANCELLED` (for any reason, refunded
+or not) and `REMOVED` campaigns are never eligible, and neither are open disputes or any other non-final state.
+
+The rule is deliberately narrow. A brand that was refunded after cancelling a campaign, or after an admin removed it, must
+not be able to rate the creator for a campaign that did not complete. The
+money outcome therefore plays no part in eligibility.
+
+The campaign details response exposes `reviewEligible` for the brand's review form.
+`POST /api/brand/campaigns/{id}/review` checks brand ownership and the same eligibility rule under the
+campaign row lock. The database enforces one review per campaign. The API accepts ratings from 1 to 5
+and provides no edit endpoint for submitted reviews.
+
 ### Payment service (EEC-104, EEC-95 payment cutover)
 
 `services/payment` executes every money action from its own process: the Pay, demo checkout, callback and return routes, the

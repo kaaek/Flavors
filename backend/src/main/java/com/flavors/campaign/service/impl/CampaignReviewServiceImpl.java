@@ -3,7 +3,6 @@ package com.flavors.campaign.service.impl;
 
 import com.flavors.campaign.entity.Campaign;
 import com.flavors.campaign.entity.Review;
-import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.exception.CampaignNotFoundException;
 import com.flavors.exception.ReviewNotAllowedException;
 import com.flavors.exception.ValidationFailedException;
@@ -59,9 +58,9 @@ public class CampaignReviewServiceImpl implements CampaignReviewService {
         Campaign campaign = campaigns.findByIdAndBrandIdForUpdate(campaignId, brandId)
                 .orElseThrow(CampaignNotFoundException::new);
 
-        // Reviews are allowed only after completion.
-        if (campaign.getStatus() != CampaignStatus.COMPLETED) {
-            throw new ReviewNotAllowedException("Campaign is not completed");
+        // FR-F1.10: Review requires an eligible final campaign outcome.
+        if (!campaign.isReviewEligible()) {
+            throw new ReviewNotAllowedException("Campaign is not eligible for review");
         }
 
         // Only one review per campaign.

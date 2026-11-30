@@ -2,12 +2,14 @@ package com.flavors.campaign.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static com.flavors.support.CampaignReviewApiAssertions.assertIneligible;
 
 import com.flavors.TestcontainersConfiguration;
 import com.flavors.campaign.dto.CancelCampaignResponse;
 import com.flavors.campaign.dto.CancellationOptionsResponse;
 import com.flavors.campaign.dto.PostingExtensionResponse;
 import com.flavors.campaign.entity.Campaign.MoneyOutcome;
+import com.flavors.campaign.service.AdminCampaignService;
 import com.flavors.campaign.service.AdminPaymentMonitoringService;
 import com.flavors.campaign.service.CampaignCancellationService;
 import com.flavors.campaign.service.CampaignCancellationService.Side;
@@ -34,8 +36,10 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -47,15 +51,18 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(properties = "flavors.whish.mode=demo")
+@AutoConfigureMockMvc
 class CampaignCancellationServiceIT {
 
     @Autowired CampaignCancellationService cancellations;
+    @Autowired AdminCampaignService adminCampaigns;
     @Autowired AdminPaymentMonitoringService monitoring;
     @Autowired JdbcTemplate jdbc;
     @Autowired TransactionTemplate tx;
     @Autowired OutboxWriter outbox;
     @Autowired InProcessBus bus;
     @Autowired CreatorPaymentReadService creatorPayments;
+    @Autowired MockMvc mvc;
 
     @BeforeEach
     void settle() {
@@ -104,7 +111,8 @@ class CampaignCancellationServiceIT {
 
     @ParameterizedTest
     @EnumSource(Side.class)
-    void eitherSideCancelsWhileTheBrandHasNotPaidTheCancellerIsWarnedAndPaymentClosesItsAttempts(Side side) {
+    void eitherSideCancelsWhileTheBrandHasNotPaidTheCancellerIsWarnedAndPaymentClosesItsAttempts(Side side)
+            throws Exception {
         Fixture f = fixture(Status.AWAITING_PAYMENT, 3, 10, false);
 
         CancelCampaignResponse response = cancellations.cancel(side, who(f, side), f.campaign(), key());
@@ -119,13 +127,27 @@ class CampaignCancellationServiceIT {
                 + "AND payload->>'campaignId' = ?", String.class, Long.toString(f.campaign()))).isEqualTo("CANCELLED");
         assertThat(warnings(who(f, side))).isEqualTo(1);
         assertThat(warnings(who(f, other(side)))).isZero();
+        bus.drain();
+        assertIneligible(mvc, f.brand(), f.campaign());
+    }
+
+    @Test
+    void removingAnUnpaidCampaignDoesNotEnableReviews() throws Exception {
+        Fixture f = fixture(Status.AWAITING_PAYMENT, 3, 10, false);
+
+        adminCampaigns.remove(f.campaign(), user("ADMIN"), "Rules violation");
+        bus.drain();
+
+        assertThat(status(f)).isEqualTo("REMOVED");
+        assertIneligible(mvc, f.brand(), f.campaign());
     }
 
     // ---- TC-F9.1.2 accepted, paid, work not started: either side cancels --------------------------------------------
 
     @ParameterizedTest
     @EnumSource(Side.class)
-    void eitherSideCancelsAPaidCampaignBeforeWorkStartsTheBrandIsFullyRefundedAndTheCancellerIsWarned(Side side) {
+    void eitherSideCancelsAPaidCampaignBeforeWorkStartsTheBrandIsFullyRefundedAndTheCancellerIsWarned(Side side)
+            throws Exception {
         Fixture f = fixture(Status.ACTIVE, 3, 10, true);
         long versionBefore = version(f);
 
@@ -165,12 +187,14 @@ class CampaignCancellationServiceIT {
         assertThat(pending.escrow().refundedCents()).isZero();
         assertThat(pending.escrow().refundStatus()).isNull();
         assertThat(pending.escrow().moneyOutcome()).isNull();
+        assertIneligible(mvc, f.brand(), f.campaign());
 
         assertRefundAndReplay(f, "CANCELLED_BEFORE_WORK");
         var confirmedPayment = monitoring.get(f.campaign(), 0, 20).payment();
         assertThat(confirmedPayment.moneyOutcome()).isEqualTo(MoneyOutcome.REFUNDED);
         assertThat(confirmedPayment.paymentStatus()).isEqualTo(AdminPaymentMonitoringService.Status.REFUNDED);
         assertThat(confirmedPayment.refundPending()).isFalse();
+        assertIneligible(mvc, f.brand(), f.campaign());
     }
 
     @Test

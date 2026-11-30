@@ -1,5 +1,7 @@
 package com.flavors.race;
 
+import static com.flavors.support.CampaignReviewApiAssertions.assertEligibleAndSubmit;
+import static com.flavors.support.CampaignReviewApiAssertions.assertIneligible;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -50,10 +52,12 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -70,6 +74,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(properties = {"flavors.whish.mode=demo", "flavors.payout.mode=simulated",
         "flavors.payout.processing-cron=-", "flavors.escrow.release-deadline-cron=-"})
+@AutoConfigureMockMvc
 class DisputeSettlementIT {
 
     private static final long ESCROW_CENTS = 20_000;
@@ -87,6 +92,7 @@ class DisputeSettlementIT {
     @Autowired JdbcTemplate jdbc;
     @Autowired TransactionTemplate tx;
     @Autowired AdminPaymentMonitoringService monitoring;
+    @Autowired MockMvc mvc;
 
     @BeforeEach
     void settle() {
@@ -97,7 +103,7 @@ class DisputeSettlementIT {
     // ---- TC-F8.1.1: the brand rejects, both add evidence, the admin picks 60% -------------------------------------------
 
     @Test
-    void tcF811_aRejectionFreezesThePaymentAndSixtyPercentPaysTheCreatorLessTheFeeAndRefundsTheRest() {
+    void tcF811_aRejectionFreezesThePaymentAndSixtyPercentPaysTheCreatorLessTheFeeAndRefundsTheRest() throws Exception {
         Fixture f = rejectedCampaign();
         long dispute = disputeOf(f);
         bus.drain();
@@ -110,6 +116,7 @@ class DisputeSettlementIT {
         assertThat(openPayment.disputeStatus()).isEqualTo(DisputeStatus.OPEN);
         assertThat(openPayment.paymentStatus()).isEqualTo(Status.FROZEN); // TC-F23.1.3, through the real freeze
         assertThat(creatorPayments.get(f.creator(), f.campaign()).disputeDecided()).isFalse();
+        assertIneligible(mvc, f.brand(), f.campaign());
 
         // FR-F8.3: both sides add evidence (text and links).
         disputes.addEvidence(DisputeService.Side.BRAND, f.brand(), f.campaign(),
@@ -139,6 +146,7 @@ class DisputeSettlementIT {
         var beforeCommand = creatorPayments.get(f.creator(), f.campaign());
         assertThat(beforeCommand.disputeDecided()).isTrue();
         assertThat(beforeCommand.escrow().settlementStatus()).isNull();
+        assertIneligible(mvc, f.brand(), f.campaign());
 
         // Payment executes: one release operation of the share, one refund of the rest. Still frozen: no money yet.
         bus.drain();
@@ -171,6 +179,7 @@ class DisputeSettlementIT {
         assertThat(partialPayment.settlementPending()).isTrue();
         assertThat(partialPayment.escrow().paidOutCents()).isEqualTo(10_200);
         assertThat(partialPayment.escrow().refundedCents()).isZero();
+        assertIneligible(mvc, f.brand(), f.campaign());
 
         // The remainder goes back to the brand; the last half to confirm settles the escrow, once.
         assertThat(refund(f)).isTrue();
@@ -183,6 +192,7 @@ class DisputeSettlementIT {
         assertThat(campaignStatus(f)).isEqualTo("COMPLETED");
         assertThat(jdbc.queryForObject("SELECT money_outcome FROM campaign WHERE id = ?", String.class, f.campaign()))
                 .isEqualTo("SPLIT");
+        assertEligibleAndSubmit(mvc, f.brand(), f.campaign());
         var splitPayment = monitoring.get(f.campaign(), 0, 20).payment();
         assertThat(splitPayment.paymentStatus()).isEqualTo(Status.SPLIT);
         assertThat(splitPayment.moneyOutcome()).isEqualTo(MoneyOutcome.SPLIT);
@@ -344,7 +354,7 @@ class DisputeSettlementIT {
     // ---- TC-F8.1.3: 0% is a full refund ---------------------------------------------------------------------------------
 
     @Test
-    void tcF813_zeroPercentRefundsTheBrandInFullAndTheEscrowIsRefunded() {
+    void tcF813_zeroPercentRefundsTheBrandInFullAndTheEscrowIsRefunded() throws Exception {
         Fixture f = rejectedCampaign();
         long dispute = disputeOf(f);
         bus.drain();
@@ -363,6 +373,7 @@ class DisputeSettlementIT {
         assertThat(campaignStatus(f)).isEqualTo("COMPLETED");
         assertThat(jdbc.queryForObject("SELECT money_outcome FROM campaign WHERE id = ?", String.class, f.campaign()))
                 .isEqualTo("REFUNDED");
+        assertEligibleAndSubmit(mvc, f.brand(), f.campaign());
         assertThat(monitoring.get(f.campaign(), 0, 20).payment().paymentStatus()).isEqualTo(Status.REFUNDED);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM payment_transaction WHERE escrow_id = ? AND type = 'REFUND' "
                 + "AND status = 'SUCCEEDED' AND amount_cents = 20000", Integer.class, f.escrow())).isEqualTo(1);
@@ -375,7 +386,7 @@ class DisputeSettlementIT {
     }
 
     @Test
-    void oneHundredPercentPaysTheCreatorTheWholeEscrowLessTheFeeAndRefundsNothing() {
+    void oneHundredPercentPaysTheCreatorTheWholeEscrowLessTheFeeAndRefundsNothing() throws Exception {
         Fixture f = rejectedCampaign();
         long dispute = disputeOf(f);
         bus.drain();
@@ -389,6 +400,7 @@ class DisputeSettlementIT {
                 .containsEntry("creator_net_cents", 17_000L).containsEntry("refunded_cents", 0L);
         assertThat(jdbc.queryForObject("SELECT money_outcome FROM campaign WHERE id = ?", String.class, f.campaign()))
                 .isEqualTo("RELEASED");
+        assertEligibleAndSubmit(mvc, f.brand(), f.campaign());
     }
 
     @Test
