@@ -12,6 +12,9 @@ coverage/
 *.tsbuildinfo
 npm-debug.log*
 
+# --- Python (end-to-end scripts in deploy/compose/e2e) ---
+__pycache__/
+
 # --- Secrets and local env ---
 .env
 .env.*
