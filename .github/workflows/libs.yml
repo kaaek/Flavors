@@ -55,7 +55,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [_template, brand, creator, identity, offer, payment, proof]
+        service: [_template, brand, creator, identity, notification, offer, payment, proof]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -80,7 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [_template, brand, creator, identity, offer, payment, proof]
+        service: [_template, brand, creator, identity, notification, offer, payment, proof]
     steps:
       - uses: actions/checkout@v4
       - run: docker build -f services/${{ matrix.service }}/Dockerfile -t flavors-service-${{ strategy.job-index }}:ci .

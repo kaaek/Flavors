@@ -9,7 +9,7 @@ import com.flavors.campaign.repository.DisputeRepository;
 import com.flavors.contracts.EventEnvelope;
 import com.flavors.contracts.events.v1.PaymentDisputeSettledV1;
 import com.flavors.entity.Notification;
-import com.flavors.repository.NotificationRepository;
+import com.flavors.notification.api.NotificationWritePort;
 import com.flavors.service.AuditLogger;
 import java.time.Clock;
 import java.time.Instant;
@@ -29,17 +29,17 @@ public class DisputeEventHandlers {
     private final CampaignRepository campaigns;
     private final DisputeRepository disputes;
     private final AuditLogger audit;
-    private final NotificationRepository notifications;
+    private final NotificationWritePort notifications;
     private final Clock clock;
 
     @Autowired
     public DisputeEventHandlers(CampaignRepository campaigns, DisputeRepository disputes, AuditLogger audit,
-                                NotificationRepository notifications) {
+                                NotificationWritePort notifications) {
         this(campaigns, disputes, audit, notifications, Clock.systemUTC());
     }
 
     DisputeEventHandlers(CampaignRepository campaigns, DisputeRepository disputes, AuditLogger audit,
-                         NotificationRepository notifications, Clock clock) {
+                         NotificationWritePort notifications, Clock clock) {
         this.campaigns = campaigns;
         this.disputes = disputes;
         this.audit = audit;

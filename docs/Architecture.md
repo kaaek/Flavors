@@ -1636,3 +1636,15 @@ The shared internal key guards both service reads. Campaign uses `FLAVORS_OFFER_
 `FLAVORS_CREATOR_URL` (defaulting to the Compose and Kubernetes service names).
 The creator response exposes the status and aggregate figures. Rejected, declined and cancelled campaigns
 expose engagement only. With zero redemptions, attributed revenue is zero, ROI is `null`, and the page shows a dash.
+
+## 27. Notification service (EEC-103)
+
+`GET /api/notifications` lists the signed-in user's in-app notifications, newest first. It reads the
+shared `notification` table, including rows written by the older campaign and payment flows. Identity
+provides JWT authentication. Backend still applies the shared schema through Flyway.
+
+Campaign and payment use `NotificationWritePort` to keep their existing notification writes in the same
+transactions. The new service consumes the committed `CampaignStatusChangedV1` transition to
+`PROOF_SUBMITTED` and records an inbox item for the brand. RabbitMQ redeliveries are deduplicated in the
+shared `inbox` table. The other transitions retain their existing writers. Payment event cutover is EEC-107,
+and the full campaign notifications experience is EEC-59.
