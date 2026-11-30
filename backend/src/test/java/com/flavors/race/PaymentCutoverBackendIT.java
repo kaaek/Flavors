@@ -5,6 +5,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.flavors.TestcontainersConfiguration;
@@ -15,21 +16,20 @@ import com.flavors.payment.api.EscrowStatus;
 import com.flavors.payment.api.PaymentFacade;
 import com.flavors.payment.api.PaymentMonitoring;
 import com.flavors.payment.config.PaymentConfig;
-import com.flavors.payment.config.PayoutConfig;
 import com.flavors.payment.controller.AdminPayoutController;
 import com.flavors.payment.controller.BrandEscrowController;
 import com.flavors.payment.controller.BrandPaymentController;
 import com.flavors.payment.controller.CreatorEscrowController;
+import com.flavors.payment.controller.CreatorPaymentController;
 import com.flavors.payment.controller.DemoCheckoutController;
 import com.flavors.payment.controller.PaymentCallbackController;
-import com.flavors.payment.mapper.EscrowMapper;
 import com.flavors.payment.messaging.PaymentMessaging;
 import com.flavors.payment.provider.DemoPaymentProvider;
 import com.flavors.payment.provider.PaymentProvider;
-import com.flavors.payment.provider.PayoutProvider;
 import com.flavors.payment.service.EscrowCommandService;
 import com.flavors.payment.service.EscrowPayoutService;
 import com.flavors.payment.service.EscrowRefundService;
+import com.flavors.payment.service.CreatorPaymentReadService;
 import com.flavors.payment.service.EscrowSettlementService;
 import com.flavors.payment.service.PaymentService;
 import com.flavors.payment.service.impl.EscrowPayoutJob;
@@ -90,8 +90,7 @@ class PaymentCutoverBackendIT {
                 PaymentService.class, EscrowPayoutService.class, EscrowRefundService.class,
                 EscrowSettlementService.class, EscrowCommandService.class,
                 PaymentReconciliationJob.class, EscrowPayoutJob.class, EscrowRefundJob.class,
-                PaymentMessaging.class, EscrowMapper.class, PaymentConfig.class, PayoutConfig.class,
-                PaymentProvider.class, DemoPaymentProvider.class, PayoutProvider.class}) {
+                PaymentMessaging.class, PaymentConfig.class, PaymentProvider.class, DemoPaymentProvider.class}) {
             assertThat(context.getBeansOfType(component)).as(component.getSimpleName()).isEmpty();
         }
     }
@@ -134,6 +133,36 @@ class PaymentCutoverBackendIT {
 
     @Test
     void campaignKeepsItsReadsOfPaymentThroughTheFacadeAndTheMonitoringView() {
+        long[] ids = campaignOfNewCreator();
+        long campaign = ids[1];
+        assertThat(payments.escrowStatus(campaign)).isEmpty();
+        jdbc.update("INSERT INTO escrow_payment (campaign_id, amount_cents, provider, status, held_at) "
+                + "VALUES (?, 20003, 'DEMO', 'HELD', now())", campaign);
+        assertThat(payments.escrowStatus(campaign)).contains(EscrowStatus.HELD);
+        assertThat(payments.payoutStatus(campaign)).isEmpty();
+        assertThat(monitoring).isNotNull();
+        assertThat(adminMonitoring).isNotNull();
+    }
+
+    /**
+     * EEC-53: the creator's payment tracking reads campaign data in-process ({@code CreatorPaymentCampaigns}), so it is served
+     * by the monolith whatever the switch says, once, and the gateway and the Ingress route it to campaign. The payment
+     * service does not have it ({@code PaymentCutoverWiringIT}).
+     */
+    @Test
+    void theCreatorPaymentTrackingStaysInTheMonolithEvenWithPaymentExecutionOff() throws Exception {
+        assertThat(context.getBeansOfType(CreatorPaymentController.class)).hasSize(1);
+        assertThat(context.getBeansOfType(CreatorPaymentReadService.class)).hasSize(1);
+        long[] ids = campaignOfNewCreator();
+        jdbc.update("INSERT INTO escrow_payment (campaign_id, amount_cents, provider, status, held_at) "
+                + "VALUES (?, 20003, 'DEMO', 'HELD', now())", ids[1]);
+        mvc.perform(get("/api/creator/payments/" + ids[1]).with(login(ids[0], Role.CREATOR)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.campaignId").value(ids[1]));
+        mvc.perform(get("/api/creator/payments").with(login(ids[0], Role.CREATOR))).andExpect(status().isOk());
+    }
+
+    /** A creator and one of their campaigns, as {@code {creatorId, campaignId}}. */
+    private long[] campaignOfNewCreator() {
         long brand = jdbc.queryForObject("INSERT INTO app_user (email, password_hash, role) VALUES "
                 + "(concat(gen_random_uuid(), '@example.test'), 'x', 'BRAND') RETURNING id", Long.class);
         long creator = jdbc.queryForObject("INSERT INTO app_user (email, password_hash, role) VALUES "
@@ -144,13 +173,7 @@ class PaymentCutoverBackendIT {
         long campaign = jdbc.queryForObject("INSERT INTO campaign (brand_id, creator_id, name, status, "
                 + "price_offered_cents, agreed_price_cents, start_date, last_posting_date) VALUES (?, ?, 'Read', "
                 + "'ACTIVE', 20003, 20003, current_date, current_date) RETURNING id", Long.class, brand, creator);
-        assertThat(payments.escrowStatus(campaign)).isEmpty();
-        jdbc.update("INSERT INTO escrow_payment (campaign_id, amount_cents, provider, status, held_at) "
-                + "VALUES (?, 20003, 'DEMO', 'HELD', now())", campaign);
-        assertThat(payments.escrowStatus(campaign)).contains(EscrowStatus.HELD);
-        assertThat(payments.payoutStatus(campaign)).isEmpty();
-        assertThat(monitoring).isNotNull();
-        assertThat(adminMonitoring).isNotNull();
+        return new long[]{creator, campaign};
     }
 
     private static RequestPostProcessor login(long id, Role role, String... extraAuthorities) {

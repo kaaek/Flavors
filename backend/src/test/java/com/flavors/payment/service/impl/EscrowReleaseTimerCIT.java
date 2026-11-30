@@ -356,8 +356,8 @@ class EscrowReleaseTimerCIT {
                 VALUES (?, ?, 'Timer C', 'ACTIVE', 20000, 20000, current_date - 2, current_date + 2) RETURNING id
                 """, Long.class, brand, creator);
         fixtureIds.add(campaign);
-        long escrow = jdbc.queryForObject("INSERT INTO escrow_payment (campaign_id, amount_cents, provider, status, held_at) "
-                + "VALUES (?, 20000, 'test-only', 'HELD', now()) RETURNING id", Long.class, campaign);
+        long escrow = jdbc.queryForObject("INSERT INTO escrow_payment (campaign_id, creator_id, amount_cents, provider, status, held_at) "
+                + "VALUES (?, ?, 20000, 'test-only', 'HELD', now()) RETURNING id", Long.class, campaign, creator);
         long proof = proofs.submit(campaign, "https://example.com/post");
         return new Fixture(brand, creator, campaign, escrow, proof);
     }

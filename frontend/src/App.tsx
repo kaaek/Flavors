@@ -1,6 +1,7 @@
 import { Route, Routes } from 'react-router-dom'
 import { CreatorReviewPage } from './admin/CreatorReviewPage'
 import { AdminHome } from './admin/AdminHome'
+import { AdminUsersPage } from './admin/AdminUsersPage'
 import { DisputeListPage } from './admin/DisputeListPage'
 import { DisputeReviewPage } from './admin/DisputeReviewPage'
 import { ForgotPasswordPage } from './auth/ForgotPasswordPage'
@@ -37,6 +38,7 @@ import { StorefrontLinkPage } from './creator/StorefrontLinkPage'
 import { RegisterChoicePage } from './pages/RegisterChoicePage'
 import { BrandRegistrationPage } from './registration/BrandRegistrationPage'
 import { CreatorRegistrationPage } from './registration/CreatorRegistrationPage'
+import { CreatorPaymentsPage, CreatorPaymentDetailPage } from './creator/CreatorPaymentsPage'
 
 /** The top bar and frame of one role's area; only that role gets past RequireRole. */
 function RoleArea({ role }: { role: Role }) {
@@ -75,6 +77,8 @@ export function AppRoutes() {
         <Route path="/creator/storefront" element={<StorefrontLinkPage />} />
         <Route path="/creator/social" element={<SocialAccountsPage />} />
         <Route path="/creator/status" element={<CreatorStatusPage />} />
+        <Route path="/creator/payments" element={<CreatorPaymentsPage />} />
+        <Route path="/creator/payments/:id" element={<CreatorPaymentDetailPage />} />
         <Route path="/creator/*" element={<NotFoundPage />} />
       </Route>
 
@@ -93,6 +97,7 @@ export function AppRoutes() {
 
       <Route element={<RoleArea role="ADMIN" />}>
         <Route path="/admin" element={<AdminHome />} />
+        <Route path="/admin/users" element={<AdminUsersPage />} />
         <Route path="/admin/creators" element={<CreatorReviewPage />} />
         <Route path="/admin/disputes" element={<DisputeListPage />} />
         <Route path="/admin/disputes/:id" element={<DisputeReviewPage />} />

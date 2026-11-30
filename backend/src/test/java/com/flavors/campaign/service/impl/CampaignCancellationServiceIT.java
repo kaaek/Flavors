@@ -18,6 +18,9 @@ import com.flavors.exception.CampaignCancellationException;
 import com.flavors.exception.CampaignNotFoundException;
 import com.flavors.exception.IdempotencyConflictException;
 import com.flavors.exception.ValidationFailedException;
+import com.flavors.payment.api.EscrowStatus;
+import com.flavors.payment.dto.EscrowResponse;
+import com.flavors.payment.service.CreatorPaymentReadService;
 import com.flavors.platform.messaging.testing.InProcessBus;
 import com.flavors.platform.outbox.OutboxWriter;
 import java.time.Instant;
@@ -52,6 +55,7 @@ class CampaignCancellationServiceIT {
     @Autowired TransactionTemplate tx;
     @Autowired OutboxWriter outbox;
     @Autowired InProcessBus bus;
+    @Autowired CreatorPaymentReadService creatorPayments;
 
     @BeforeEach
     void settle() {
@@ -155,6 +159,12 @@ class CampaignCancellationServiceIT {
         assertThat(pendingPayment.paymentStatus()).isEqualTo(AdminPaymentMonitoringService.Status.REFUND_PENDING);
         assertThat(pendingPayment.moneyOutcome()).isNull();
         assertThat(pendingPayment.escrow().refunds().authorizedCount()).isZero();
+        var pending = creatorPayments.get(f.creator(), f.campaign());
+        assertThat(pending.cancellationRefundRequested()).isTrue();
+        assertThat(pending.escrow().status()).isEqualTo(EscrowStatus.HELD);
+        assertThat(pending.escrow().refundedCents()).isZero();
+        assertThat(pending.escrow().refundStatus()).isNull();
+        assertThat(pending.escrow().moneyOutcome()).isNull();
 
         assertRefundAndReplay(f, "CANCELLED_BEFORE_WORK");
         var confirmedPayment = monitoring.get(f.campaign(), 0, 20).payment();
@@ -510,8 +520,9 @@ class CampaignCancellationServiceIT {
                 status.name(), accepted, accepted);
         long escrowId = 0;
         if (escrow) {
-            escrowId = jdbc.queryForObject("INSERT INTO escrow_payment (campaign_id, amount_cents, provider, status, "
-                    + "held_at) VALUES (?, 65000, 'DEMO', 'HELD', now()) RETURNING id", Long.class, campaign);
+            escrowId = jdbc.queryForObject("INSERT INTO escrow_payment (campaign_id, creator_id, amount_cents, "
+                    + "provider, status, held_at) VALUES (?, ?, 65000, 'DEMO', 'HELD', now()) RETURNING id",
+                    Long.class, campaign, creator);
             long charge = jdbc.queryForObject("""
                     INSERT INTO payment_transaction (escrow_id, type, status, amount_cents, provider_ref,
                                                      activation_outcome)
@@ -559,6 +570,11 @@ class CampaignCancellationServiceIT {
     private void assertRefund(Fixture f, String reason) {
         assertThat(status(f)).isEqualTo("CANCELLED");
         assertThat(moneyOutcome(f)).isEqualTo("REFUNDED");
+        var creatorEscrow = creatorPayments.get(f.creator(), f.campaign()).escrow();
+        assertThat(creatorEscrow.status()).isEqualTo(EscrowStatus.REFUNDED);
+        assertThat(creatorEscrow.moneyOutcome()).isEqualTo(EscrowResponse.MoneyOutcome.REFUNDED);
+        assertThat(creatorEscrow.refundedCents()).isEqualTo(65_000);
+        assertThat(creatorEscrow.creatorNetCents()).isNull();
         assertThat(jdbc.queryForMap("SELECT status, refunded_cents FROM escrow_payment WHERE id = ?", f.escrow()))
                 .containsEntry("status", "REFUNDED").containsEntry("refunded_cents", 65_000L);
         assertThat(jdbc.queryForList("SELECT status, amount_cents FROM payment_transaction WHERE escrow_id = ? "

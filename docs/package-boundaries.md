@@ -87,6 +87,19 @@ Two things moved between classes to make this line, with no change in behaviour:
 endpoint (`GET /api/creator/campaigns/{id}/escrow`) moved from `CreatorCampaignController` to
 `payment.controller.CreatorEscrowController`. The URL is the same.
 
+**EEC-53 creator payment tracking.** `payment.controller.CreatorPaymentController` owns
+`GET /api/creator/payments` and `GET /api/creator/payments/{campaignId}`. `CreatorPaymentReadService` scopes
+escrow and operation snapshots to `escrow_payment.creator_id` from the authenticated principal. The campaign-owned
+`campaign.api.CreatorPaymentCampaigns` supplies bounded, creator-scoped campaign metadata, including non-draft
+campaigns that have yet to create escrow. Page membership is ordered by descending campaign ID. Payment reads
+operations for the page in one query against payment entities. The campaign boundary supplies refund requests and
+dispute decisions as campaign facts, and reads the brand display name from the shared `brand` table. The admin and
+creator campaign queries share the same joins for disputes and the latest cancellation. Payment supplies operation
+status, authorized and confirmed cents, and the final money outcome. The monolith wraps the reads in a repeatable-read
+snapshot. The staged payment service
+continues to serve private escrow detail reads. Public list cutover needs an equivalent campaign metadata boundary
+or populated `campaign_ref`.
+
 ## 2. The published interfaces
 
 Other packages use only the `api` sub-package of a package: the facade interface, plus the plain records and enums it
@@ -164,9 +177,10 @@ outbox, the inbox and the retry and dead-letter topology are `libs/platform` (`m
 | `proof.submission-submitted` | proof → campaign | the creator's final submit commits (S2) | `CampaignEventHandlers.onProofSubmitted` |
 | `campaign.proof-submission-accepted` / `-refused` | campaign → proof | campaign decided under its lock (S2) | refusal: `DeliveryProofService.compensateRefusedSubmission` |
 | `payment.cmd.authorize-release` | campaign → payment | approval, or Timer C (S3); the release becomes irrevocable on the campaign row | `EscrowCommandService.authorizeRelease` (creates the release operation) |
-| `payment.cmd.freeze-escrow` | campaign → payment | rejection (S5); no dispute exists yet (EEC-54), so `disputeId` is null | `EscrowCommandService.freezeEscrow` |
+| `payment.cmd.freeze-escrow` | campaign → payment | rejection or cancellation opens a dispute (S5) | `EscrowCommandService.freezeEscrow` |
 | `payment.cmd.close-payment-window` | campaign → payment | Timer B (S1b) | `EscrowCommandService.closePaymentWindow` |
-| `payment.cmd.refund-escrow`, `payment.cmd.settle-dispute` | campaign → payment | **contract only** for EEC-54, 55, 57: nothing sends them yet | payment answers with `payment.command-rejected` (`REFUND_NOT_IMPLEMENTED`, `SETTLEMENT_NOT_IMPLEMENTED`) |
+| `payment.cmd.refund-escrow` | campaign → payment | a cancellation or removal orders a full refund (S6/S7) | `EscrowRefundService.refundEscrow` |
+| `payment.cmd.settle-dispute` | campaign → payment | admin decides the creator's allocation (S8) | `EscrowSettlementService.settleDispute` |
 | `campaign.activated` | campaign → payment | activation committed (S1) | `PaymentService.repairActivatedCharge` (repairs a hold that did not commit) |
 | `payment.escrow-held`, `payment.charge-failed`, `payment.charge-received-not-held`, `payment.release-authorized`, `payment.escrow-frozen`, `payment.escrow-released` | payment → everyone | the matching change commits | notification, EEC-53/58 views (none consumes them yet) |
 | `payment.payout-confirmed` | payment → campaign | the provider confirmed the payout (S4) | `CampaignEventHandlers.onPayoutConfirmed` (PROOF_SUBMITTED to COMPLETED, once) |
@@ -239,10 +253,10 @@ P3. `RestProofFacade` is the only class that talks to the proof service.
 
 | Story | Package | Notes |
 |---|---|---|
-| EEC-53 track payments | `payment` | read side on `PaymentService` / a new controller; `PaymentFacade.payoutStatus` is there for the campaign side |
+| EEC-53 track payments | `payment` | creator payment controller and participant escrow projection with campaign context from `CreatorPaymentCampaigns` |
 | EEC-58 monitor payments | `campaign` + `payment.api.PaymentMonitoring` | campaign composes the admin view from batched domain reads, and payment serves payment facts and history |
 | EEC-100 Whish replacement (the demo gateway is already in `payment/provider`) | `payment/provider` | implement `PaymentProvider`; select it in `payment/config/PaymentConfig` or by a `flavors.whish.mode` condition |
-| EEC-54 disputes | `campaign` | the dispute and its decision live in campaign; the money effect is the `SettleDispute` command (record in `libs/contracts`, section 3.2 of the design), executed by `EscrowCommandService`, which today answers it with `payment.command-rejected`. A rejection already freezes the escrow with `FreezeEscrow`, whose `disputeId` is null until disputes exist |
+| EEC-54 disputes | `campaign` + `payment` | campaign owns the dispute and decision. Payment handles `FreezeEscrow` and `SettleDispute` |
 | EEC-55 cancellation | `campaign` | the cancel decision in campaign, under its lock, then the `RefundEscrow` command (contract record exists, design S6); campaign must also refuse the transition from an authorized release (`Campaign.isReleaseAuthorized`) |
 | EEC-57 removal | `campaign` | same: decision in campaign, the `RefundEscrow` command |
 | EEC-96 review eligibility | `campaign` | `CampaignReviewService`; reads campaign status and, when needed, `PaymentFacade.escrowStatus` |

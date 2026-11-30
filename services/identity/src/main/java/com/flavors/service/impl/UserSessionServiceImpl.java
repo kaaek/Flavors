@@ -9,6 +9,8 @@ import java.time.Clock;
 import java.time.Instant;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class UserSessionServiceImpl implements UserSessionService {
@@ -31,9 +33,14 @@ public class UserSessionServiceImpl implements UserSessionService {
     public void revokeAll(long userId, String reason) {
         Instant now = clock.instant();
         refreshTokens.revokeAll(userId);
-        // Identity's own filter must refuse the old access tokens right away, without waiting for the broker.
-        denyList.revokeSessions(userId, now);
         outbox.write(UserSessionsRevokedV1.TYPE, UserSessionsRevokedV1.VERSION, "user", String.valueOf(userId),
                 null, new UserSessionsRevokedV1(userId, now, reason));
+        // Identity refuses old access tokens once the change is durable, without waiting for the broker.
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                denyList.revokeSessions(userId, now);
+            }
+        });
     }
 }

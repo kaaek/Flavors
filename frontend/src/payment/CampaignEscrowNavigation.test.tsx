@@ -52,6 +52,15 @@ const escrow = (id: number): Escrow => ({
   simulated: null,
   payoutAvailable: false,
   payoutNeedsReview: false,
+  creatorGrossCents: null,
+  refundedCents: 0,
+  moneyOutcome: null,
+  chargeStatus: 'SUCCEEDED',
+  refundStatus: null,
+  refundAmountCents: null,
+  refundRetrying: false,
+  settlementStatus: null,
+  collectionSimulated: false,
 })
 beforeEach(() => {
   api.mockReset()

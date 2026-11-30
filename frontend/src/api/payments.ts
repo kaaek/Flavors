@@ -19,14 +19,49 @@ export interface Escrow {
   feeCents: number | null
   creatorNetCents: number | null
   payoutStatus: PayoutStatus | null
-  authorizationSource: 'APPROVAL' | 'TIMER_C' | null
+  authorizationSource: 'APPROVAL' | 'TIMER_C' | 'DISPUTE_DECISION' | null
   authorizedAt: string | null
   submittedAt: string | null
   confirmedAt: string | null
   simulated: boolean | null
   payoutAvailable: boolean
   payoutNeedsReview: boolean
+  creatorGrossCents: number | null
+  /** Confirmed refund only, including one confirmed leg of a pending split. */
+  refundedCents: number
+  moneyOutcome: 'RELEASED' | 'REFUNDED' | 'SPLIT' | null
+  chargeStatus: 'PENDING' | 'SUCCEEDED' | 'FAILED' | null
+  refundStatus: 'AUTHORIZED' | 'CONFIRMED' | null
+  refundAmountCents: number | null
+  refundRetrying: boolean
+  settlementStatus: 'PENDING' | 'SETTLED' | null
+  collectionSimulated: boolean
 }
+
+export interface CreatorPayment {
+  campaignId: number
+  name: string
+  brandName: string
+  campaignStatus: CampaignStatus
+  agreedPriceCents: number | null
+  cancellationRefundRequested: boolean
+  disputeDecided: boolean
+  escrow: Escrow | null
+}
+
+export interface CreatorPaymentPage {
+  content: CreatorPayment[]
+  page: number
+  size: number
+  totalElements: number
+  totalPages: number
+}
+
+export const listCreatorPayments = (page: number) =>
+  apiFetch<CreatorPaymentPage>(`/api/creator/payments?page=${page}`)
+
+export const getCreatorPayment = (campaignId: number) =>
+  apiFetch<CreatorPayment>(`/api/creator/payments/${campaignId}`)
 
 export const getEscrow = (viewer: 'brand' | 'creator', campaignId: number) =>
   apiFetch<Escrow>(`/api/${viewer}/campaigns/${campaignId}/escrow`)

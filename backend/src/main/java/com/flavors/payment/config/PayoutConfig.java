@@ -10,7 +10,6 @@ import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
 
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnPaymentExecution
 public class PayoutConfig {
 
     @Bean

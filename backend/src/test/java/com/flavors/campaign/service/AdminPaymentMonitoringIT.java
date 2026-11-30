@@ -200,8 +200,9 @@ class AdminPaymentMonitoringIT {
 
     private long escrow(long campaign) {
         return jdbc.queryForObject("""
-                insert into escrow_payment (campaign_id, amount_cents, provider) values (?, 21500, 'DEMO') returning id
-                """, Long.class, campaign);
+                insert into escrow_payment (campaign_id, creator_id, amount_cents, provider)
+                values (?, ?, 21500, 'DEMO') returning id
+                """, Long.class, campaign, creator);
     }
 
     private long charge(long escrow, String status) {

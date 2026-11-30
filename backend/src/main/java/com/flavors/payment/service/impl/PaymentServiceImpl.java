@@ -38,12 +38,12 @@ import com.flavors.payment.provider.PaymentProvider;
 import com.flavors.payment.service.PaymentService;
 import com.flavors.payment.provider.PayoutProvider;
 import com.flavors.payment.mapper.EscrowMapper;
-import com.flavors.payment.repository.EscrowReleaseOperationRepository;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Isolation;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -91,7 +91,6 @@ public class PaymentServiceImpl implements PaymentService {
     private final TransactionOperations tx;
     private final String appBaseUrl;
     private final Clock clock;
-    private final EscrowReleaseOperationRepository releases;
     private final EscrowMapper escrowMapper;
     private final PayoutProvider payouts;
     private final OutboxWriter outbox;
@@ -101,17 +100,17 @@ public class PaymentServiceImpl implements PaymentService {
                               PaymentTransactionRepository transactions, NotificationRepository notifications,
                               AuditLogger auditLogger, IdempotencyService idempotency, PaymentProvider provider,
                               TransactionOperations tx, @Value("${flavors.app.base-url}") String appBaseUrl,
-                              EscrowReleaseOperationRepository releases, EscrowMapper escrowMapper, PayoutProvider payouts,
+                              EscrowMapper escrowMapper, PayoutProvider payouts,
                               OutboxWriter outbox) {
         this(campaigns, escrows, transactions, notifications, auditLogger, idempotency, provider, tx, appBaseUrl,
-                Clock.systemUTC(), releases, escrowMapper, payouts, outbox);
+                Clock.systemUTC(), escrowMapper, payouts, outbox);
     }
 
     PaymentServiceImpl(CampaignFacade campaigns, EscrowPaymentRepository escrows,
                        PaymentTransactionRepository transactions, NotificationRepository notifications,
                        AuditLogger auditLogger, IdempotencyService idempotency, PaymentProvider provider,
                        TransactionOperations tx, String appBaseUrl, Clock clock,
-                       EscrowReleaseOperationRepository releases, EscrowMapper escrowMapper, PayoutProvider payouts,
+                       EscrowMapper escrowMapper, PayoutProvider payouts,
                        OutboxWriter outbox) {
         this.outbox = outbox;
         this.campaigns = campaigns;
@@ -124,7 +123,6 @@ public class PaymentServiceImpl implements PaymentService {
         this.tx = tx;
         this.appBaseUrl = stripTrailingSlash(appBaseUrl);
         this.clock = clock;
-        this.releases = releases;
         this.escrowMapper = escrowMapper;
         this.payouts = payouts;
     }
@@ -248,7 +246,7 @@ public class PaymentServiceImpl implements PaymentService {
 
         EscrowPayment escrow = escrows.findByCampaignIdForUpdate(campaignId).orElse(null);
         if (escrow == null) {
-            escrow = escrows.save(new EscrowPayment(campaignId,
+            escrow = escrows.save(new EscrowPayment(campaignId, Objects.requireNonNull(campaign.creatorId()),
                     Objects.requireNonNull(campaign.agreedPriceCents()), provider.name(), now));
         } else if (DemoPaymentProvider.NAME.equals(escrow.getProvider()) != (provider instanceof DemoPaymentProvider)) {
             throw new CampaignResponseStateException("This payment was started with a different provider.");
@@ -476,21 +474,18 @@ public class PaymentServiceImpl implements PaymentService {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public EscrowResponse getEscrowForBrand(long brandId, long campaignId) {
         campaigns.requireOwnedByBrand(brandId, campaignId);
-        return escrowOf(campaignId);
+        return escrows.readByCampaignId(campaignId)
+                .map(snapshot -> escrowMapper.toResponse(snapshot, payouts.available(), payouts.simulated()))
+                .orElseThrow(() -> new PaymentNotFoundException("No payment has been started for this campaign."));
     }
 
     @Override
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public EscrowResponse getEscrowForCreator(long creatorId, long campaignId) {
         campaigns.requireReceivedByCreator(creatorId, campaignId);
-        return escrowOf(campaignId);
-    }
-
-    private EscrowResponse escrowOf(long campaignId) {
-        EscrowPayment escrow = escrows.findByCampaignId(campaignId)
+        return escrows.readForCreator(creatorId, List.of(campaignId)).stream().findFirst()
+                .map(snapshot -> escrowMapper.toResponse(snapshot, payouts.available(), payouts.simulated()))
                 .orElseThrow(() -> new PaymentNotFoundException("No payment has been started for this campaign."));
-        return escrowMapper.toResponse(escrow, releases.findByEscrowId(escrow.getId()).orElse(null),
-                payouts.available(), payouts.simulated());
     }
 
     private void notify(Long userId, CampaignPaymentState campaign, String type, String message) {

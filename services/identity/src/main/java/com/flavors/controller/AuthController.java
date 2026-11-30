@@ -86,7 +86,9 @@ public class AuthController {
         var user = rotation.user();
         // An admin keeps the second factor across refreshes only if this login passed it.
         boolean mfa = rotation.mfa() && user.getRole() == Role.ADMIN;
-        cookies.startSession(response, accessTokens.issue(user.getId(), user.getEmail(), user.getRole().name(), mfa),
+        // A suspension after rotation must still deny the new access token.
+        cookies.startSession(response, accessTokens.issue(user.getId(), user.getEmail(), user.getRole().name(), mfa,
+                        rotation.authenticatedAt()),
                 rotation.next());
         return mapper.toResponse(user.getId(), user.getEmail(), user.getRole());
     }

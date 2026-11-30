@@ -658,11 +658,37 @@ provider; its setup is in [README.md](README.md#whish-money-payments-eec-44).
 | `POST /api/brand/campaigns/{id}/payment` (BRAND, `Idempotency-Key` header required) | Starts the payment. Answers 200 with `checkoutUrl` (where the payer goes) |
 | `GET /api/brand/campaigns/{id}/escrow` (BRAND) | The escrow status: `PENDING`, `HELD`, `RELEASED`, `FROZEN` or `REFUNDED` (FR-F7.7) |
 | `GET /api/creator/campaigns/{id}/escrow` (CREATOR) | The same, for the creator |
+| `GET /api/creator/payments?page=0&size=20` (CREATOR) | One payment-tracking row per received campaign, with `content`, `page`, `size`, `totalElements` and `totalPages` |
+| `GET /api/creator/payments/{campaignId}` (CREATOR) | A single payment-tracking row, including campaign context before escrow exists |
 | `GET /api/public/payments/callback?externalId=…` | The provider's callback. It only asks for the status (see below) |
 | `GET /api/public/payments/return?externalId=…` | The payer's return. Checks the status, then `302` to `/brand/campaigns/{id}?payment=held\|received\|failed\|pending` (`received` is a payment confirmed after the window: not held) |
 
 Non-party and unknown ids answer 404 (NF-1). A campaign that can't be paid now (not `AWAITING_PAYMENT`, window passed) answers
 409. The provider being unreachable answers 502, and nothing has changed. Payments switched off answer 503.
+
+### Creator payment tracking (EEC-53)
+
+Payment owns both creator tracking reads. The authenticated creator determines campaign visibility and the
+`escrow_payment.creator_id` filter. V18 backfills the escrow owner from the agreed campaign, and new escrows
+store it at creation. The existing creator escrow route checks both campaign visibility and escrow ownership.
+Anonymous requests return 401, brand and admin requests return 403, and out-of-scope details return 404.
+
+The list covers the creator's non-draft campaigns, newest campaign ID first. `page` is zero based and `size`
+is limited to 1–100. Payment asks the campaign read boundary for the current page of names, brand display
+names, agreed prices, campaign states, cancellation refund decisions and dispute decisions. It loads escrow
+and operation snapshots for that page in a single payment query. Campaigns without escrow carry `escrow: null`.
+`AWAITING_PAYMENT` displays **Awaiting payment**, while other campaigns without payment activity display
+**No payment**. A checkout already started has a pending or failed charge state. A confirmed late charge that
+never entered escrow displays **Payment received outside escrow**.
+
+Amounts are USD integer cents. Escrow carries the original amount and finalized totals. The release operation
+supplies the authorized creator gross, fee and net while the payout is in progress. An authorized refund amount
+and operation state are separate from `refundedCents`, which records confirmed movement. A dispute can have one
+confirmed leg while the settlement remains pending. The finalized split reconciles as
+`amountCents = refundedCents + creatorNetCents + feeCents`. The fee applies to the creator's gross allocation.
+Payout review, refund retry and simulation flags are safe summaries for the creator. Cancellation and removal
+refunds display as pending while the escrow is held. EEC-57 confirms supported demo refunds through a persisted
+refund transaction and the resulting escrow state.
 
 - **Provider port** (`PaymentProvider`, `payment/provider/`): `name()` (stored in `escrow_payment.provider`, `WHISH`),
   `startHostedPayment(...)` (returns the hosted checkout URL) and `queryStatus(...)` (`PAID`, `PENDING` or `FAILED`).
@@ -1265,7 +1291,8 @@ audit rows (`AuditLogger`), uses `IdempotencyService` and the outbox from `libs/
 | `GET /api/me` | who is logged in, from the token's claims (no database read) |
 | `POST /api/public/auth/password-reset/{request, confirm}` | one-use tokens; a reset ends every login of the user |
 | `GET /.well-known/jwks.json` | the public keys every service validates tokens with |
-| `/api/admin/users/**` | routed to identity for EEC-56 (suspend); no endpoint exists there yet |
+| `GET /api/admin/users?q=&role=&status=&page=&size=` | an MFA-verified admin lists every account with its role and status (FR-F21.1), sorted by email; `q` matches part of the email, any case |
+| `POST /api/admin/users/{id}/suspend` | an MFA-verified admin suspends an active creator or brand after entering a reason |
 | `POST /internal/users`, `POST /internal/users/{id}/activate`, `DELETE /internal/users/{id}/pending` | registration (below). **Not routed by the gateway**; they need the `X-Flavors-Internal-Key` header |
 
 **Token flow.**
@@ -1311,6 +1338,11 @@ browser                      gateway                identity                    
   They call `POST /internal/users` (status `PENDING_PROFILE`), write the profile in one local transaction,
   call `activate` only after that transaction has committed, and call `DELETE .../pending` if anything fails before. A sweeper in identity deletes
   pending users nobody finished. A `PENDING_PROFILE` user cannot log in.
+- **Suspension (EEC-56):** the admin console links to Manage users, which lists the accounts. A suspension stores the actor and reason
+  in `audit_log` and queues `UserStatusChangedV1` and `UserSessionsRevokedV1` in the same transaction.
+  Repeating a suspension returns 409. Admin accounts and incomplete registrations cannot be suspended.
+  An affected user sees the existing suspension message at sign-in. `UserStatusChangedV1` carries the account's
+  email (added as an optional field), so the notification service (EEC-103) can tell the user without calling identity.
 
 **The monolith** is now a JWT resource server: `SecurityConfig` builds the platform's rules (`libs/platform`)
 with a `CurrentUser` rebuilt from the claims. Spring Session JDBC, mail, login, logout, reset and MFA code were
@@ -1396,6 +1428,9 @@ sources of the monolith (one tree, no second copy), uses the monolith's PostgreS
 through campaign's internal HTTP contract. The monolith in the compose and Kubernetes stacks runs with
 `FLAVORS_PAYMENT_EXECUTION_ENABLED=false`, registers none of those beans, and keeps campaign's decisions, timers, commands and
 its read of the escrow (`PaymentFacade`). The gateway and the Ingress route the unchanged public payment URLs to the service.
+The creator's payment tracking (EEC-53, `/api/creator/payments`) reads campaign data in-process and stays in the monolith: the
+gateway and the Ingress route it to campaign, and moving it to the payment service needs the bounded campaign metadata contract
+or a `campaign_ref` replica (including campaigns awaiting their first payment), which belongs to P3.
 [Payment service, configuration and tests](Microservices-Payment.md); [the cutover runbook](EEC-95-payment-cutover-runbook.md)
 
 ## Creator service (EEC-101)
@@ -1472,10 +1507,10 @@ recorded as `CAMPAIGN_CANCELLATION_REQUESTED_AFTER_WORK_STARTED` and answered 40
 `CancellationDisputeHookIT` covers both answers. The read `GET .../cancellation` says "cancelling opens a dispute" with
 `canCancel = true` for such a campaign.
 
-**What is not covered here.** (The dispute route is built: section 24.) Payment's execution of the refund (the handler of EEC-57 must accept the two cancellation reasons
-as well as `REMOVED_BY_ADMIN`, and the escrow turns `REFUNDED` there); a charge that arrives after a cancellation is recorded
-as received and not held, as after Timer B, and its return is the refund capability that does not exist yet (design Q2). The
-frontend shows the Cancel action, the one extension and the stage messages on the brand's and the creator's campaign page.
+EEC-57 executes `CANCELLED_BEFORE_WORK`, `NO_PROOF_BY_DEADLINE`, and `REMOVED_BY_ADMIN` refunds for demo payments.
+The handler records the refund transaction, moves escrow to `REFUNDED`, and sends confirmation to campaign. Late charges
+outside escrow follow the Timer B return flow and its provider limits (design Q2). The frontend shows the Cancel action,
+the one extension and the stage messages on the brand's and the creator's campaign page.
 
 ## 24. Resolve a campaign dispute (UC-F8.1, EEC-54) — built
 
@@ -1525,8 +1560,7 @@ work started                                                                    
   command with `payment.command-rejected(DIFFERENT_SETTLEMENT_EXISTS)`. Cancel and removal of a `DISPUTED` campaign are refused
   (409), and approval, Timer C and corrections cannot happen: the campaign is no longer waiting for a review.
 - *Release is irrevocable.* After an approval or Timer C no dispute can open (design Q5): the rejection and the cancel are 409s.
-- *Admin removal (EEC-57)* must stay refused for a `DISPUTED` campaign (design Q3); this branch has no removal code, and pull
-  request 60's `removable` switch already answers false for `DISPUTED`.
+- *Admin removal (EEC-57)* returns 409 for a `DISPUTED` campaign (design Q3).
 
 **Messages.** `campaign.dispute-opened` and `campaign.dispute-decided` of the design are not published: nobody consumes them and
 the two sides are notified directly (`DISPUTE_OPENED`, `DISPUTE_EVIDENCE_ADDED`, `DISPUTE_DECIDED`, `DISPUTE_SETTLED`). Payment
@@ -1561,5 +1595,5 @@ creator payouts and refunds are shown separately from the original escrow and th
 Both pages use zero-based indices, cap size at 100, and return `content`, `page`, `size`, `totalElements` and `totalPages`.
 The browser refreshes the selected list page, filter and open history page every 30 seconds. See
 [package boundaries](package-boundaries.md#paymentapipaymentmonitoring-eec-58) for the composition and filtering design.
-On the merged EEC-55 flow a cancellation can request a refund before payment has an operation to display. Until the
-cancellation refund handler lands, this remains visible as a request with no recorded operation.
+A cancellation can request a refund before payment executes its command. EEC-58 displays that request as pending and
+shows the confirmed refund and transaction history after the EEC-57 handler commits.

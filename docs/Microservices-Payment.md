@@ -17,12 +17,13 @@ cutover checklist and the result of the stack run.
 | Component | `payment` service | `backend` (monolith) in the compose and Kubernetes stacks |
 |---|---|---|
 | Public URLs: pay (`/api/brand/campaigns/{id}/payment`), escrow reads (`/api/{brand,creator,admin}/campaigns/{id}/escrow`), provider callback, return and demo checkout (`/api/public/payments/**`), payout review (`/api/admin/payouts/**`) | serves them (the gateway and the Ingress route here) | none: 404 |
-| Provider adapters (Whish, demo, mock, disabled) and the payout provider | yes | none |
+| Provider adapters (Whish, demo, mock, disabled) and the payout provider | yes | none (only the `PayoutProvider` object that the read side asks whether payouts are available, see the creator payment tracking below) |
 | Jobs: payout, dispute refund, reconciliation | yes | none |
 | Queue consumers `payment.commands`, `payment.events-in` | yes (one consumer per queue) | none |
 | Outbox relay | yes, for what payment writes | yes, for campaign's own commands and events (the table is shared until P3; one Postgres advisory lock lets one relay publish at a time, oldest row first) |
 | Campaign lifecycle, Timer B (`PaymentDeadlineExpirationJob`), Timer C, its commands and the consumers of payment's events | no | yes |
 | `PaymentFacade` and `PaymentMonitoring` (campaign's reads of the escrow, shared tables) | not used | yes, as before |
+| Creator payment tracking (EEC-53, `/api/creator/payments`, `CreatorPaymentController` and `CreatorPaymentReadService`) | **no**: it reads campaign data in-process (`CreatorPaymentCampaigns`), which the service cannot do yet | yes, whatever the switch says; the gateway and the Ingress route it to campaign. It needs `EscrowMapper` and the `PayoutProvider` of `PayoutConfig`, which therefore stay in the monolith (they execute nothing) |
 
 The switch is `FLAVORS_PAYMENT_EXECUTION_ENABLED` (`flavors.payment.execution.enabled`). The service has it `true`, the
 monolith in the stacks `false`. Unset it is `true`, so a single-process monolith (Railway, `./mvnw spring-boot:run`, the

@@ -81,6 +81,13 @@ class PaymentCutoverWiringIT {
     }
 
     @Test
+    void theCreatorPaymentTrackingIsNotHereBecauseItReadsCampaignDataInProcess() {
+        // EEC-53: served by the monolith (gateway and Ingress route /api/creator/payments to campaign) until P3.
+        assertThat(context.getBeansOfType(com.flavors.payment.controller.CreatorPaymentController.class)).isEmpty();
+        assertThat(context.getBeansOfType(com.flavors.payment.service.CreatorPaymentReadService.class)).isEmpty();
+    }
+
+    @Test
     void thePaymentConsumersHandleExactlyTheCommandsAndEventsPaymentHears() {
         EventConsumer commands = consumers.stream().filter(c -> c.queue().equals(PaymentMessaging.COMMANDS_QUEUE))
                 .findFirst().orElseThrow();

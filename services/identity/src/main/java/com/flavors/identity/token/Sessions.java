@@ -21,7 +21,7 @@ public class Sessions {
     /** @param mfa true only after an admin passed the second factor */
     @Transactional
     public void begin(HttpServletResponse response, long userId, String email, String role, boolean mfa) {
-        cookies.startSession(response, accessTokens.issue(userId, email, role, mfa),
-                refreshTokens.start(userId, mfa));
+        var refresh = refreshTokens.start(userId, mfa);
+        cookies.startSession(response, accessTokens.issue(userId, email, role, mfa), refresh);
     }
 }

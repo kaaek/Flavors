@@ -26,6 +26,7 @@ class PaymentsProofDisputesSchemaIT {
     JdbcTemplate jdbc;
 
     long brand;
+    long creator;
     long admin;
     long campaign;
 
@@ -34,7 +35,7 @@ class PaymentsProofDisputesSchemaIT {
         brand = insertUser("BRAND");
         jdbc.update("INSERT INTO brand (user_id, business_name, contact_person, phone) VALUES (?, 'Cafe', 'Karim', '+961')",
                 brand);
-        long creator = insertUser("CREATOR");
+        creator = insertUser("CREATOR");
         jdbc.update("""
                 INSERT INTO creator_profile (user_id, display_name, food_category, location, price_min_cents, price_max_cents)
                 VALUES (?, 'Lara', 'Desserts', 'Beirut', 0, 0)
@@ -62,12 +63,12 @@ class PaymentsProofDisputesSchemaIT {
     @Test
     void sameProviderPaymentIsRecordedOnce() {
         String providerPaymentId = unique();
-        String insert = "INSERT INTO escrow_payment (campaign_id, amount_cents, provider, provider_payment_id) VALUES (?, 50000, 'test', ?)";
-        jdbc.update(insert, campaign, providerPaymentId);
+        String insert = "INSERT INTO escrow_payment (campaign_id, creator_id, amount_cents, provider, provider_payment_id) VALUES (?, ?, 50000, 'test', ?)";
+        jdbc.update(insert, campaign, creator, providerPaymentId);
 
         long otherCampaign = jdbc.queryForObject(
                 "INSERT INTO campaign (brand_id, name) VALUES (?, 'Other') RETURNING id", Long.class, brand);
-        assertThatThrownBy(() -> jdbc.update(insert, otherCampaign, providerPaymentId))
+        assertThatThrownBy(() -> jdbc.update(insert, otherCampaign, creator, providerPaymentId))
                 .isInstanceOf(DuplicateKeyException.class);
     }
 
@@ -125,10 +126,10 @@ class PaymentsProofDisputesSchemaIT {
 
     private long insertEscrow(long feeCents, long creatorNetCents, long refundedCents) {
         return jdbc.queryForObject("""
-                INSERT INTO escrow_payment (campaign_id, amount_cents, fee_cents, creator_net_cents, refunded_cents, provider)
-                VALUES (?, 50000, ?, ?, ?, 'test')
+                INSERT INTO escrow_payment (campaign_id, creator_id, amount_cents, fee_cents, creator_net_cents, refunded_cents, provider)
+                VALUES (?, ?, 50000, ?, ?, ?, 'test')
                 RETURNING id
-                """, Long.class, campaign, feeCents, creatorNetCents, refundedCents);
+                """, Long.class, campaign, creator, feeCents, creatorNetCents, refundedCents);
     }
 
     private long insertSubmission(int round, String status) {

@@ -17,7 +17,9 @@ read of the escrow (`PaymentFacade`, `PaymentMonitoring`). One process owns each
 | `backend` anywhere else (Railway, `./mvnw spring-boot:run`, every backend test but one) | unset = `true` | the single-process monolith, which is also the rollback |
 
 With it `false` the monolith registers none of the beans that execute money (routes, command handlers, provider adapters,
-payout/refund/reconciliation jobs, queue listeners; the annotation is `@ConditionalOnPaymentExecution`). The shared source
+payout/refund/reconciliation jobs, queue listeners; the annotation is `@ConditionalOnPaymentExecution`). What stays is what campaign reads: `PaymentFacade`, `PaymentMonitoring` and the creator payment tracking of EEC-53
+(`/api/creator/payments`, which reads campaign data in-process, so the gateway and the Ingress route it to campaign and
+the payment service does not serve it), with the `EscrowMapper` and the `PayoutProvider` (`PayoutConfig`) it needs. The shared source
 stays where it is (`backend/src/main/java/com/flavors/payment`, compiled into both artifacts as before): the monolith's saga
 and race suite runs campaign and payment in one JVM through it. Deleting those sources from the monolith waits for the
 split databases (P3).

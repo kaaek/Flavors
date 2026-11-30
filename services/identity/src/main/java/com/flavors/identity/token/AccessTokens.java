@@ -36,11 +36,14 @@ public class AccessTokens {
 
     /** @param mfa true only for an admin who passed the second factor; it becomes {@code ROLE_ADMIN_MFA} */
     public IssuedToken issue(long userId, String email, String role, boolean mfa) {
-        Instant now = clock.instant();
-        Instant expires = now.plus(properties.jwt().accessTtl());
+        return issue(userId, email, role, mfa, clock.instant());
+    }
+
+    public IssuedToken issue(long userId, String email, String role, boolean mfa, Instant authenticatedAt) {
+        Instant expires = authenticatedAt.plus(properties.jwt().accessTtl());
         JwtClaimsSet.Builder claims = JwtClaimsSet.builder()
                 .subject(String.valueOf(userId))
-                .issuedAt(now)
+                .issuedAt(authenticatedAt)
                 .expiresAt(expires)
                 .id(UUID.randomUUID().toString())
                 .claim(CurrentUser.CLAIM_ROLE, role)

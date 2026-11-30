@@ -17,7 +17,10 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
  *   <li>{@code services/payment} runs with it on (its {@code application.yml});</li>
  *   <li>{@code backend} in the compose and Kubernetes stacks runs with it <b>off</b>, so the monolith registers none of
  *       these beans, routes, listeners or jobs. What campaign keeps is {@code com.flavors.payment.api} and its two read
- *       implementations ({@code PaymentFacadeImpl}, {@code PaymentMonitoringImpl}), which are not marked;</li>
+ *       implementations ({@code PaymentFacadeImpl}, {@code PaymentMonitoringImpl}), and the creator payment tracking read
+ *       (EEC-53: {@code CreatorPaymentController}, {@code CreatorPaymentReadService}, which reads campaign data in-process and
+ *       so cannot move to the payment service yet) with the two plain objects it needs, {@code EscrowMapper} and the
+ *       {@code PayoutProvider} chosen by {@code PayoutConfig} (they execute nothing). None of these is marked;</li>
  *   <li>unset it is on, so the single-process monolith (Railway, {@code ./mvnw spring-boot:run}) and the saga tests
  *       that run campaign and payment in one JVM behave as before. Setting it off is the cutover; setting it on again is
  *       the rollback (docs/EEC-95-payment-cutover-runbook.md).</li>

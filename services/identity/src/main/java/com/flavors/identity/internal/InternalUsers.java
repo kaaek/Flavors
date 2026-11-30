@@ -91,7 +91,8 @@ class InternalUsers {
             audit.record("USER_ACTIVATED", "app_user", user.getId());
             outbox.write(UserStatusChangedV1.TYPE, UserStatusChangedV1.VERSION, "user",
                     String.valueOf(user.getId()), null,
-                    new UserStatusChangedV1(user.getId(), UserStatus.ACTIVE.name(), clock.instant()));
+                    new UserStatusChangedV1(user.getId(), UserStatus.ACTIVE.name(), clock.instant(),
+                            user.getEmail()));
         }
         return toDto(user);
     }

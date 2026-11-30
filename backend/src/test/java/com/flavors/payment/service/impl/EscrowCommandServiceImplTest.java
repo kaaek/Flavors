@@ -80,7 +80,7 @@ class EscrowCommandServiceImplTest {
     }
 
     private EscrowPayment escrow(EscrowStatus status) {
-        EscrowPayment created = new EscrowPayment(42L, 20_000, "test", NOW.minusSeconds(60));
+        EscrowPayment created = new EscrowPayment(42L, 2L, 20_000, "test", NOW.minusSeconds(60));
         ReflectionTestUtils.setField(created, "id", 5L);
         ReflectionTestUtils.setField(created, "status", status);
         when(escrows.findByCampaignIdForUpdate(42L)).thenReturn(Optional.of(created));

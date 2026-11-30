@@ -284,9 +284,9 @@ class ProofReviewServiceImplIT {
                 RETURNING id
                 """, Long.class, brandId, creatorId);
         jdbc.update("""
-                INSERT INTO escrow_payment (campaign_id, status, amount_cents, provider, held_at)
-                VALUES (?, 'HELD', 20000, 'test-only', now())
-                """, campaignId);
+                INSERT INTO escrow_payment (campaign_id, creator_id, status, amount_cents, provider, held_at)
+                VALUES (?, ?, 'HELD', 20000, 'test-only', now())
+                """, campaignId, creatorId);
         return new Fixture(brandId, creatorId, campaignId, proofs.submit(campaignId, "https://example.com/post"));
     }
 
