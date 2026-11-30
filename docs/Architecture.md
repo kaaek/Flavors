@@ -1646,7 +1646,10 @@ unread count, the `/api/notifications/**` route (still the monolith in the gatew
 screen are EEC-59.
 
 The service consumes the committed `CampaignStatusChangedV1` transition to `PROOF_SUBMITTED` and writes a
-notification for the brand. RabbitMQ redeliveries are deduplicated in the shared `inbox` table.
+notification for the brand. RabbitMQ redeliveries are deduplicated in the shared `inbox` table. Its queue,
+`notification.events-in`, is defined once in `MessagingTopology` and declared by campaign as well as by notification
+(like offer's), so an event published before notification first starts, or while it is down, waits in the queue
+instead of being dropped (`MoneyFlowRabbitIT.aProofSubmittedWhileNotificationIsOfflineWaitsInTheNotificationQueue`).
 
 Campaign and payment keep writing their existing notifications in their own transactions, through
 `NotificationWritePort` (the same repository implements it, so nothing they write changes). Moving each

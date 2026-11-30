@@ -1,6 +1,7 @@
 package com.flavors.notification;
 
-import com.flavors.contracts.Exchanges;
+import static com.flavors.platform.messaging.MessagingTopology.NOTIFICATION_EVENTS_QUEUE;
+
 import com.flavors.contracts.events.v1.CampaignStatusChangedV1;
 import com.flavors.entity.Notification;
 import com.flavors.platform.messaging.EventConsumer;
@@ -15,17 +16,17 @@ import org.springframework.context.annotation.Configuration;
 @Configuration(proxyBeanMethods = false)
 class NotificationMessaging {
 
-    static final String QUEUE = "notification.campaign-events";
     private static final String PROOF_SUBMITTED = "PROOF_SUBMITTED";
 
+    /** Campaign declares the same queue (MessagingTopology), so events published before this service starts wait in it. */
     @Bean
-    Declarables notificationCampaignQueue(MessagingTopology topology) {
-        return topology.consumerQueue(QUEUE, Exchanges.EVENTS, false, CampaignStatusChangedV1.TYPE);
+    Declarables notificationEventsQueue(MessagingTopology topology) {
+        return topology.notificationEventsQueue();
     }
 
     @Bean
     EventConsumer notificationCampaignConsumer(EventConsumer.Factory factory, NotificationRepository notifications) {
-        return factory.forQueue(QUEUE, CampaignStatusChangedV1.TYPE)
+        return factory.forQueue(NOTIFICATION_EVENTS_QUEUE, CampaignStatusChangedV1.TYPE)
                 .on(CampaignStatusChangedV1.TYPE, CampaignStatusChangedV1.class, event -> {
                     var change = event.payload();
                     // Other campaign transitions still use their existing notification writers.
@@ -43,7 +44,7 @@ class NotificationMessaging {
 
     record NotificationListener(EventConsumer consumer) {
 
-        @RabbitListener(queues = QUEUE)
+        @RabbitListener(queues = NOTIFICATION_EVENTS_QUEUE)
         void onMessage(Message message) {
             consumer.dispatch(message);
         }

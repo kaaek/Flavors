@@ -36,6 +36,12 @@ public class CampaignMessaging {
         return topology.offerEventsQueue();
     }
 
+    /** Declared here too, so the notification service never misses an event published before it first starts. */
+    @Bean
+    Declarables notificationCampaignEventsQueue(MessagingTopology topology) {
+        return topology.notificationEventsQueue();
+    }
+
     @Bean
     EventConsumer campaignEventConsumer(EventConsumer.Factory factory, CampaignEventHandlers handlers,
                                         DisputeEventHandlers disputeHandlers) {

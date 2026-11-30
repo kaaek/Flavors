@@ -6,6 +6,7 @@ import static org.awaitility.Awaitility.await;
 import com.flavors.contracts.EventEnvelope;
 import com.flavors.contracts.Exchanges;
 import com.flavors.contracts.events.v1.CampaignStatusChangedV1;
+import com.flavors.platform.messaging.MessagingTopology;
 import com.flavors.platform.outbox.EventCodec;
 import com.flavors.repository.NotificationRepository;
 import java.time.Duration;
@@ -89,7 +90,7 @@ class NotificationIT {
         await().atMost(Duration.ofSeconds(15)).untilAsserted(() ->
                 assertThat(jdbc.queryForObject("""
                         SELECT count(*) FROM inbox WHERE consumer = ? AND message_id = ?
-                        """, Long.class, NotificationMessaging.QUEUE, marker)).isOne());
+                        """, Long.class, MessagingTopology.NOTIFICATION_EVENTS_QUEUE, marker)).isOne());
 
         assertThat(notifications(brand)).containsExactly(
                 "PROOF_SUBMITTED|The delivery proof for campaign Launch is ready to review.",
