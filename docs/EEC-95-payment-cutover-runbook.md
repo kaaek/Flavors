@@ -162,8 +162,8 @@ refund workflow.
 
 * Campaign's `PaymentFacade` escrow read and `PaymentMonitoring` still read payment's tables (shared database). They become
   calls to payment's API in P3 (`campaignsReadOfTheEscrow...` is the test to turn into the contract test).
-* The hold notification is still a table write in payment's transaction (`PaymentServiceImpl.notify`); it moves to a
-  `payment.escrow-held` consumer in the notification service in P3.
+* The hold notification is no longer written by payment: since EEC-107 the notification service consumes
+  `payment.escrow-held` and writes it, once per escrow.
 * Per-service databases and a limited database role for payment (P3). Until then the payment service connects to the
   monolith's database as the monolith's user.
 * The pre-dispatch "alert after 10 tries" and the per-job advisory lock for Timers B and C remain follow-ups.

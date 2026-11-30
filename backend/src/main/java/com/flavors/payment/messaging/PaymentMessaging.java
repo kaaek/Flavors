@@ -49,6 +49,15 @@ public class PaymentMessaging {
         return topology.consumerQueue(EVENTS_QUEUE, Exchanges.EVENTS, true, CampaignActivatedV1.TYPE);
     }
 
+    /**
+     * Declared here too (EEC-107): the notification service turns payment.escrow-held into the "payment held"
+     * notifications, and must not miss a hold published before it first starts.
+     */
+    @Bean
+    Declarables notificationPaymentEventsQueue(MessagingTopology topology) {
+        return topology.notificationEventsQueue();
+    }
+
     @Bean
     EventConsumer paymentCommandConsumer(EventConsumer.Factory factory, EscrowCommandService commands,
                                          EscrowSettlementService settlements) {

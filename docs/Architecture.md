@@ -719,7 +719,8 @@ refund transaction and the resulting escrow state.
   lock as EEC-43, `findByIdForUpdate`): `ACTIVATED`, `ALREADY_ACTIVATED` (idempotent per charge) or `REFUSED` (not awaiting payment,
   window closed, another charge already activated it, amount mismatch). Payment then records the answer once on the charge
   (`payment_transaction.activation_outcome`, V15), under its own lock on the escrow row. `ACTIVATED` marks the attempt `SUCCEEDED`,
-  the escrow `HELD` (`held_at`), and notifies both sides (`ESCROW_HELD`, event `payment.escrow-held`); campaign has become `ACTIVE`
+  the escrow `HELD` (`held_at`) and publishes `payment.escrow-held`, from which the notification service tells both sides
+  (`ESCROW_HELD`, EEC-107); campaign has become `ACTIVE`
   and wrote `campaign.activated`, which also lets payment repair a hold whose commit was lost. If campaign does not answer, the
   charge stays `PENDING`, the callback still answers 200, the return page says "pending" and the sweep asks again. `FAILED` marks the attempt `FAILED` and leaves the campaign `AWAITING_PAYMENT` (EX-F7.1.1: the brand retries with
   a new key). A repeat or a concurrent answer finds the payment already recorded and changes nothing (TC-F7.1.4, EX-F7.1.3).
@@ -1673,10 +1674,22 @@ notification for the brand. RabbitMQ redeliveries are deduplicated in the shared
 (like offer's), so an event published before notification first starts, or while it is down, waits in the queue
 instead of being dropped (`MoneyFlowRabbitIT.aProofSubmittedWhileNotificationIsOfflineWaitsInTheNotificationQueue`).
 
-Campaign and payment keep writing their existing notifications in their own transactions, through
-`NotificationWritePort` (the same repository implements it, so nothing they write changes). Moving each
-writer to an event is later work: "payment held" first (EEC-107), then the rest of the campaign
-notifications (EEC-59).
+Campaign keeps writing its existing notifications in its own transactions, through `NotificationWritePort`
+(the same repository implements it, so nothing it writes changes). EEC-59 moves those writers to events.
+
+**"Payment held" (EEC-107).** Payment no longer writes a notification: it only publishes `payment.escrow-held`,
+which carries no names or user ids (a money contract: campaign decides, payment executes). The notification
+service keeps its own copy of each campaign in `notification_campaign` (V21: campaign id, brand and creator
+user ids, name), fed by `campaign.status-changed` with the campaign version, so a late older event never
+overwrites a newer row; it was bootstrapped from `campaign` once, like `offer_campaign_status`. When
+`payment.escrow-held` arrives it joins it with the copy and writes `ESCROW_HELD` for the brand and the creator
+with the same text payment used. `notification_escrow_held` (V21) claims the escrow id first, so repairs that
+republish the hold and redeliveries write nothing more; escrows held before EEC-107 were recorded there by the
+migration, because payment had already notified them. If the copy has no row yet, the handler throws
+`RetryLaterException` and the message comes back through the retry queues instead of a notification without
+names. Payment declares `notification.events-in` too (like campaign), so a hold published before notification
+first starts waits in the queue. No contract changed, and no runtime call to campaign is needed. EEC-59 reuses
+the copy.
 
 ## 28. Brand campaign performance and ROI (UC-F13.1, EEC-51)
 

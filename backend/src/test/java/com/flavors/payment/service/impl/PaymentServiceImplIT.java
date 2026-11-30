@@ -123,6 +123,12 @@ class PaymentServiceImplIT {
                 Long.class, action, campaign);
     }
 
+    /** The payment.escrow-held events written for the campaign; the notification service turns each into notifications. */
+    private long heldEvents(long campaign) {
+        return jdbc.queryForObject("SELECT count(*) FROM outbox WHERE type = 'payment.escrow-held' "
+                + "AND payload->>'campaignId' = ?", Long.class, Long.toString(campaign));
+    }
+
     private long notificationCount(long user, long campaign, String type) {
         return jdbc.queryForObject(
                 "SELECT count(*) FROM notification WHERE user_id = ? AND campaign_id = ? AND type = ?",
@@ -151,8 +157,7 @@ class PaymentServiceImplIT {
         assertThat(statusOf(campaign)).isEqualTo("ACTIVE");
         assertThat(countTransactions(campaign, "SUCCEEDED")).isEqualTo(1);
         assertThat(auditCount("ESCROW_HELD", campaign)).isEqualTo(1);
-        assertThat(notificationCount(brand, campaign, "ESCROW_HELD")).isEqualTo(1);
-        assertThat(notificationCount(creator, campaign, "ESCROW_HELD")).isEqualTo(1);
+        assertThat(heldEvents(campaign)).isEqualTo(1); // the notification service tells both sides (EEC-107)
 
         EscrowResponse forBrand = payments.getEscrowForBrand(brand, campaign);
         EscrowResponse forCreator = payments.getEscrowForCreator(creator, campaign);
@@ -346,7 +351,7 @@ class PaymentServiceImplIT {
 
         assertThat(countTransactions(campaign, "SUCCEEDED")).isEqualTo(1);
         assertThat(auditCount("ESCROW_HELD", campaign)).isEqualTo(1);
-        assertThat(notificationCount(brand, campaign, "ESCROW_HELD")).isEqualTo(1);
+        assertThat(heldEvents(campaign)).isEqualTo(1);
     }
 
     @Test
@@ -378,7 +383,7 @@ class PaymentServiceImplIT {
 
         assertThat(countTransactions(campaign, "SUCCEEDED")).isEqualTo(1);
         assertThat(auditCount("ESCROW_HELD", campaign)).isEqualTo(1);
-        assertThat(notificationCount(creator, campaign, "ESCROW_HELD")).isEqualTo(1);
+        assertThat(heldEvents(campaign)).isEqualTo(1);
     }
 
     // The payment and Timer B race for the same campaign: whichever wins, the end state is consistent.
