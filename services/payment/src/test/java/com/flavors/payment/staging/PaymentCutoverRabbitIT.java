@@ -308,10 +308,7 @@ class PaymentCutoverRabbitIT {
         heard.clear();
     }
 
-    private final List<EventHeard> heard = new ArrayList<>();
-
-    private record EventHeard(String type, Object payload) {
-    }
+    private final List<byte[]> heard = new ArrayList<>();
 
     /** Waits until payment published an event of this type for this campaign, and returns its payload. */
     private <T> T heard(String type, Class<T> payloadType, Fixture f) {
@@ -319,27 +316,19 @@ class PaymentCutoverRabbitIT {
         until(() -> {
             var message = amqp.receive(CAMPAIGN_SIDE_QUEUE, 200);
             if (message != null) {
-                var envelope = codec.decode(message.getBody(), payloadType);
-                heard.add(new EventHeard(envelope.type(), envelope.payload()));
+                heard.add(message.getBody());
             }
             for (int i = 0; i < heard.size(); i++) {
-                EventHeard event = heard.get(i);
-                if (event.type().equals(type) && campaignOf(event.payload()) == f.campaign()) {
+                var envelope = codec.decode(heard.get(i), Map.class);
+                if (envelope.type().equals(type)
+                        && ((Number) envelope.payload().get("campaignId")).longValue() == f.campaign()) {
                     found[0] = i;
                     return true;
                 }
             }
             return false;
         }, "campaign hears " + type);
-        return payloadType.cast(heard.remove((int) found[0]).payload());
-    }
-
-    private static long campaignOf(Object payload) {
-        try {
-            return (long) payload.getClass().getMethod("campaignId").invoke(payload);
-        } catch (ReflectiveOperationException e) {
-            return -1;
-        }
+        return codec.decode(heard.remove((int) found[0]), payloadType).payload();
     }
 
     /** Campaign decides: it writes the command to the shared outbox in one transaction, and the relay publishes it. */
