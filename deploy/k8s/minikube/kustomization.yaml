@@ -1,5 +1,20 @@
 # Minikube overlay: images come from Minikube's own Docker daemon (`eval $(minikube docker-env)`), small resource
-# requests, ingress host flavors.local. Apply with: kubectl apply -k deploy/k8s/minikube
+# requests, the demo payment gateway and simulated payouts. Apply with: kubectl apply -k deploy/k8s/minikube
+#
+# Sized for Minikube with 10 GB and 4 CPUs (a 4-core, 16 GB GitHub Codespace). 19 pods: backend, web, the 7 services
+# (identity, brand, creator, proof, offer, payment, notification), monolith-db, rabbitmq and the 8 unused databases.
+# Memory per pod, request / limit:
+#   backend, payment (payment compiles the monolith's code)   384Mi / 896Mi
+#   identity, brand, creator, proof, offer, notification      256Mi / 640Mi
+#   monolith-db (every service shares it in Phase 1)          192Mi / 768Mi
+#   identity-db ... notification-db (8, not used yet)          64Mi / 256Mi
+#   rabbitmq                                                  192Mi / 512Mi
+#   web                                                        32Mi / 128Mi  (from the base)
+#   campaign: placeholder with 0 replicas, no pod
+# Requests add up to about 3.2 GiB, and Kubernetes places pods by their requests, so with Kubernetes itself and the
+# Ingress controller (about 1 GiB) there is plenty of room in 10 GiB. Limits add up to about 8.9 GiB; a limit is only a
+# ceiling for one pod, and the 8 idle databases stay far below theirs. If pods stay Pending, scale the 8 unused
+# databases to 0 first (README).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -28,6 +43,10 @@ images:
   - name: flavors/web
     newTag: dev
 
+# No host rule on the Ingress (this overlay used to set flavors.local): it now answers for any host name, so
+# flavors.local in /etc/hosts, the Minikube IP and a `kubectl port-forward` to the Ingress controller (GitHub Codespaces,
+# where the browser cannot use /etc/hosts) all reach the same routes.
+
 patches:
   # Never pull: the images only exist inside Minikube's Docker.
   - target: { kind: Deployment }
@@ -35,34 +54,116 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/imagePullPolicy
         value: IfNotPresent
-  # Small footprint: the whole stack must fit in ~12 GB with every service switched on.
+  # Every Java workload. Serial GC and the C1 compiler only (TieredStopAtLevel=1) start faster and use less memory and
+  # CPU, which matters when 8 JVMs share 4 CPUs. The probes get 5 s to answer instead of 1 s (a busy JVM misses 1 s and is
+  # restarted for nothing), and startup gets 10 minutes instead of 5 when several services start at the same time.
   - target: { kind: Deployment, labelSelector: "flavors.io/tier in (service,monolith)" }
     patch: |-
       - op: replace
         path: /spec/template/spec/containers/0/resources
         value:
-          requests: { cpu: 100m, memory: 384Mi }
-          limits: { memory: 768Mi }
+          requests: { cpu: 100m, memory: 256Mi }
+          limits: { memory: 640Mi }
       - op: add
         path: /spec/template/spec/containers/0/env/-
-        value: { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=60" }
+        value: { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=55 -XX:+UseSerialGC -XX:TieredStopAtLevel=1" }
+      - op: add
+        path: /spec/template/spec/containers/0/startupProbe/timeoutSeconds
+        value: 5
+      - op: replace
+        path: /spec/template/spec/containers/0/startupProbe/failureThreshold
+        value: 120
+      - op: add
+        path: /spec/template/spec/containers/0/livenessProbe/timeoutSeconds
+        value: 5
+      - op: add
+        path: /spec/template/spec/containers/0/readinessProbe/timeoutSeconds
+        value: 5
+  # The monolith and payment carry the most code, so they get more room than the small services.
+  - target: { kind: Deployment, labelSelector: "app.kubernetes.io/name in (backend,payment)" }
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests: { cpu: 100m, memory: 384Mi }
+          limits: { memory: 896Mi }
+  # Start order, as in deploy/compose (depends_on). The monolith's Flyway creates the shared schema, so it waits for its
+  # database; the 7 services that share that database (their Flyway is off, Hibernate only validates) wait until the
+  # monolith is ready, instead of crash-looping until the tables exist. Notification also needs the monolith's
+  # notification table, like compose (depends_on backend). The Postgres image is reused (pg_isready, and busybox wget),
+  # so nothing extra is pulled.
+  - target: { kind: Deployment, name: backend }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/initContainers
+        value:
+          - name: wait-for-database
+            image: postgres:17-alpine
+            imagePullPolicy: IfNotPresent
+            command: ["sh", "-c", "until pg_isready -h monolith-db -p 5432 -U monolith -d monolith; do sleep 3; done"]
+            resources:
+              requests: { cpu: 10m, memory: 16Mi }
+              limits: { memory: 64Mi }
+  - target: { kind: Deployment, labelSelector: "app.kubernetes.io/name in (identity,brand,creator,proof,payment,offer,notification)" }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/initContainers
+        value:
+          - name: wait-for-schema
+            image: postgres:17-alpine
+            imagePullPolicy: IfNotPresent
+            command: ["sh", "-c", "until wget -q -O /dev/null -T 5 http://backend:8080/actuator/health/readiness; do echo 'waiting for the backend (it migrates the shared schema)'; sleep 5; done"]
+            resources:
+              requests: { cpu: 10m, memory: 16Mi }
+              limits: { memory: 64Mi }
+  # The 8 databases nothing uses yet (Phase 1). monolith-db gets more below.
   - target: { kind: StatefulSet, labelSelector: "flavors.io/tier=database" }
     patch: |-
       - op: replace
         path: /spec/template/spec/containers/0/resources
         value:
-          requests: { cpu: 50m, memory: 96Mi }
+          requests: { cpu: 50m, memory: 64Mi }
           limits: { memory: 256Mi }
+  # The database every service uses in Phase 1: about 80 connections (backend and the 7 services, 10 each), under the
+  # Postgres default of 100.
+  - target: { kind: StatefulSet, name: monolith-db }
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests: { cpu: 100m, memory: 192Mi }
+          limits: { memory: 768Mi }
   - target: { kind: StatefulSet, name: rabbitmq }
     patch: |-
       - op: replace
         path: /spec/template/spec/containers/0/resources
         value:
-          requests: { cpu: 100m, memory: 256Mi }
+          requests: { cpu: 100m, memory: 192Mi }
           limits: { memory: 512Mi }
-  # Local hostname. Add `$(minikube ip) flavors.local` to /etc/hosts (see README).
-  - target: { kind: Ingress, name: flavors }
+  # Money on a local cluster: the demo payment gateway (a test checkout page, no money) and simulated payouts (allowed
+  # because SPRING_PROFILES_ACTIVE is dev). backend and payment both read these two keys from this one ConfigMap, so they
+  # always match (docs/EEC-95-race-tests.md, cut-over checklist). The base keeps mock / disabled for other clusters.
+  - target: { kind: ConfigMap, name: flavors-config }
+    patch: |-
+      - op: replace
+        path: /data/WHISH_MODE
+        value: demo
+      - op: replace
+        path: /data/FLAVORS_PAYOUT_MODE
+        value: simulated
+  # A local admin account for the admin console, like deploy/compose: admin@flavors.local with the fake password in
+  # base/secret.yaml (`admin-password`). Log in, then enroll an authenticator app. Nothing is created if the email exists.
+  - target: { kind: Deployment, name: identity }
     patch: |-
       - op: add
-        path: /spec/rules/0/host
-        value: flavors.local
+        path: /spec/template/spec/containers/0/env/-
+        value: { name: FLAVORS_SEED_ADMIN_ENABLED, value: "true" }
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: { name: FLAVORS_ADMIN_EMAIL, value: admin@flavors.local }
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: FLAVORS_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef: { name: flavors-secrets, key: admin-password }
