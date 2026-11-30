@@ -39,9 +39,12 @@ class EscrowPayoutManualReviewTest {
                     operations,
                     mock(PaymentTransactionRepository.class),
                     audit,
+                    mock(com.flavors.notification.api.NotificationWritePort.class),
                     mock(com.flavors.platform.outbox.OutboxWriter.class),
                     mock(PayoutProvider.class),
-                    mock(TransactionOperations.class)
+                    mock(TransactionOperations.class),
+                    java.time.Clock.systemUTC(),
+                    null
             );
 
     @AfterEach

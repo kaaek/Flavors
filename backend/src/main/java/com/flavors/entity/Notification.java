@@ -40,6 +40,8 @@ public class Notification {
     public static final String DISPUTE_DECIDED = "DISPUTE_DECIDED";
     /** The money of the decision moved and the campaign is complete (both sides, FR-F8.6). */
     public static final String DISPUTE_SETTLED = "DISPUTE_SETTLED";
+    public static final String PAYOUT_AUTHORIZATION_CHECK_FAILED = "PAYOUT_AUTHORIZATION_CHECK_FAILED";
+    public static final String CAMPAIGN_ESCROW_INCONSISTENCY = "CAMPAIGN_ESCROW_INCONSISTENCY";
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;

@@ -92,5 +92,4 @@ is collection-only, design decision Q2). Late demo payments use the existing aut
 
 Per-service databases and a limited database role for payment, the replacement of campaign's `PaymentFacade` read by a call
 to payment's API, and the hold notification moving to the notification service (all P3); moving the cancellation and removal
-refunds onto `escrow_refund_operation`; the "alert after 10 tries" of the pre-dispatch check; a per-job advisory lock for
-Timers B and C; deleting the payment executors' sources from `backend`.
+refunds onto `escrow_refund_operation`; deleting the payment executors' sources from `backend`.

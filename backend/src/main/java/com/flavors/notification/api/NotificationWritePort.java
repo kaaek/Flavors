@@ -6,4 +6,7 @@ import com.flavors.entity.Notification;
 public interface NotificationWritePort {
 
     <S extends Notification> S save(S notification);
+
+    /** Writes an in-app alert for each active administrator in the caller's transaction. */
+    void alertAdmins(long campaignId, String type, String message);
 }

@@ -26,9 +26,10 @@ class EscrowReleaseDeadlineJobTest {
     @Test
     void jobUsesTheBatchServiceAndConfiguredMinuteSchedule() throws Exception {
         var batch = mock(com.flavors.campaign.service.EscrowReleaseProcessingService.class);
-        var job = new EscrowReleaseDeadlineJob(batch);
+        var jobLock = mock(CampaignJobLock.class);
+        var job = new EscrowReleaseDeadlineJob(batch, jobLock);
         job.authorizeOverdueReleases();
-        verify(batch).authorizeOverdueBatch();
+        verify(jobLock).run(eq(CampaignJobLock.RELEASE_DEADLINE), any(Runnable.class));
         Scheduled schedule = EscrowReleaseDeadlineJob.class.getMethod("authorizeOverdueReleases")
                 .getAnnotation(Scheduled.class);
         assertThat(schedule.cron()).isEqualTo("${flavors.escrow.release-deadline-cron:0 * * * * *}");

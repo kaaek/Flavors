@@ -91,6 +91,9 @@ public class EscrowReleaseOperation {
     private int queryAttempts;
 
     @Column(nullable = false)
+    private int authorizationCheckFailures;
+
+    @Column(nullable = false)
     private boolean retryable;
 
     @Column(length = 100)
@@ -172,11 +175,21 @@ public class EscrowReleaseOperation {
         leaseUntil = until;
         lastAttemptAt = now;
         dispatchAttempts = Math.incrementExact(dispatchAttempts);
+        authorizationCheckFailures = 0;
         status = PayoutStatus.UNKNOWN;
         retryable = false;
         nextAttemptAt = null;
         lastErrorCode = null;
         updatedAt = now;
+    }
+
+    /** Returns true on the threshold crossing only. The caller holds the operation lock. */
+    public boolean recordAuthorizationCheckFailure(int threshold) {
+        if (authorizationCheckFailures >= threshold) {
+            return false;
+        }
+        authorizationCheckFailures++;
+        return authorizationCheckFailures == threshold;
     }
 
     /** A status query is metadata only; it must never authorize a new dispatch. */

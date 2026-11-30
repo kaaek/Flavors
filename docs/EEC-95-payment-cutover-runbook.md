@@ -27,6 +27,9 @@ split databases (P3).
 Never run two processes with the switch `true` against one broker unless a rollback is in progress. The command queues are
 single-active-consumer, so only one of them would consume; both would still run the jobs.
 
+For EEC-110, apply the backend Flyway migration V21 before starting the updated payment service. It adds the payout
+authorization failure counter with a zero default for existing operations.
+
 ## Same provider settings on both deployments
 
 `WHISH_MODE` and `FLAVORS_PAYOUT_MODE` must be **identical** on `backend` and `payment`, and `FLAVORS_APP_BASE_URL` too. An
@@ -155,6 +158,5 @@ that `payment` is not it. The open demo checkouts of the new owner are lost the 
 * Per-service databases and a limited database role for payment (P3). Until then the payment service connects to the
   monolith's database as the monolith's user.
 * The cancellation and removal refunds still run in the command handler under the escrow lock (demo provider only). Moving
-  them onto `escrow_refund_operation` (the way the dispute remainder runs), the "alert after 10 tries" of the pre-dispatch
-  check and a per-job advisory lock for Timers B and C are not built.
+  them onto `escrow_refund_operation` (the way the dispute remainder runs) is still open.
 * Deleting the payment executors' sources from `backend` (they are gated off, not deleted; the in-process saga suite needs them).
