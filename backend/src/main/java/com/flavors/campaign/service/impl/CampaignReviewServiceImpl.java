@@ -60,7 +60,7 @@ public class CampaignReviewServiceImpl implements CampaignReviewService {
 
         // FR-F1.10: Review requires an eligible final campaign outcome.
         if (!campaign.isReviewEligible()) {
-            throw new ReviewNotAllowedException("Campaign is not completed");
+            throw new ReviewNotAllowedException("Campaign is not eligible for review");
         }
 
         // Only one review per campaign.

@@ -2,6 +2,8 @@ package com.flavors.payment.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static com.flavors.support.CampaignReviewApiAssertions.assertEligibleAndSubmit;
+import static com.flavors.support.CampaignReviewApiAssertions.assertIneligible;
 
 import com.flavors.TestcontainersConfiguration;
 import com.flavors.campaign.api.CampaignStatus;
@@ -20,14 +22,17 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(properties = "flavors.whish.mode=demo")
+@AutoConfigureMockMvc
 class AdminRemovalRefundSagaIT {
 
     @Autowired
@@ -48,6 +53,9 @@ class AdminRemovalRefundSagaIT {
     @Autowired
     TransactionTemplate tx;
 
+    @Autowired
+    MockMvc mvc;
+
     @BeforeEach
     void settle() {
         bus.reset();
@@ -55,7 +63,7 @@ class AdminRemovalRefundSagaIT {
     }
 
     @Test
-    void adminRemovalRefundsEscrowAndConfirmsCampaignOutcome() {
+    void adminRemovalRefundsEscrowAndConfirmsCampaignOutcome() throws Exception {
         long brand = user("BRAND");
         long creator = user("CREATOR");
         long admin = user("ADMIN");
@@ -136,6 +144,7 @@ class AdminRemovalRefundSagaIT {
         assertThat(pending.escrow().status()).isEqualTo(EscrowStatus.HELD);
         assertThat(pending.escrow().moneyOutcome()).isNull();
         assertThat(pending.escrow().refundedCents()).isZero();
+        assertIneligible(mvc, brand, campaign);
 
         assertThat(eventCount(
                 campaign, RefundEscrowV1.TYPE))
@@ -193,6 +202,7 @@ class AdminRemovalRefundSagaIT {
 
         assertThat(campaignStatus(campaign))
                 .isEqualTo("REMOVED");
+        assertEligibleAndSubmit(mvc, brand, campaign);
 
         assertThat(refundCount(escrow))
                 .isEqualTo(1);

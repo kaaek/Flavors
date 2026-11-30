@@ -41,7 +41,6 @@ export interface CampaignInput {
   contentRequirements: string | null
   /** The creator's final proof must include at least one screenshot (FR-F5.1). */
   screenshotsRequired: boolean
-  /** Whether FR-F1.10 allows the brand to review this campaign. */
 }
 
 export interface Campaign {
@@ -65,6 +64,7 @@ export interface Campaign {
   acceptedAt: string | null
   /** The escrow status (FR-F7.7); null until the brand starts paying. */
   escrowStatus: EscrowStatus | null
+  /** Whether the campaign's outcome allows the brand to submit a review (FR-F1.10). */
   reviewEligible: boolean
   createdAt: string
   updatedAt: string

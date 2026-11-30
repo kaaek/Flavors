@@ -188,7 +188,7 @@ class CampaignReviewServiceImplTest {
                 assertThatThrownBy(() ->
                         service.submit(1L, 10L, (short) 5, "Great work"))
                         .isInstanceOf(ReviewNotAllowedException.class)
-                        .hasMessage("Campaign is not completed");
+                        .hasMessage("Campaign is not eligible for review");
 
                 verify(reviews, never()).saveAndFlush(any());
         }
