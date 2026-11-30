@@ -60,6 +60,8 @@ management:
       enabled: false
 
 flavors:
+  internal:
+    key: ${FLAVORS_INTERNAL_KEY:}
   offer:
     # EEC-102 internal offer API; not exposed through the public gateway.
     base-url: ${FLAVORS_OFFER_URL:http://offer:8080}

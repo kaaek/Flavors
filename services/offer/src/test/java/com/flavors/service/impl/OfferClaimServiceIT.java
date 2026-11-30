@@ -3,8 +3,12 @@ package com.flavors.service.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.flavors.TestcontainersConfiguration;
+import com.flavors.contracts.internal.v1.InternalOffersV1;
 import com.flavors.dto.ClaimRequest;
 import com.flavors.dto.ClaimResponse;
 import com.flavors.platform.web.ProblemException;
@@ -18,15 +22,19 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.test.json.JsonCompareMode;
+import org.springframework.test.web.servlet.MockMvc;
 
 @SpringBootTest
 @Import(TestcontainersConfiguration.class)
+@AutoConfigureMockMvc
 class OfferClaimServiceIT {
     @Autowired
     OfferClaimService claims;
@@ -36,6 +44,9 @@ class OfferClaimServiceIT {
 
     @Autowired
     TransactionTemplate transactions;
+
+    @Autowired
+    MockMvc mvc;
 
     @DynamicPropertySource
     static void claimKeys(DynamicPropertyRegistry registry) {
@@ -98,6 +109,44 @@ class OfferClaimServiceIT {
         }
         assertThat(jdbc.queryForObject("SELECT count(*) FROM offer_claim WHERE offer_id = ?", Long.class, offerId))
                 .isZero();
+    }
+
+    @Test
+    void internalTotalsCountOnlyRedeemedClaimsAndSumTheOriginalBills() throws Exception {
+        long offerId = liveOffer();
+        long campaignId = jdbc.queryForObject("SELECT campaign_id FROM offer WHERE id = ?", Long.class, offerId);
+        long branchId = jdbc.queryForObject("""
+                INSERT INTO branch (brand_id, name, location)
+                SELECT brand_id, 'Main branch', 'Beirut' FROM campaign WHERE id = ? RETURNING id
+                """, Long.class, campaignId);
+        claims.claim(offerId, new ClaimRequest("+12025550123", true));
+        String firstCode = claims.claim(offerId, new ClaimRequest("+12025550124", true)).qrToken();
+        String secondCode = claims.claim(offerId, new ClaimRequest("+12025550125", true)).qrToken();
+        recordRedemption(firstCode, branchId, 10_000, 2_000);
+        recordRedemption(secondCode, branchId, 15_000, 3_000);
+
+        mvc.perform(get(InternalOffersV1.REDEMPTION_TOTALS_PATH, campaignId)).andExpect(status().isUnauthorized());
+        mvc.perform(get(InternalOffersV1.REDEMPTION_TOTALS_PATH, campaignId)
+                        .header(InternalOffersV1.KEY_HEADER, "test-internal-key"))
+                .andExpect(status().isOk())
+                .andExpect(content().json("{\"redemptions\":2,\"revenueCents\":25000,\"discountCents\":5000}",
+                        JsonCompareMode.STRICT));
+        mvc.perform(get(InternalOffersV1.REDEMPTION_TOTALS_PATH, Long.MAX_VALUE)
+                        .header(InternalOffersV1.KEY_HEADER, "test-internal-key"))
+                .andExpect(status().isOk())
+                .andExpect(content().json("{\"redemptions\":0,\"revenueCents\":0,\"discountCents\":0}",
+                        JsonCompareMode.STRICT));
+    }
+
+    private void recordRedemption(String code, long branchId, long bill, long discount) {
+        jdbc.update("UPDATE offer_claim SET status = 'REDEEMED' WHERE qr_token = ?", code);
+        jdbc.update("""
+                INSERT INTO redemption (claim_id, offer_id, campaign_id, creator_id, brand_id, branch_id,
+                    bill_cents, discount_cents)
+                SELECT q.id, o.id, c.id, c.creator_id, c.brand_id, ?, ?, ?
+                FROM offer_claim q JOIN offer o ON q.offer_id = o.id JOIN campaign c ON o.campaign_id = c.id
+                WHERE q.qr_token = ?
+                """, branchId, bill, discount, code);
     }
 
     private long liveOffer() {

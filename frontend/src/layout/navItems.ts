@@ -18,6 +18,7 @@ export const navItems: Record<Role, NavItem[]> = {
   CREATOR: [
     { label: 'Home', to: homeByRole.CREATOR, end: true },
     { label: 'My campaigns', to: '/creator/campaigns' },
+    { label: 'Analytics', to: '/creator/analytics' },
     { label: 'Find brands', to: '/creator/brands' },
     { label: 'Portfolio', to: '/creator/portfolio' },
     { label: 'Storefront', to: '/creator/storefront' },

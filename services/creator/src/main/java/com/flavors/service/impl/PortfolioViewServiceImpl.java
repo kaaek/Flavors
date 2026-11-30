@@ -16,7 +16,7 @@ import com.flavors.repository.PortfolioFeatureRepository;
 import com.flavors.repository.PortfolioReadRepository.CampaignTotals;
 import com.flavors.repository.SocialAccountRepository;
 import com.flavors.service.PortfolioViewService;
-import com.flavors.util.Roi;
+import com.flavors.platform.analytics.Roi;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.List;
@@ -86,8 +86,8 @@ class PortfolioViewServiceImpl implements PortfolioViewService {
             BigDecimal roi = null;
             if (verified) {
                 long agreedPrice = campaign.agreedPriceCents() == null ? 0 : campaign.agreedPriceCents();
-                // Cost = the agreed price plus the discounts given; revenue = the bills before the discount.
-                roi = Roi.percent(t.revenueCents(), agreedPrice + t.discountCents());
+                long refunded = Roi.refundedCents(campaign.moneyOutcome(), agreedPrice, campaign.creatorSharePercent());
+                roi = Roi.campaignPercent(count, t.revenueCents(), agreedPrice, refunded, t.discountCents());
             }
             return mapper.toFeatured(campaign, count, verified, roi);
         }).toList();

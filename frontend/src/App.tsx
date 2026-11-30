@@ -23,6 +23,7 @@ import { CreatorPortfolioPage } from './brand/CreatorPortfolioPage'
 import { OfferPage } from './brand/OfferPage'
 import { BrandSearchPage } from './creator/BrandSearchPage'
 import { CreatorHome } from './creator/CreatorHome'
+import { CreatorAnalyticsPage } from './creator/CreatorAnalyticsPage'
 import { CreatorCampaignListPage } from './creator/CreatorCampaignListPage'
 import { CreatorCampaignDetailPage } from './creator/CreatorCampaignDetailPage'
 import { CreatorStatusPage } from './creator/CreatorStatusPage'
@@ -70,6 +71,7 @@ export function AppRoutes() {
 
       <Route element={<RoleArea role="CREATOR" />}>
         <Route path="/creator" element={<CreatorHome />} />
+        <Route path="/creator/analytics" element={<CreatorAnalyticsPage />} />
         <Route path="/creator/brands" element={<BrandSearchPage />} />
         <Route path="/creator/campaigns" element={<CreatorCampaignListPage />} />
         <Route path="/creator/campaigns/:id" element={<CreatorCampaignDetailPage />} />

@@ -1612,3 +1612,27 @@ The browser refreshes the selected list page, filter and open history page every
 [package boundaries](package-boundaries.md#paymentapipaymentmonitoring-eec-58) for the composition and filtering design.
 A cancellation can request a refund before payment executes its command. EEC-58 displays that request as pending and
 shows the confirmed refund and transaction history after the EEC-57 handler commits.
+
+## 26. Creator campaign analytics (UC-F14.1, EEC-52)
+
+The creator portal's Analytics page reads `GET /api/creator/campaigns/analytics` and
+`GET /api/creator/campaigns/{id}/analytics` from campaign. Both enforce creator ownership and exclude
+private brand drafts. The selected campaign and list refresh every 30 seconds while the tab is visible.
+Campaign reads the latest totals on each request:
+
+- `InternalOffersV1.REDEMPTION_TOTALS_PATH` returns the count of recorded redemptions, the pre-discount
+  bill total and the total discounts. Campaign uses the shared `Roi.campaignPercent` helper. EEC-51
+  can reuse this offer contract and the same calculation.
+- ROI uses an adjusted cost: `(agreed price - cents refunded to the brand) + discounts`. Refunded cents
+  come from `money_outcome`: `REFUNDED` is the full agreed price, `SPLIT` is the agreed price minus the
+  creator's decided dispute share (`dispute.creator_share_percent`, rounded half up), and `RELEASED` or no
+  outcome is zero. When the whole price was refunded the ROI is `null` (a dash) and `results.refunded`
+  is `true`, because discounts alone are not a cost to measure against. A campaign that is only frozen
+  keeps its normal cost. The creator portfolio uses the same `Roi` methods.
+- `InternalCreatorsV1.ENGAGEMENT_PATH` sums views, likes, comments and shares separately from the latest
+  stored metrics linked to that campaign and to the creator's social accounts. Unlinked posts do not count.
+
+The shared internal key guards both service reads. Campaign uses `FLAVORS_OFFER_URL` and
+`FLAVORS_CREATOR_URL` (defaulting to the Compose and Kubernetes service names).
+The creator response exposes the status and aggregate figures. Rejected, declined and cancelled campaigns
+expose engagement only. With zero redemptions, attributed revenue is zero, ROI is `null`, and the page shows a dash.
