@@ -18,6 +18,7 @@ import com.flavors.exception.ScanRejectedException.Reason;
 import com.flavors.platform.security.CurrentUser;
 import com.flavors.platform.security.Role;
 import com.flavors.repository.OfferCampaignStatusRepository;
+import com.flavors.repository.RedemptionRepository;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
@@ -70,6 +71,7 @@ class RedemptionIT {
     @Autowired JdbcTemplate jdbc;
     @Autowired OfferClaimService claims;
     @Autowired OfferCampaignStatusRepository campaigns;
+    @Autowired RedemptionRepository redemptionRows;
     @Autowired RedemptionService redemptions;
     @Autowired TransactionTemplate transactions;
     @Autowired MockMvc mvc;
@@ -81,9 +83,14 @@ class RedemptionIT {
     }
 
     @Test
-    void validScanRecordsAllIdentifiersAndChangesThePublicClaimStatus() throws Exception {
+    void validScansAttributeRedemptionsAndIncreaseOnlyTheirCampaignTotal() throws Exception {
         var f = offer();
+        long secondBranch = branch(f.brand());
+        var other = offer(f.brand(), secondBranch);
+        redemptions.scan(other.brand(), secondBranch, claim(other, "+12025550123"), 4000L);
         String token = claim(f, "+12025550123");
+        String secondToken = claim(f, "+12025550124");
+        assertThat(redemptionRows.totalsByCampaign(List.of(f.campaign()))).isEmpty();
         var before = jdbc.queryForMap("SELECT id, phone_enc, phone_hash FROM offer_claim WHERE qr_token = ?", token);
 
         mvc.perform(post(URL).with(csrf()).with(user(brandUser(f.brand())))
@@ -114,6 +121,17 @@ class RedemptionIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("REDEEMED"))
                 .andExpect(jsonPath("$.phone").doesNotExist());
+        assertCampaignTotals(f, 1, 10000, 2500);
+
+        long secondId = redemptions.scan(f.brand(), secondBranch, secondToken, 6000L).redemptionId();
+        assertThat(jdbc.queryForMap("""
+                SELECT r.campaign_id, r.creator_id, r.brand_id, r.offer_id, r.claim_id, r.branch_id, c.qr_token
+                FROM redemption r JOIN offer_claim c ON c.id = r.claim_id WHERE r.id = ?
+                """, secondId)).containsAllEntriesOf(Map.of(
+                "campaign_id", f.campaign(), "creator_id", f.creator(), "brand_id", f.brand(),
+                "offer_id", f.offer(), "branch_id", secondBranch, "qr_token", secondToken));
+        assertCampaignTotals(f, 2, 16000, 4000);
+        assertCampaignTotals(other, 1, 4000, 1000);
     }
 
     @Test
@@ -125,17 +143,26 @@ class RedemptionIT {
             transaction.setRollbackOnly();
         });
         assertThat(count(f)).isZero();
+        assertThat(redemptionRows.totalsByCampaign(List.of(f.campaign()))).isEmpty();
         assertThat(claims.get(token).status()).isEqualTo(ClaimResponse.Status.UNUSED);
     }
 
     @Test
-    void exactHalfCentRoundsUpAndARepeatCannotChangeTheBillOrDiscount() {
+    void rejectedScansPreserveCampaignTotalsAndTheOriginalRedemption() {
         var f = offer();
         String token = claim(f, "+12025550123");
         var result = redemptions.scan(f.brand(), f.branch(), token, 102L);
         assertThat(result.discountCents()).isEqualTo(26);
         assertThat(result.finalCents()).isEqualTo(76);
+        assertCampaignTotals(f, 1, 102, 26);
+        String unused = claim(f, "+12025550124");
+        jdbc.update("UPDATE offer SET min_purchase_cents = 3000, all_branches = false WHERE id = ?", f.offer());
+        jdbc.update("INSERT INTO offer_branch (offer_id, branch_id) VALUES (?, ?)", f.offer(), f.branch());
+        reject(f, f.branch(), unused, 2000L, Reason.BELOW_MINIMUM, 1);
+        reject(f, f.branch(), "z".repeat(43), 4000L, Reason.INVALID_TOKEN, 1);
+        reject(f, branch(f.brand()), unused, 4000L, Reason.WRONG_BRANCH, 1);
         reject(f, f.branch(), token, 999L, Reason.ALREADY_USED, 1);
+        assertCampaignTotals(f, 1, 102, 26);
         assertThat(jdbc.queryForMap("SELECT bill_cents, discount_cents FROM redemption WHERE id = ?",
                 result.redemptionId())).containsAllEntriesOf(Map.of("bill_cents", 102L, "discount_cents", 26L));
     }
@@ -374,6 +401,7 @@ class RedemptionIT {
             assertThat(Arrays.asList(left, right)).containsExactlyInAnyOrder(null, rejected);
         }
         assertThat(count(f)).isEqualTo(expectedCount);
+        assertCampaignTotals(f, expectedCount, expectedCount * 10000, expectedCount * 2500);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM scan_failure WHERE brand_id = ? AND reason = ?",
                 Long.class, f.brand(), rejected.name())).isEqualTo(1);
     }
@@ -401,13 +429,25 @@ class RedemptionIT {
         return jdbc.queryForObject("SELECT count(*) FROM redemption WHERE offer_id = ?", Long.class, f.offer());
     }
 
+    private void assertCampaignTotals(Fixture fixture, long count, long revenue, long discount) {
+        assertThat(redemptionRows.totalsByCampaign(List.of(fixture.campaign()))).singleElement().satisfies(totals -> {
+            assertThat(totals.getCampaignId()).isEqualTo(fixture.campaign());
+            assertThat(totals.getRedemptions()).isEqualTo(count);
+            assertThat(totals.getRevenueCents()).isEqualTo(revenue);
+            assertThat(totals.getDiscountCents()).isEqualTo(discount);
+        });
+    }
+
     private String claim(Fixture f, String phone) {
         return claims.claim(f.offer(), new ClaimRequest(phone, true)).qrToken();
     }
 
     private Fixture offer() {
         long brand = brand();
-        long branch = branch(brand);
+        return offer(brand, branch(brand));
+    }
+
+    private Fixture offer(long brand, long branch) {
         long creator = account("CREATOR");
         jdbc.update("""
                 INSERT INTO creator_profile (user_id, display_name, food_category, location, price_min_cents,
