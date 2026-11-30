@@ -226,7 +226,7 @@ public class AdminPaymentMonitoringService {
                 case AWAITING_PAYMENT -> awaitingPayment();
                 case CANCELLED -> campaign.getStatus() == CampaignStatus.CANCELLED;
                 case DISPUTED -> campaign.getStatus() == CampaignStatus.DISPUTED;
-                case NEEDS_REVIEW -> escrow != null && escrow.needsReview();
+                case NEEDS_REVIEW -> escrow != null && (escrow.needsReview() || escrow.refunds().needsAttention());
                 case REFUND_PENDING -> refundPending();
                 case SETTLEMENT_PENDING -> settlementPending();
                 case HELD -> escrow != null && escrow.escrowStatus() == EscrowStatus.HELD;

@@ -1602,6 +1602,13 @@ operation, demo receipt and refund ledger entry. Scheduled retries use the same 
 side effects, so replay reconstructs the same receipt even when the checkout is gone. Whish leaves an authorized row
 with an error visible to operators.
 
+A failed attempt keeps the operation authorized and retries it after five minutes. After 10 failed attempts, or at the
+first attempt when the provider cannot refund at all (`REFUND_PROVIDER_UNSUPPORTED`), the shared `StuckOperationAlert`
+helper (`com.flavors.service`, reused by EEC-110) logs one `ALERT: stuck refund` ERROR line with the campaign, escrow
+and operation ids, the attempts and the last error. It repeats at most once a day (`stuck_alerted_at`, V20). The admin
+payment-monitoring view lists the escrow under "Needs manual review" and shows the attempts, authorization time and
+last error. Retries continue after the alert.
+
 Returning a refused charge preserves the accepted charge, its escrow allocation, the campaign money outcome and review
 eligibility. Payment closes an unheld escrow only after a definitive window refusal and confirmation of all recorded
 returns for it. Dispute completion requires its own refund operation. V20 preserves correlation IDs across confirmation

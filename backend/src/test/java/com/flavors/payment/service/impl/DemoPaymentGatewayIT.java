@@ -263,6 +263,47 @@ class DemoPaymentGatewayIT {
         return jdbc.queryForObject("SELECT id FROM payment_transaction WHERE provider_ref = ?", Long.class, reference);
     }
 
+    @Test // EEC-108: a refund that keeps failing is flagged after 10 attempts, alerted once a day, and still retried
+    void aRefundThatKeepsFailingIsFlaggedAfterTenAttemptsAndStillConfirmsLater() {
+        CampaignFixture campaign = acceptedCampaign();
+        String reference = start(campaign);
+        jdbc.update("UPDATE campaign SET payment_deadline = now() WHERE id = ?", campaign.id());
+        assertThat(provider.submitTestCard(reference, APPROVED_CARD)).isTrue();
+        payments.reconcile(reference);
+        long operation = operationOf(reference);
+        String key = "escrow-refund:" + chargeOf(reference);
+        doThrow(new IllegalStateException("demo temporarily unavailable")).when(provider)
+                .refundOperation(key, reference, 20_003, 20_003, "USD");
+
+        java.sql.Timestamp firstAlert = null;
+        for (int attempt = 1; attempt <= 11; attempt++) {
+            assertThat(refunds.processRefund(operation)).isFalse();
+            var row = jdbc.queryForMap("SELECT attempts, stuck_alerted_at FROM escrow_refund_operation WHERE id = ?",
+                    operation);
+            assertThat(row).containsEntry("attempts", attempt);
+            assertThat(row.get("stuck_alerted_at") != null).as("alerted after attempt %d", attempt)
+                    .isEqualTo(attempt >= 10);
+            if (attempt == 10) {
+                firstAlert = (java.sql.Timestamp) row.get("stuck_alerted_at");
+            } else if (attempt == 11) {
+                assertThat(row.get("stuck_alerted_at")).as("not repeated within a day").isEqualTo(firstAlert);
+            }
+            var pending = monitoring.snapshots(List.of(campaign.id())).get(campaign.id()).refunds();
+            assertThat(pending.needsAttention()).isEqualTo(attempt >= 10);
+            assertThat(pending.attempts()).isEqualTo(attempt);
+            assertThat(pending.lastErrorCode()).isEqualTo("PROVIDER_REFUND_FAILED");
+            jdbc.update("UPDATE escrow_refund_operation SET next_attempt_at = now() - interval '1 second' WHERE id = ?",
+                    operation);
+        }
+
+        org.mockito.Mockito.doCallRealMethod().when(provider).refundOperation(key, reference, 20_003, 20_003, "USD");
+        assertThat(refunds.processRefund(operation)).isTrue();
+        var settled = monitoring.snapshots(List.of(campaign.id())).get(campaign.id()).refunds();
+        assertThat(settled.needsAttention()).isFalse();
+        assertThat(settled.attempts()).isNull();
+        assertThat(settled.confirmedCount()).isEqualTo(1);
+    }
+
     @Test
     void declinedCardFailsAndCannotBeChangedToApprovedOnTheSameAttempt() throws Exception {
         CampaignFixture campaign = acceptedCampaign();

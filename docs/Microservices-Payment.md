@@ -91,7 +91,8 @@ charge uses its own transaction and preserves the accepted escrow allocation and
 
 Only demo can execute a refund. Its receipt is derived from `escrow-refund:<chargeTransactionId>` and can be recovered
 after a restart from the persisted charge and operation. It simulates the outcome without transferring funds. Whish
-is collection-only, so its operations stay `AUTHORIZED` with `REFUND_PROVIDER_UNSUPPORTED` for operational review. See
+is collection-only, so its operations stay `AUTHORIZED` with `REFUND_PROVIDER_UNSUPPORTED` for operational review.
+That first failed attempt raises the stuck-refund alert; other refunds raise it after 10 failed attempts. See
 the [drain runbook](EEC-95-payment-cutover-runbook.md) before stopping or moving the payment owner.
 
 ## Follow-ups (not in the cutover)

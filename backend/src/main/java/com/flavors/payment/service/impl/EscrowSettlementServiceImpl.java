@@ -26,6 +26,7 @@ import com.flavors.platform.messaging.RetryLaterException;
 import com.flavors.platform.outbox.OutboxWriter;
 import com.flavors.platform.web.CorrelationContext;
 import com.flavors.service.AuditLogger;
+import com.flavors.service.StuckOperationAlert;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -278,9 +279,10 @@ public class EscrowSettlementServiceImpl implements EscrowSettlementService {
             return false;
         }
         if (!(provider instanceof DemoPaymentProvider demo) || !DemoPaymentProvider.NAME.equals(escrow.getProvider())) {
-            operation.recordAttemptFailed("REFUND_PROVIDER_UNSUPPORTED", now.plus(RETRY_AFTER), now);
+            operation.recordAttemptFailed(EscrowRefundOperation.PROVIDER_UNSUPPORTED, now.plus(RETRY_AFTER), now);
             LOGGER.warn("Refund {} of escrow {} cannot run: provider {} has no refund capability.", operationId,
                     escrowId, escrow.getProvider());
+            alertIfStuck(escrow, operation, now);
             return false;
         }
 
@@ -291,6 +293,7 @@ public class EscrowSettlementServiceImpl implements EscrowSettlementService {
                 || !(unheldReturn ? "REFUSED" : "ACTIVATED").equals(charge.getActivationOutcome())) {
             operation.recordAttemptFailed("REFUND_CHARGE_UNVERIFIED", now.plus(RETRY_AFTER), now);
             LOGGER.warn("Refund {} has no matching verified charge.", operationId);
+            alertIfStuck(escrow, operation, now);
             return false;
         }
         String reference;
@@ -301,11 +304,28 @@ public class EscrowSettlementServiceImpl implements EscrowSettlementService {
                     charge.getAmountCents(), operation.getAmountCents(), CURRENCY);
         } catch (RuntimeException e) {
             operation.recordAttemptFailed("PROVIDER_REFUND_FAILED", now.plus(RETRY_AFTER), now);
+            alertIfStuck(escrow, operation, now);
             return false;
         }
 
         withCorrelation(operation.getCorrelationId(), () -> recordRefund(escrow, operation, reference, now));
         return true;
+    }
+
+    /** EEC-108: after 10 failed attempts, or at once when the provider cannot refund at all. Retries go on. */
+    private static void alertIfStuck(EscrowPayment escrow, EscrowRefundOperation operation, Instant now) {
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("campaignId", escrow.getCampaignId());
+        details.put("escrowId", escrow.getId());
+        details.put("operationId", operation.getId());
+        details.put("reason", operation.getReason());
+        details.put("attempts", operation.getAttempts());
+        details.put("lastError", operation.getLastErrorCode());
+        if (StuckOperationAlert.raiseIfDue("refund", operation.getAttempts(),
+                EscrowRefundOperation.PROVIDER_UNSUPPORTED.equals(operation.getLastErrorCode()),
+                operation.getStuckAlertedAt(), now, details)) {
+            operation.markStuckAlerted(now);
+        }
     }
 
     private static void withCorrelation(String correlationId, Runnable work) {

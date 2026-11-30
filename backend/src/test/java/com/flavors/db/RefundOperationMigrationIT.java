@@ -43,10 +43,11 @@ class RefundOperationMigrationIT {
                     .containsEntry("status", "SUCCEEDED").containsEntry("amount_cents", 20_000L);
             assertThat(jdbc.queryForMap("SELECT status, refunded_cents FROM escrow_payment WHERE id = ?", refundedEscrow))
                     .containsEntry("status", "REFUNDED").containsEntry("refunded_cents", 20_000L);
-            assertThat(jdbc.queryForList("SELECT id, status, operation_key, correlation_id FROM escrow_refund_operation"))
+            assertThat(jdbc.queryForList("SELECT id, status, operation_key, correlation_id, stuck_alerted_at "
+                    + "FROM escrow_refund_operation"))
                     .singleElement().satisfies(row -> assertThat(row).containsEntry("id", pending)
                             .containsEntry("status", "AUTHORIZED").containsEntry("operation_key", "escrow-refund:" + charge)
-                            .containsEntry("correlation_id", null));
+                            .containsEntry("correlation_id", null).containsEntry("stuck_alerted_at", null));
         }
     }
 

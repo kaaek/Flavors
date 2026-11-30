@@ -19,6 +19,8 @@ public class EscrowRefundOperation {
     public static final String CONFIRMED = "CONFIRMED";
     public static final String DISPUTE_REMAINDER = "DISPUTE_REMAINDER";
     public static final String NOT_HELD_RETURN = "NOT_HELD_RETURN";
+    /** The provider cannot refund at all (Whish is collection-only, design Q2): retrying cannot help. */
+    public static final String PROVIDER_UNSUPPORTED = "REFUND_PROVIDER_UNSUPPORTED";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -68,6 +70,8 @@ public class EscrowRefundOperation {
     private String lastErrorCode;
 
     private Instant nextAttemptAt;
+
+    private Instant stuckAlertedAt;
 
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
@@ -140,6 +144,11 @@ public class EscrowRefundOperation {
         updatedAt = Objects.requireNonNull(now);
     }
 
+    /** A "stuck refund" alert was logged now (StuckOperationAlert); the next one waits a day. */
+    public void markStuckAlerted(Instant now) {
+        stuckAlertedAt = Objects.requireNonNull(now);
+    }
+
     public boolean isConfirmed() {
         return CONFIRMED.equals(status);
     }
@@ -202,5 +211,9 @@ public class EscrowRefundOperation {
 
     public Instant getNextAttemptAt() {
         return nextAttemptAt;
+    }
+
+    public Instant getStuckAlertedAt() {
+        return stuckAlertedAt;
     }
 }
