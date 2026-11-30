@@ -23,6 +23,9 @@ export function AdminHome() {
           <Link className="fl-btn fl-btn--outline" to="/admin/disputes">
             Resolve disputes
           </Link>
+          <Link className="fl-btn fl-btn--outline" to="/admin/users">
+            Manage users
+          </Link>
         </div>
       </header>
 
