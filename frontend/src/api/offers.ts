@@ -100,3 +100,17 @@ export const offerStateHint: Record<OfferState, string> = {
   FULL: 'It reached its maximum number of uses.',
   ENDED: 'The campaign is over.',
 }
+
+/** The chip colour of each state. */
+export const offerStateTone: Record<
+  OfferState,
+  'neutral' | 'success' | 'warning' | 'danger' | 'info'
+> = {
+  NOT_LIVE_YET: 'neutral',
+  LIVE: 'success',
+  IN_REVIEW: 'neutral',
+  PAUSED: 'warning',
+  EXPIRED: 'danger',
+  FULL: 'info',
+  ENDED: 'neutral',
+}

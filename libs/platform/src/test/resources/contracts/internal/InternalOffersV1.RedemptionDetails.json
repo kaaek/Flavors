@@ -1,0 +1,16 @@
+{
+  "qrCodesIssued": 12,
+  "branches": [
+    { "branchId": 11, "branchName": "Hamra", "redemptions": 3, "revenueCents": 30000, "discountCents": 6000 }
+  ],
+  "recent": [
+    {
+      "redeemedAt": "2030-01-02T08:00:00Z",
+      "branchId": 11,
+      "branchName": "Hamra",
+      "billCents": 10000,
+      "discountCents": 2000,
+      "maskedPhone": "+961 *****56"
+    }
+  ]
+}

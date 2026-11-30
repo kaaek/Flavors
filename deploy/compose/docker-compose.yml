@@ -6,13 +6,11 @@
 #
 # Always on: one Postgres per service (+ one for the monolith), RabbitMQ, the monolith (`backend`), `identity`
 # (since EEC-95 P1a: logins are JWTs it issues), `brand`, `proof`, `payment` (since the EEC-95 payment cutover: it
-# executes every money action and the gateway routes the public payment URLs to it), `offer`, `creator`, `web`, `gateway`.
-# The other service containers are placeholders behind compose profiles: they stay off until the service exists
-# (its Maven project under services/<name>) and you ask for them:
-#
-#   docker compose -f deploy/compose/docker-compose.yml --profile services up -d --build     # all of them
-#
-# Then point the gateway route at the service (deploy/gateway/nginx.conf, `set $up_<service>`) and reload it.
+# executes every money action and the gateway routes the public payment URLs to it), `offer`, `creator`,
+# `notification` (EEC-103: it consumes events and writes notifications; /api/notifications still goes to the
+# monolith until EEC-59 adds the read endpoints), `web`, `gateway`.
+# `campaign` is still a placeholder behind the `services` profile: the campaign core runs in `backend` until it is
+# extracted (EEC-112).
 # Money-flow end-to-end run (EEC-95 P2b): bring the stack up with the demo gateway and simulated payouts, then
 #   WHISH_MODE=demo FLAVORS_PAYOUT_MODE=simulated FLAVORS_APP_BASE_URL=http://localhost:8088 \
 #     docker compose -f deploy/compose/docker-compose.yml up -d --build
@@ -150,6 +148,7 @@ services:
       retries: 10
     networks: [flavors]
 
+  # Reserved for the database split. Notification uses monolith-db during Phase 1.
   notification-db:
     <<: *postgres
     environment:
@@ -474,18 +473,28 @@ services:
 
   notification:
     <<: *service-defaults
-    profiles: ["notification", "services"]
     image: flavors/notification:dev
     build:
-      context: ../../services/notification      # does not exist yet (Phase 1)
+      context: ../..
+      dockerfile: services/notification/Dockerfile
     depends_on:
-      notification-db: { condition: service_healthy }
+      backend: { condition: service_healthy }   # backend's Flyway creates the shared notification and inbox tables
+      identity: { condition: service_healthy }
+      monolith-db: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
     environment:
       <<: *service-env
-      SPRING_DATASOURCE_URL: jdbc:postgresql://notification-db:5432/notification
-      SPRING_DATASOURCE_USERNAME: notification
-      SPRING_DATASOURCE_PASSWORD: notification-dev-pw
+      PGHOST: monolith-db
+      PGPORT: "5432"
+      PGDATABASE: monolith
+      PGUSER: monolith
+      PGPASSWORD: *monolith-dev-password
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health/readiness HTTP/1.0\r\n\r\n' >&3 && grep -q '\"UP\"' <&3"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 20s
 
 networks:
   flavors:

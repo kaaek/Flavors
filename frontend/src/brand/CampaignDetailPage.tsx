@@ -205,6 +205,9 @@ function CampaignDetail({ campaignId }: { campaignId: number }) {
             <CampaignStatusChip status={campaign.status} />
           </p>
         </div>
+        <Link className="fl-btn fl-btn--outline" to={`/brand/analytics?campaign=${campaign.id}`}>
+          View performance
+        </Link>
       </header>
       {paymentResult === 'held' && campaign.escrowStatus === 'HELD' && (
         <div className="fl-alert fl-alert--success" role="status">

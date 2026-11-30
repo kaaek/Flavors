@@ -1,8 +1,9 @@
 """The main journey (EEC-105), through the gateway (compose) or the Ingress (Minikube) only.
 
-Every request path and body below comes from the controller and DTO named next to it. SQL is used for two things only,
-both said in the step: creating the admin account (nobody can register as an admin), and approving the creator if the
-admin could not log in. Everything else is HTTP, like a browser.
+Every request path and body below comes from the controller and DTO named next to it. SQL is used for three things only,
+each said in its step: creating the admin account (nobody can register as an admin), approving the creator if the admin
+could not log in, and reading the brand's notifications (EEC-103 writes them, but there is no HTTP read until EEC-59).
+Everything else is HTTP, like a browser.
 """
 import datetime
 import random
@@ -17,8 +18,12 @@ from .totp import totp
 PASSWORD = "e2e-Passw0rd!"  # creators need 8 to 72 characters (CreatorRegistrationRequest)
 DEMO_CHECKOUT_PATH = "/api/public/payments/demo"  # DemoPaymentProvider.CHECKOUT_PATH
 APPROVED_CARD = "4242424242424242"  # DemoPaymentProvider.APPROVED_CARD
-# EEC-49 (cashier scan) is not on develop yet. The gateway and the Ingress already send this path to the offer service.
-SCAN_PATH = "/api/brand/redemptions"
+# EEC-49, the cashier scan: BrandRedemptionController (offer service). The gateway and the Ingress send
+# /api/brand/redemptions/** to the offer service. /scan registers a redemption; /scan/check only checks a code.
+SCAN_PATH = "/api/brand/redemptions/scan"
+SCAN_CHECK_PATH = SCAN_PATH + "/check"
+OFFER_PERCENT = 15  # the follower offer's discount (brand_sets_up_offer)
+BILL_CENTS = 10000  # the diner's bill before the discount, in cents (USD 100.00)
 
 
 def _suffix(ctx):
@@ -97,18 +102,23 @@ def no_token_401(ctx):
 
 # ---- 2. registration and login -------------------------------------------------------------------------------------------
 
-def register_brand(ctx):
+def _new_brand(ctx, email, business_name):
     # BrandRegistrationController (brand service): POST /api/public/auth/register/brand, BrandRegistrationRequest -> 201
-    sfx = _suffix(ctx)
-    email = f"e2e-brand-{sfx}@example.com"
     s = _session(ctx, "brand registration")
     s.prime()
     body = s.call("POST", "/api/public/auth/register/brand", {
-        "businessName": f"E2E Kitchen {sfx}", "contactPerson": "Karim E2E", "email": email, "phone": "+9611234567",
+        "businessName": business_name, "contactPerson": "Karim E2E", "email": email, "phone": "+9611234567",
         "password": PASSWORD, "branches": [{"name": "Main branch", "location": "Hamra, Beirut"}],
         "cuisine": "Lebanese", "description": "Created by the end-to-end suite."}, expect=(201,))
     if body.get("role") != "BRAND":
         raise Fail(f"registered with role {body.get('role')}, expected BRAND")
+    return body
+
+
+def register_brand(ctx):
+    sfx = _suffix(ctx)
+    email = f"e2e-brand-{sfx}@example.com"
+    body = _new_brand(ctx, email, f"E2E Kitchen {sfx}")
     ctx.set("brand_email", email)
     ctx.set("brand_id", int(body["id"]))
     return f"brand {body['id']} ({email})"
@@ -287,14 +297,15 @@ def brand_sets_up_offer(ctx):
     # Allowed until the campaign is ACTIVE (OfferServiceImpl.EDITABLE). Empty days and hours mean every day, all day.
     campaign_id = ctx.get("campaign_id")
     offer = ctx.get("brand").call("PUT", f"/api/brand/campaigns/{campaign_id}/offer", {
-        "discountPercent": 15, "expiresOn": _day(14), "allBranches": True, "perPersonLimit": 1})
-    if offer.get("campaignId") != campaign_id or offer.get("discountPercent") != 15 or not offer.get("editable"):
+        "discountPercent": OFFER_PERCENT, "expiresOn": _day(14), "allBranches": True, "perPersonLimit": 1})
+    if (offer.get("campaignId") != campaign_id or offer.get("discountPercent") != OFFER_PERCENT
+            or not offer.get("editable")):
         raise Fail(f"unexpected offer: {offer}")
     again = ctx.get("brand").call("GET", f"/api/brand/campaigns/{campaign_id}/offer")
     if again.get("id") != offer["id"]:
         raise Fail(f"GET offer returned {again}")
     ctx.set("offer_id", int(offer["id"]))
-    return f"offer {offer['id']}: 15% for followers, state {offer.get('state')}"
+    return f"offer {offer['id']}: {OFFER_PERCENT}% for followers, state {offer.get('state')}"
 
 
 def creator_accepts(ctx):
@@ -379,15 +390,100 @@ def diner_claims_offer(ctx):
     return "QR code issued (status UNUSED)" + (f" after {len(seen)} retries" if seen else "")
 
 
+def _discount(bill_cents, percent):
+    # RedemptionService: bill x percent / 100, rounded to the nearest cent, an exact half cent up.
+    return (bill_cents * percent + 50) // 100
+
+
+def _scan(session, token, branch_id, bill_cents=BILL_CENTS):
+    # RedemptionScanRequest {qrToken, branchId, billCents}. The brand comes from the login, never from the body.
+    return session.request("POST", SCAN_PATH, {"qrToken": token, "branchId": branch_id, "billCents": bill_cents})
+
+
+def _refused(r, status, reason):
+    """Is this the answer EEC-49 gives to a refused scan? A Problem Detail with this status and this `reason`
+    (ScanRejectedException.Reason, OfferExceptionHandler)."""
+    return r.status == status and (r.json() or {}).get("reason") == reason
+
+
 def brand_scans_qr(ctx):
-    # EEC-49 (scan and redemption) is still in progress: there is no controller to read yet, so this only checks whether the
-    # route exists. 404 or 405 means "not on develop yet". So does 401 for this logged-in brand: the offer service does not
-    # permit the error dispatch (only payment's security config does), so its 404 for an unknown path may come back as 401.
-    r = ctx.get("brand").request("POST", SCAN_PATH, {})
+    # BrandRedemptionController (offer service, EEC-49). The cashier uses the brand's own login (role BRAND) and picks one
+    # of the brand's branches, as the Scan QR page does:
+    #   POST /api/brand/redemptions/scan/check {qrToken, branchId}         -> 204: the code is this brand's
+    #   POST /api/brand/redemptions/scan {qrToken, branchId, billCents}    -> 201 RedemptionService.Confirmation
+    #        {redemptionId, billCents, discountPercent, discountCents, finalCents, redeemedAt}
+    brand = ctx.get("brand")
+    token = ctx.get("qr_token")
+    branch_id = brand.call("GET", "/api/brand/branches")[0]["id"]  # BrandBranchController (brand service)
+    r = brand.request("POST", SCAN_CHECK_PATH, {"qrToken": token, "branchId": branch_id})
     if r.status in (401, 404, 405):
-        raise Skip(f"not on develop yet (EEC-49): POST {SCAN_PATH} -> {r.status}")
-    raise Fail(f"POST {SCAN_PATH} now answers {r.status}: EEC-49 seems to have landed, so write this step from its "
-               "controller and DTO (the QR token is in ctx 'qr_token')")
+        # An older stack without EEC-49. 401 too: the offer service does not permit the error dispatch (only payment's
+        # security config does), so its 404 for an unknown path may come back as 401 for this logged-in brand.
+        raise Skip(f"not on develop yet (EEC-49): POST {SCAN_CHECK_PATH} -> {r.status}")
+    if r.status != 204:
+        raise Fail(f"checking the diner's code: POST {SCAN_CHECK_PATH} -> {r.status}: {r.short()}")
+    r = _scan(brand, token, branch_id)
+    if r.status != 201:
+        raise Fail(f"POST {SCAN_PATH} -> {r.status}: {r.short()}")
+    done = r.json() or {}
+    discount = _discount(BILL_CENTS, OFFER_PERCENT)
+    expected = {"billCents": BILL_CENTS, "discountPercent": OFFER_PERCENT, "discountCents": discount,
+                "finalCents": BILL_CENTS - discount}
+    seen = {key: done.get(key) for key in expected}
+    if seen != expected or not done.get("redemptionId") or "qrToken" in done:
+        raise Fail(f"the scan answered {done}, expected {expected} and a redemptionId")
+    # OfferClaimController GET /api/public/claims, header X-Claim-Token: the diner's QR page now shows REDEEMED.
+    shown = _session(ctx, "diner").call("GET", "/api/public/claims", headers={"X-Claim-Token": token})
+    if shown.get("status") != "REDEEMED":
+        raise Fail(f"after the scan the QR page shows {shown.get('status')}, expected REDEEMED")
+    # The same code again, with another bill: refused with 409 ALREADY_USED, and the first redemption stays.
+    again = _scan(brand, token, branch_id, BILL_CENTS * 2)
+    if not _refused(again, 409, "ALREADY_USED"):
+        raise Fail(f"scanning the same code twice must answer 409 ALREADY_USED, got {again.status}: {again.short()}")
+    ctx.set("scanned", True)
+    return (f"code checked (204); redemption {done['redemptionId']}: bill {BILL_CENTS} cents, {OFFER_PERCENT}% = "
+            f"{discount} off, {BILL_CENTS - discount} to pay (201); QR page REDEEMED; same code again -> 409 ALREADY_USED")
+
+
+def other_brand_scan_refused(ctx):
+    """EEC-49: another brand's real code must get exactly the same answer as an unknown code (400 INVALID_TOKEN), so a
+    brand cannot find out which codes exist. A second brand is registered for this, the same way as the first."""
+    sfx = _suffix(ctx)
+    email = f"e2e-brand2-{sfx}@example.com"
+    _new_brand(ctx, email, f"E2E Other Kitchen {sfx}")
+    other = _login(ctx, "second brand", email, "BRAND")
+    branch_id = other.call("GET", "/api/brand/branches")[0]["id"]
+    foreign = _scan(other, ctx.get("qr_token"), branch_id)
+    unknown = _scan(other, uuid.uuid4().hex + uuid.uuid4().hex[:11], branch_id)  # 43 characters, like a real code
+    for what, r in (("the first brand's code", foreign), ("an unknown code", unknown)):
+        if not _refused(r, 400, "INVALID_TOKEN"):
+            raise Fail(f"a second brand scanning {what} must get 400 INVALID_TOKEN, got {r.status}: {r.short()}")
+    if foreign.json() != unknown.json():
+        raise Fail(f"the two refusals differ: {foreign.short()} / {unknown.short()}")
+    return "a second brand gets 400 INVALID_TOKEN for the first brand's code, the same answer as for an unknown code"
+
+
+def brand_sees_redemption(ctx):
+    # BrandCampaignAnalyticsController (campaign = backend, EEC-51): GET /api/brand/campaigns/{id}/analytics ->
+    # BrandCampaignAnalyticsResponse. It reads the offer service's redemption totals on every call, so the scan shows now.
+    path = f"/api/brand/campaigns/{ctx.get('campaign_id')}/analytics"
+    r = ctx.get("brand").request("GET", path)
+    if r.status in (404, 405):
+        raise Skip(f"not on this stack (EEC-51): GET {path} -> {r.status} {r.short()[:80]}")
+    if r.status != 200:
+        raise Fail(f"GET {path} -> {r.status}: {r.short()}")
+    body = r.json() or {}
+    results = body.get("results") or {}
+    discount = _discount(BILL_CENTS, OFFER_PERCENT)
+    expected = {"redemptions": 1, "revenueCents": BILL_CENTS, "discountCents": discount, "qrCodesIssued": 1}
+    seen = {key: results.get(key) for key in expected}
+    if seen != expected:
+        raise Fail(f"the campaign results show {seen}, expected {expected}")
+    recent = body.get("recentRedemptions") or []
+    if len(recent) != 1 or recent[0].get("billCents") != BILL_CENTS or recent[0].get("discountCents") != discount:
+        raise Fail(f"the list of redemptions shows {recent}, expected the one scan")
+    return (f"1 redemption, revenue {BILL_CENTS} cents, discounts {discount} cents, 1 QR code issued; "
+            f"cost {results.get('costCents')} cents, ROI {results.get('roiPercent')}%")
 
 
 # ---- 8. proof and release ------------------------------------------------------------------------------------------------
@@ -407,6 +503,37 @@ def creator_submits_proof(ctx):
          lambda: campaign_status(ctx) == "PROOF_SUBMITTED", 60)
     ctx.set("submission_id", int(submitted[0]["id"]))
     return f"submission {submitted[0]['id']} sent; campaign PROOF_SUBMITTED"
+
+
+def brand_gets_proof_notification(ctx):
+    """EEC-103: campaign publishes its status change, and the notification service (NotificationMessaging) reads it from
+    RabbitMQ and writes one PROOF_SUBMITTED notification for the brand. There is no HTTP read yet (EEC-59), so this reads
+    the shared `notification` table (backend V5) with SQL. The event is asynchronous: wait up to 20 s."""
+    if ctx.stack.tool_missing():
+        raise Skip(f"`{ctx.stack.tool()}` is not on PATH, so the notification table cannot be read")
+    sql = (f"SELECT count(*) FROM notification WHERE user_id = {ctx.get('brand_id')} "
+           f"AND campaign_id = {ctx.get('campaign_id')} AND type = 'PROOF_SUBMITTED'")
+
+    def count():
+        try:
+            return int(ctx.stack.psql(sql).splitlines()[0])
+        except Fail as e:  # no such table or column, or the database cannot be reached from here
+            raise Skip(f"could not read the notification table: {e}")
+
+    deadline = time.time() + 20
+    found = count()
+    while found == 0 and time.time() < deadline:
+        time.sleep(2)
+        found = count()
+    if found == 1:
+        time.sleep(3)  # a second copy of the event would arrive by now
+        found = count()
+    if found == 0:
+        raise Fail("no PROOF_SUBMITTED notification for the brand after 20 s: is the notification service running and "
+                   "connected to RabbitMQ? (EEC-103)")
+    if found != 1:
+        raise Fail(f"{found} PROOF_SUBMITTED notifications for the brand and this campaign, expected exactly 1")
+    return "exactly 1 PROOF_SUBMITTED notification for the brand (written by the notification service, read with SQL)"
 
 
 def brand_approves_proof(ctx):
@@ -456,7 +583,12 @@ STEPS = [
     ("brand pays with the demo gateway", brand_pays_demo, ("brand", "accepted")),
     ("diner claims the offer and gets a QR code", diner_claims_offer, ("offer_id", "paid")),
     ("brand scans the QR code (EEC-49)", brand_scans_qr, ("brand", "qr_token")),
+    ("another brand scans the code -> INVALID_TOKEN (EEC-49)", other_brand_scan_refused, ("qr_token", "scanned")),
+    ("brand sees the redemption in the campaign results (EEC-51)", brand_sees_redemption,
+     ("brand", "campaign_id", "scanned")),
     ("creator submits proof", creator_submits_proof, ("creator", "paid")),
+    ("brand gets one PROOF_SUBMITTED notification (EEC-103)", brand_gets_proof_notification,
+     ("brand_id", "campaign_id", "submission_id")),
     ("brand approves the proof", brand_approves_proof, ("brand", "submission_id")),
     ("release and payout", release_and_payout, ("brand", "creator", "proof_approved")),
 ]

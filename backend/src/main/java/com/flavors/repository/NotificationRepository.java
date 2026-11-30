@@ -1,11 +1,11 @@
 package com.flavors.repository;
 
 import com.flavors.entity.Notification;
-import java.util.List;
+import com.flavors.notification.api.NotificationWritePort;
 import org.springframework.data.jpa.repository.JpaRepository;
 
-public interface NotificationRepository extends JpaRepository<Notification, Long> {
+public interface NotificationRepository extends JpaRepository<Notification, Long>, NotificationWritePort {
 
-    /** "My notifications, newest first" (the index in V5 serves it). */
-    List<Notification> findByUserIdOrderByCreatedAtDesc(Long userId);
+    @Override
+    <S extends Notification> S save(S notification);
 }

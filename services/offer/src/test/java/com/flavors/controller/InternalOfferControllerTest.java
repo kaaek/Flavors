@@ -9,8 +9,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.flavors.contracts.internal.v1.InternalOffersV1;
 import com.flavors.repository.RedemptionRepository;
 import com.flavors.service.OfferService;
+import com.flavors.service.impl.RedemptionDetailsService;
 import com.flavors.support.WebSliceConfig;
 import java.time.DayOfWeek;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -33,6 +35,9 @@ class InternalOfferControllerTest {
     @MockitoBean
     RedemptionRepository redemptions;
 
+    @MockitoBean
+    RedemptionDetailsService redemptionDetails;
+
     @Test
     void anInternalCallGetsOnlyPublicOfferFields() throws Exception {
         when(offers.listLiveForCreator(7L)).thenReturn(List.of(new InternalOffersV1.LiveOffer(
@@ -54,5 +59,31 @@ class InternalOfferControllerTest {
         mvc.perform(get(InternalOffersV1.STOREFRONT_PATH, 7).header(InternalOffersV1.KEY_HEADER, "wrong-key"))
                 .andExpect(status().isUnauthorized());
         verifyNoInteractions(offers);
+    }
+
+    @Test
+    void redemptionDetailsCarryOnlyTheMaskedPhone() throws Exception {
+        when(redemptionDetails.details(42L)).thenReturn(new InternalOffersV1.RedemptionDetails(12,
+                List.of(new InternalOffersV1.BranchTotal(11L, "Hamra", 3, 30_000, 6_000)),
+                List.of(new InternalOffersV1.RedemptionRow(Instant.parse("2030-01-02T08:00:00Z"), 11L, "Hamra",
+                        10_000, 2_000, "+961 *****56"))));
+
+        mvc.perform(get(InternalOffersV1.REDEMPTION_DETAILS_PATH, 42)
+                        .header(InternalOffersV1.KEY_HEADER, "test-internal-key"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.qrCodesIssued").value(12))
+                .andExpect(jsonPath("$.branches[0].branchName").value("Hamra"))
+                .andExpect(jsonPath("$.recent[0].redeemedAt").value("2030-01-02T08:00:00Z"))
+                .andExpect(jsonPath("$.recent[0].maskedPhone").value("+961 *****56"))
+                .andExpect(jsonPath("$.recent[0].phone").doesNotExist());
+    }
+
+    @Test
+    void noOrWrongKeyNeverReadsRedemptionDetails() throws Exception {
+        mvc.perform(get(InternalOffersV1.REDEMPTION_DETAILS_PATH, 42)).andExpect(status().isUnauthorized());
+        mvc.perform(get(InternalOffersV1.REDEMPTION_DETAILS_PATH, 42)
+                        .header(InternalOffersV1.KEY_HEADER, "wrong-key"))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(redemptionDetails);
     }
 }

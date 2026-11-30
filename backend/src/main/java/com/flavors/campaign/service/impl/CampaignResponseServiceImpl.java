@@ -17,7 +17,7 @@ import com.flavors.exception.SocialAccountDisconnectedException;
 import com.flavors.exception.ValidationFailedException;
 import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.campaign.repository.CounterOfferRepository;
-import com.flavors.repository.NotificationRepository;
+import com.flavors.notification.api.NotificationWritePort;
 import com.flavors.repository.SocialAccountRepository;
 import com.flavors.service.AuditLogger;
 import com.flavors.campaign.service.CampaignResponseService;
@@ -56,7 +56,7 @@ public class CampaignResponseServiceImpl implements CampaignResponseService {
 
     private final CampaignRepository campaignRepository;
     private final CounterOfferRepository counterOfferRepository;
-    private final NotificationRepository notificationRepository;
+    private final NotificationWritePort notificationRepository;
     private final AuditLogger auditLogger;
     private final TransactionOperations transactions;
     private final SocialAccountRepository socialAccountRepository;
@@ -66,7 +66,7 @@ public class CampaignResponseServiceImpl implements CampaignResponseService {
     public CampaignResponseServiceImpl(
             CampaignRepository campaignRepository,
             CounterOfferRepository counterOfferRepository,
-            NotificationRepository notificationRepository,
+            NotificationWritePort notificationRepository,
             AuditLogger auditLogger,
             TransactionOperations transactions,
             SocialAccountRepository socialAccountRepository) {
@@ -78,7 +78,7 @@ public class CampaignResponseServiceImpl implements CampaignResponseService {
     CampaignResponseServiceImpl(
             CampaignRepository campaignRepository,
             CounterOfferRepository counterOfferRepository,
-            NotificationRepository notificationRepository,
+            NotificationWritePort notificationRepository,
             AuditLogger auditLogger,
             TransactionOperations transactions,
             SocialAccountRepository socialAccountRepository,

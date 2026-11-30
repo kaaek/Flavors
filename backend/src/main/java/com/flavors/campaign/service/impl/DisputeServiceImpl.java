@@ -27,7 +27,7 @@ import com.flavors.proof.api.ProofFacade;
 import com.flavors.proof.api.SubmissionRef;
 import com.flavors.repository.BrandRepository;
 import com.flavors.repository.CreatorProfileRepository;
-import com.flavors.repository.NotificationRepository;
+import com.flavors.notification.api.NotificationWritePort;
 import com.flavors.service.AuditLogger;
 import com.flavors.util.Money;
 import java.net.URI;
@@ -59,7 +59,7 @@ public class DisputeServiceImpl implements DisputeService {
     private final ProofReviewRepository reviews;
     private final BrandRepository brands;
     private final CreatorProfileRepository creators;
-    private final NotificationRepository notifications;
+    private final NotificationWritePort notifications;
     private final AuditLogger audit;
     private final CampaignOutbox outbox;
     private final PaymentFacade payments;
@@ -70,7 +70,7 @@ public class DisputeServiceImpl implements DisputeService {
     @Autowired
     public DisputeServiceImpl(CampaignRepository campaigns, DisputeRepository disputes,
                               DisputeEvidenceRepository evidence, ProofReviewRepository reviews, BrandRepository brands,
-                              CreatorProfileRepository creators, NotificationRepository notifications,
+                              CreatorProfileRepository creators, NotificationWritePort notifications,
                               AuditLogger audit, CampaignOutbox outbox, PaymentFacade payments, ProofFacade proofs,
                               ProofReviewMapper reviewMapper) {
         this(campaigns, disputes, evidence, reviews, brands, creators, notifications, audit, outbox, payments, proofs,
@@ -79,7 +79,7 @@ public class DisputeServiceImpl implements DisputeService {
 
     DisputeServiceImpl(CampaignRepository campaigns, DisputeRepository disputes, DisputeEvidenceRepository evidence,
                        ProofReviewRepository reviews, BrandRepository brands, CreatorProfileRepository creators,
-                       NotificationRepository notifications, AuditLogger audit, CampaignOutbox outbox,
+                       NotificationWritePort notifications, AuditLogger audit, CampaignOutbox outbox,
                        PaymentFacade payments, ProofFacade proofs, ProofReviewMapper reviewMapper, Clock clock) {
         this.campaigns = campaigns;
         this.disputes = disputes;

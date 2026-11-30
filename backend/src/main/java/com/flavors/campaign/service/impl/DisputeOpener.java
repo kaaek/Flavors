@@ -9,7 +9,7 @@ import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.campaign.repository.DisputeRepository;
 import com.flavors.campaign.service.CancellationDisputeGateway;
 import com.flavors.entity.Notification;
-import com.flavors.repository.NotificationRepository;
+import com.flavors.notification.api.NotificationWritePort;
 import com.flavors.service.AuditLogger;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -33,11 +33,11 @@ public class DisputeOpener implements CancellationDisputeGateway {
     private final DisputeRepository disputes;
     private final CampaignOutbox outbox;
     private final AuditLogger audit;
-    private final NotificationRepository notifications;
+    private final NotificationWritePort notifications;
 
     @Autowired
     public DisputeOpener(CampaignRepository campaigns, DisputeRepository disputes, CampaignOutbox outbox,
-                         AuditLogger audit, NotificationRepository notifications) {
+                         AuditLogger audit, NotificationWritePort notifications) {
         this.campaigns = campaigns;
         this.disputes = disputes;
         this.outbox = outbox;

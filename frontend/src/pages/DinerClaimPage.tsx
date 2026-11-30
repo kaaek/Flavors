@@ -1,7 +1,7 @@
-import { useCallback } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { useLocation } from 'react-router-dom'
-import { getClaim } from '../api/claims'
+import { getClaim, isClaimToken, type OfferClaim } from '../api/claims'
 import { ApiError } from '../api/client'
 import { useFetchWith } from '../layout/useFetch'
 import { OfferTerms } from './OfferTerms'
@@ -9,7 +9,7 @@ import './creatorStorefront.css'
 
 export function DinerClaimPage() {
   const token = useLocation().hash.slice(1)
-  if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
+  if (!isClaimToken(token)) {
     return (
       <main className="storefront-shell">
         <h1>Claim not found</h1>
@@ -30,6 +30,31 @@ function ClaimContent({ token }: { token: string }) {
     }
   }, [token])
   const result = useFetchWith(load)
+  const [latest, setLatest] = useState<OfferClaim | null>(null)
+  const initial = result.status === 'ready' ? result.data : null
+  const current = latest ?? initial
+  const shouldPoll = current !== null && current.status !== 'REDEEMED'
+
+  useEffect(() => {
+    if (!shouldPoll) return
+    let stopped = false
+    let timer = window.setTimeout(poll, 5000)
+    async function poll() {
+      try {
+        const claim = await getClaim(token)
+        if (stopped) return
+        setLatest(claim)
+        if (claim.status === 'REDEEMED') return
+      } catch {
+        // Keep the last known status during a temporary connection failure.
+      }
+      if (!stopped) timer = window.setTimeout(poll, 5000)
+    }
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+    }
+  }, [shouldPoll, token])
 
   if (result.status === 'loading') {
     return (
@@ -38,7 +63,7 @@ function ClaimContent({ token }: { token: string }) {
       </main>
     )
   }
-  if (result.status === 'error' || result.data === null) {
+  if (current === null) {
     const missing = result.status === 'ready'
     return (
       <main className="storefront-shell">
@@ -48,7 +73,7 @@ function ClaimContent({ token }: { token: string }) {
     )
   }
 
-  const { offer, status } = result.data
+  const { offer, status } = current
   return (
     <main className="storefront-shell storefront-claim-page">
       <article className="storefront-offer">
@@ -63,7 +88,7 @@ function ClaimContent({ token }: { token: string }) {
             <p>Save this page to open your code again.</p>
           </>
         )}
-        {status === 'REDEEMED' && <p>This code has already been redeemed.</p>}
+        {status === 'REDEEMED' && <p role="status">Redeemed</p>}
         {status === 'UNAVAILABLE' && <p>This offer is no longer available.</p>}
         <OfferTerms offer={offer} />
       </article>

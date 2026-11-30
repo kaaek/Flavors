@@ -15,10 +15,13 @@ changes how the monolith is built or deployed today (Railway); this is the targe
 
 Every Java workload has startup, liveness (`/actuator/health/liveness`) and readiness (`/actuator/health/readiness`) probes.
 
-**Placeholders.** Campaign and notification still use placeholder images (payment is real since the EEC-95 payment cutover: one replica, and the `payment` Service and the Ingress route the public payment URLs to it; see [the runbook](../../docs/EEC-95-payment-cutover-runbook.md) for the order of a live cutover). Their Deployments are annotated `flavors.io/placeholder: "true"`,
-use image tags `placeholder-not-built` and have `replicas: 0`, so the base applies cleanly. Their Services point at the
-monolith (`selector: app.kubernetes.io/name: backend`), so every route keeps working. **Strangler cutover for one service:**
-build its image, set its Deployment's `replicas: 1`, and change its Service selector from `backend` to the service name.
+**Placeholder.** Campaign still uses a placeholder image: its Deployment is annotated `flavors.io/placeholder: "true"`,
+uses the image tag `placeholder-not-built` and has `replicas: 0`, so the base applies cleanly, and its Service points at
+the monolith (`selector: app.kubernetes.io/name: backend`), so every route keeps working. **Strangler cutover for one
+service:** build its image, set its Deployment's `replicas: 1`, and change its Service selector from `backend` to the
+service name. Notification (EEC-103) runs with one replica on the shared `monolith-db` and only consumes events; its
+Service still points at the monolith until EEC-59 adds the read endpoints. Payment is real since the EEC-95
+payment cutover (see [the runbook](../../docs/EEC-95-payment-cutover-runbook.md) for the order of a live cutover).
 `web` and `backend` need images too (step 3) but are real today.
 
 ## Start Minikube (about 12 GB RAM; the host has 32 GB)
@@ -42,6 +45,7 @@ docker build -f services/proof/Dockerfile -t flavors-proof:dev .         # the p
 docker build -f services/creator/Dockerfile -t flavors/creator:dev .     # the creator service (same)
 docker build -f services/offer/Dockerfile -t flavors/offer:dev .
 docker build -f services/payment/Dockerfile -t flavors/payment:dev .   # payment: executes every money action (the build copies backend/src/main/java, so build from the repo root)
+docker build -f services/notification/Dockerfile -t flavors/notification:dev .
 # other services, once they exist (Phase 1):  docker build -f services/<name>/Dockerfile -t flavors/<name>:dev .
 ```
 

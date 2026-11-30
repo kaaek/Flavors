@@ -6,7 +6,7 @@ import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.campaign.service.PaymentWindowService;
 import com.flavors.entity.Notification;
 import com.flavors.campaign.messaging.CampaignOutbox;
-import com.flavors.repository.NotificationRepository;
+import com.flavors.notification.api.NotificationWritePort;
 import com.flavors.service.AuditLogger;
 import java.time.Clock;
 import java.time.Instant;
@@ -23,20 +23,20 @@ public class PaymentWindowServiceImpl implements PaymentWindowService {
 
     private final CampaignRepository campaigns;
     private final CampaignOutbox outbox;
-    private final NotificationRepository notifications;
+    private final NotificationWritePort notifications;
     private final AuditLogger auditLogger;
     private final TransactionOperations tx;
     private final Clock clock;
 
     @Autowired
     public PaymentWindowServiceImpl(CampaignRepository campaigns, CampaignOutbox outbox,
-                                    NotificationRepository notifications, AuditLogger auditLogger,
+                                    NotificationWritePort notifications, AuditLogger auditLogger,
                                     TransactionOperations tx) {
         this(campaigns, outbox, notifications, auditLogger, tx, Clock.systemUTC());
     }
 
     PaymentWindowServiceImpl(CampaignRepository campaigns, CampaignOutbox outbox,
-                             NotificationRepository notifications, AuditLogger auditLogger,
+                             NotificationWritePort notifications, AuditLogger auditLogger,
                              TransactionOperations tx, Clock clock) {
         this.campaigns = campaigns;
         this.outbox = outbox;

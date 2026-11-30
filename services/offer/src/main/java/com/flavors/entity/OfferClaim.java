@@ -45,6 +45,10 @@ public class OfferClaim {
         this.createdAt = now;
     }
 
+    public static boolean isQrToken(String token) {
+        return token != null && token.matches("[A-Za-z0-9_-]{43}");
+    }
+
     public Long getId() {
         return id;
     }
@@ -59,5 +63,13 @@ public class OfferClaim {
 
     public Status getStatus() {
         return status;
+    }
+
+    public String getPhoneHash() {
+        return phoneHash;
+    }
+
+    public void markRedeemed() {
+        status = Status.REDEEMED;
     }
 }

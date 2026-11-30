@@ -125,6 +125,7 @@
                                         <include>com/flavors/util/Money.java</include>
                                         <include>com/flavors/entity/AuditLogEntry.java</include>
                                         <include>com/flavors/entity/Notification.java</include>
+                                        <include>com/flavors/notification/api/NotificationWritePort.java</include>
                                         <include>com/flavors/repository/AuditLogRepository.java</include>
                                         <include>com/flavors/repository/NotificationRepository.java</include>
                                         <include>com/flavors/service/AuditLogger.java</include>

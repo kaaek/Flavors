@@ -1,0 +1,8 @@
+{
+  "redeemedAt": "2030-01-02T08:00:00Z",
+  "branchId": 11,
+  "branchName": "Hamra",
+  "billCents": 10000,
+  "discountCents": 2000,
+  "maskedPhone": "+961 *****56"
+}

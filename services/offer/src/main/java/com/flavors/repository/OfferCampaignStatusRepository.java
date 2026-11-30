@@ -32,7 +32,7 @@ public interface OfferCampaignStatusRepository extends Repository<OfferCampaignS
 
     Optional<OfferCampaignStatus> findById(Long campaignId);
 
-    /** Serializes claim issuance with other claims and the consumer's versioned updates. */
+    /** Serializes claim issuance, redemption scans and the consumer's versioned updates. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select c from OfferCampaignStatus c where c.campaignId = :campaignId")
     Optional<OfferCampaignStatus> findByIdForUpdate(@Param("campaignId") long campaignId);

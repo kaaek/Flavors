@@ -3,6 +3,7 @@ export interface ProblemDetail {
   title?: string
   status?: number
   detail?: string
+  reason?: string
   errors?: Record<string, string>
 }
 

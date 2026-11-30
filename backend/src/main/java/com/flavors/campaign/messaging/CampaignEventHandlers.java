@@ -9,7 +9,7 @@ import com.flavors.contracts.events.v1.PaymentEscrowRefundedV1;
 import com.flavors.contracts.events.v1.PaymentPayoutConfirmedV1;
 import com.flavors.contracts.events.v1.ProofSubmissionSubmittedV1;
 import com.flavors.entity.Notification;
-import com.flavors.repository.NotificationRepository;
+import com.flavors.notification.api.NotificationWritePort;
 import com.flavors.service.AuditLogger;
 import java.time.Clock;
 import java.time.Duration;
@@ -36,17 +36,17 @@ public class CampaignEventHandlers {
     private final CampaignRepository campaigns;
     private final CampaignOutbox outbox;
     private final AuditLogger audit;
-    private final NotificationRepository notifications;
+    private final NotificationWritePort notifications;
     private final Clock clock;
 
     @Autowired
     public CampaignEventHandlers(CampaignRepository campaigns, CampaignOutbox outbox, AuditLogger audit,
-                                 NotificationRepository notifications) {
+                                 NotificationWritePort notifications) {
         this(campaigns, outbox, audit, notifications, Clock.systemUTC());
     }
 
     CampaignEventHandlers(CampaignRepository campaigns, CampaignOutbox outbox, AuditLogger audit,
-                          NotificationRepository notifications, Clock clock) {
+                          NotificationWritePort notifications, Clock clock) {
         this.campaigns = campaigns;
         this.outbox = outbox;
         this.audit = audit;

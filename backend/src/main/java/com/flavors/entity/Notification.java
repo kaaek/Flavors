@@ -9,8 +9,7 @@ import java.time.Instant;
 import org.hibernate.annotations.CreationTimestamp;
 
 /**
- * An in-app notification (table {@code notification}, V5). This class only writes them for now; the
- * notification story (UC-F18.1) adds reading and marking them as read.
+ * The legacy write mapping for the shared {@code notification} table (V5), used until these writers move to events.
  */
 @Entity
 public class Notification {
