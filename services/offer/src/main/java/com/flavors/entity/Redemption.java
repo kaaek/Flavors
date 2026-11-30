@@ -66,8 +66,16 @@ public class Redemption {
         return id;
     }
 
+    public Long getClaimId() {
+        return claimId;
+    }
+
     public Long getCampaignId() {
         return campaignId;
+    }
+
+    public Long getBranchId() {
+        return branchId;
     }
 
     public long getBillCents() {
@@ -76,5 +84,9 @@ public class Redemption {
 
     public long getDiscountCents() {
         return discountCents;
+    }
+
+    public Instant getRedeemedAt() {
+        return redeemedAt;
     }
 }

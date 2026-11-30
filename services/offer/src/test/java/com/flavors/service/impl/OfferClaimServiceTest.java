@@ -170,6 +170,22 @@ class OfferClaimServiceTest {
         assertThat(ciphertext).isNotEqualTo(privacy.encrypt(PHONE));
     }
 
+    @Test
+    void theBrandSeesOnlyTheCountryCodeAndTheLastTwoDigits() {
+        assertThat(privacy.masked(privacy.encrypt(PHONE))).isEqualTo("+1 ********23");
+        assertThat(privacy.masked(privacy.encrypt(ClaimPhonePrivacy.normalize("03 123 456"))))
+                .isEqualTo("+961 *****56");
+    }
+
+    @Test
+    void aNumberThatCannotBeReadIsHiddenCompletely() {
+        var otherKey = new ClaimPhonePrivacy(testKey(3), testKey(2));
+        assertThat(otherKey.masked(privacy.encrypt(PHONE))).isEqualTo(ClaimPhonePrivacy.HIDDEN_PHONE);
+        assertThat(privacy.masked(new byte[5])).isEqualTo(ClaimPhonePrivacy.HIDDEN_PHONE);
+        assertThat(new ClaimPhonePrivacy("", "").masked(privacy.encrypt(PHONE)))
+                .isEqualTo(ClaimPhonePrivacy.HIDDEN_PHONE);
+    }
+
     static String testKey(int marker) {
         byte[] bytes = new byte[32];
         bytes[0] = (byte) marker;

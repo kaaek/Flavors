@@ -21,7 +21,9 @@ public class CreatorSecurityConfig {
             throws Exception {
         PlatformSecurityConfiguration.configure(http, properties, errors, jwtDecoder,
                 new PlatformSecurityConfiguration.Options(PlatformJwt.converter(),
-                        auth -> auth.requestMatchers(HttpMethod.GET, InternalCreatorsV1.ENGAGEMENT_PATH).permitAll(),
+                        // These reads check the internal key in the controller instead of using a user token.
+                        auth -> auth.requestMatchers(HttpMethod.GET, InternalCreatorsV1.ENGAGEMENT_PATH,
+                                InternalCreatorsV1.ENGAGEMENT_FRESHNESS_PATH).permitAll(),
                         false));
         return http.build();
     }

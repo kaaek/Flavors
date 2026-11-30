@@ -71,6 +71,38 @@ public interface CampaignRepository extends JpaRepository<Campaign, Long> {
     Optional<CreatorPaymentCampaign> findCreatorPaymentCampaign(@Param("creatorId") long creatorId,
                                                                  @Param("campaignId") long campaignId);
 
+    /**
+     * EEC-51: the brand's campaigns for its results page, drafts left out, with what decides whether one is over (the
+     * money outcome, the dispute and the latest cancellation, the same joins as EEC-53 and EEC-58) and the creator's
+     * name. Filtering by brand in the query means another brand's campaign is simply not found.
+     */
+    String BRAND_ANALYTICS_CONTEXT = """
+            select c.id as id, c.name as name, c.status as status, c.creatorId as creatorId,
+                   cp.displayName as creatorName, c.agreedPriceCents as agreedPriceCents, c.updatedAt as updatedAt,
+                   c.moneyOutcome as moneyOutcome, d.status as disputeStatus, ca.outcome as cancellationOutcome
+            """ + PAYMENT_CONTEXT + " left join CreatorProfile cp on cp.userId = c.creatorId"
+            + " where c.brandId = :brandId and c.status <> 'DRAFT'";
+
+    @Query(BRAND_ANALYTICS_CONTEXT + " order by c.updatedAt desc, c.id desc")
+    List<BrandAnalyticsFacts> findBrandAnalyticsCampaigns(@Param("brandId") long brandId);
+
+    @Query(BRAND_ANALYTICS_CONTEXT + " and c.id = :campaignId")
+    Optional<BrandAnalyticsFacts> findBrandAnalyticsCampaign(@Param("brandId") long brandId,
+                                                             @Param("campaignId") long campaignId);
+
+    interface BrandAnalyticsFacts {
+        Long getId();
+        String getName();
+        CampaignStatus getStatus();
+        Long getCreatorId();
+        String getCreatorName();
+        Long getAgreedPriceCents();
+        Instant getUpdatedAt();
+        MoneyOutcome getMoneyOutcome();
+        DisputeStatus getDisputeStatus();
+        CancellationOutcome getCancellationOutcome();
+    }
+
     /** The creator's received campaigns, excluding private brand drafts, most recently updated first. */
     List<Campaign> findByCreatorIdAndStatusNotOrderByUpdatedAtDescIdDesc(Long creatorId, CampaignStatus status);
 
