@@ -1,4 +1,4 @@
-﻿import { useCallback } from 'react'
+import { useCallback } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { escrowLabel } from '../api/campaigns'
 import {
