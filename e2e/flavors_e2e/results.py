@@ -57,6 +57,16 @@ class Results:
     def failed(self):
         return [row for row in self.rows if row[0] == "FAIL"]
 
+    def result(self):
+        """PASS only when every step passed. A skipped step means part of the platform was not checked, so the run is
+        INCOMPLETE, never PASS. Exit codes: PASS 0, FAIL 1, INCOMPLETE 2."""
+        statuses = {row[0] for row in self.rows}
+        if "FAIL" in statuses:
+            return "FAIL", 1
+        if "SKIP" in statuses:
+            return "INCOMPLETE", 2
+        return "PASS", 0
+
     def summary(self):
         counts = {s: sum(1 for row in self.rows if row[0] == s) for s in ("PASS", "FAIL", "SKIP")}
         print()
@@ -64,4 +74,6 @@ class Results:
         for status, name, note in self.rows:
             if status != "PASS":
                 print(f"  {status:4}  {name}: {note}")
-        print("RESULT:", "FAIL" if counts["FAIL"] else "PASS")
+        result, _ = self.result()
+        print("RESULT:", result + ("  (a step was skipped, so the platform was not fully checked)"
+                                   if result == "INCOMPLETE" else ""))

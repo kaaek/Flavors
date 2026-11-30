@@ -18,12 +18,15 @@ from .totp import totp
 PASSWORD = "e2e-Passw0rd!"  # creators need 8 to 72 characters (CreatorRegistrationRequest)
 DEMO_CHECKOUT_PATH = "/api/public/payments/demo"  # DemoPaymentProvider.CHECKOUT_PATH
 APPROVED_CARD = "4242424242424242"  # DemoPaymentProvider.APPROVED_CARD
-# EEC-49, the cashier scan: BrandRedemptionController (offer service). The gateway and the Ingress send
+# EEC-49 (PR #76), the cashier scan: BrandRedemptionController (offer service). The gateway and the Ingress send
 # /api/brand/redemptions/** to the offer service. /scan registers a redemption; /scan/check only checks a code.
+# EEC-49 is on develop, so the scan steps always run: any unexpected answer (401, 404, ...) is a FAIL, never a SKIP.
 SCAN_PATH = "/api/brand/redemptions/scan"
 SCAN_CHECK_PATH = SCAN_PATH + "/check"
 OFFER_PERCENT = 15  # the follower offer's discount (brand_sets_up_offer)
 BILL_CENTS = 10000  # the diner's bill before the discount, in cents (USD 100.00)
+CAMPAIGN_PRICE_CENTS = 20000  # the price the brand offers the creator (brand_sends_campaign)
+PLATFORM_FEE_PERCENT = 15  # EscrowReleaseOperation: Money.percent(15), rounded half up
 
 
 def _suffix(ctx):
@@ -283,7 +286,7 @@ def brand_sends_campaign(ctx):
         raise Fail(f"a saved draft has status {draft.get('status')}")
     sent = brand.call("POST", f"/api/brand/campaigns/{draft['id']}/send", {
         "name": name, "creatorId": ctx.get("creator_id"), "branchIds": [branches[0]["id"]],
-        "priceOfferedCents": 20000, "startDate": _day(1), "lastPostingDate": _day(8),
+        "priceOfferedCents": CAMPAIGN_PRICE_CENTS, "startDate": _day(1), "lastPostingDate": _day(8),
         "deliverables": [{"platform": "INSTAGRAM", "type": "POST", "count": 1}],
         "contentRequirements": "Show the dish and tag the restaurant.", "screenshotsRequired": False})
     if sent.get("status") != "AWAITING_CREATOR_RESPONSE":
@@ -416,10 +419,6 @@ def brand_scans_qr(ctx):
     token = ctx.get("qr_token")
     branch_id = brand.call("GET", "/api/brand/branches")[0]["id"]  # BrandBranchController (brand service)
     r = brand.request("POST", SCAN_CHECK_PATH, {"qrToken": token, "branchId": branch_id})
-    if r.status in (401, 404, 405):
-        # An older stack without EEC-49. 401 too: the offer service does not permit the error dispatch (only payment's
-        # security config does), so its 404 for an unknown path may come back as 401 for this logged-in brand.
-        raise Skip(f"not on develop yet (EEC-49): POST {SCAN_CHECK_PATH} -> {r.status}")
     if r.status != 204:
         raise Fail(f"checking the diner's code: POST {SCAN_CHECK_PATH} -> {r.status}: {r.short()}")
     r = _scan(brand, token, branch_id)
@@ -468,8 +467,6 @@ def brand_sees_redemption(ctx):
     # BrandCampaignAnalyticsResponse. It reads the offer service's redemption totals on every call, so the scan shows now.
     path = f"/api/brand/campaigns/{ctx.get('campaign_id')}/analytics"
     r = ctx.get("brand").request("GET", path)
-    if r.status in (404, 405):
-        raise Skip(f"not on this stack (EEC-51): GET {path} -> {r.status} {r.short()[:80]}")
     if r.status != 200:
         raise Fail(f"GET {path} -> {r.status}: {r.short()}")
     body = r.json() or {}
@@ -515,10 +512,7 @@ def brand_gets_proof_notification(ctx):
            f"AND campaign_id = {ctx.get('campaign_id')} AND type = 'PROOF_SUBMITTED'")
 
     def count():
-        try:
-            return int(ctx.stack.psql(sql).splitlines()[0])
-        except Fail as e:  # no such table or column, or the database cannot be reached from here
-            raise Skip(f"could not read the notification table: {e}")
+        return int(ctx.stack.psql(sql).splitlines()[0])  # a psql error is a FAIL (Stack.psql raises it)
 
     deadline = time.time() + 20
     found = count()
@@ -556,13 +550,20 @@ def release_and_payout(ctx):
          lambda: escrow_of(ctx).get("status") == "RELEASED" and campaign_status(ctx) == "COMPLETED",
          ctx.args.payout_wait, interval=5)
     escrow = escrow_of(ctx)
+    # EscrowResponse: the payout is confirmed, and the 15% platform fee is taken once from the price (rounded half up).
+    fee = (CAMPAIGN_PRICE_CENTS * PLATFORM_FEE_PERCENT + 50) // 100
+    expected = {"amountCents": CAMPAIGN_PRICE_CENTS, "payoutStatus": "CONFIRMED", "feeCents": fee,
+                "creatorNetCents": CAMPAIGN_PRICE_CENTS - fee}
+    seen_money = {key: escrow.get(key) for key in expected}
+    if seen_money != expected:
+        raise Fail(f"after the release the escrow shows {seen_money}, expected {expected}")
     # CreatorPaymentController (campaign = backend, EEC-53): GET /api/creator/payments/{campaignId}
     seen = ctx.get("creator").call("GET", f"/api/creator/payments/{ctx.get('campaign_id')}")
     seen_escrow = (seen.get("escrow") or {}).get("status")
     if seen.get("campaignStatus") != "COMPLETED" or seen_escrow != "RELEASED":
         raise Fail(f"the creator's payment page shows {seen.get('campaignStatus')} / {seen_escrow}")
-    return (f"escrow RELEASED, payout {escrow.get('payoutStatus')}, creator net {escrow.get('creatorNetCents')} cents "
-            f"(fee {escrow.get('feeCents')}); campaign COMPLETED; the creator sees it")
+    return (f"escrow RELEASED, payout CONFIRMED, price {CAMPAIGN_PRICE_CENTS} cents = creator net "
+            f"{CAMPAIGN_PRICE_CENTS - fee} + fee {fee} ({PLATFORM_FEE_PERCENT}%); campaign COMPLETED; the creator sees it")
 
 
 # (step name, function, values it needs from earlier steps)
