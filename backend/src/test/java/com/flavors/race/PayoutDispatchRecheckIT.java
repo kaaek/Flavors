@@ -15,6 +15,7 @@ import com.flavors.exception.CampaignCancellationException;
 import com.flavors.contracts.commands.v1.FreezeEscrowV1;
 import com.flavors.exception.DeliveryProofConflictException;
 import com.flavors.payment.provider.PayoutRequest;
+import com.flavors.payment.api.PaymentMonitoring;
 import com.flavors.payment.provider.PayoutResult;
 import com.flavors.payment.provider.SimulatedPayoutProvider;
 import com.flavors.payment.service.EscrowCommandService;
@@ -115,6 +116,7 @@ class PayoutDispatchRecheckIT {
     @Autowired SpyProvider provider;
     @Autowired InProcessBus bus;
     @Autowired JdbcTemplate jdbc;
+    @Autowired PaymentMonitoring monitoring;
 
     @BeforeEach
     void settle() {
@@ -131,19 +133,22 @@ class PayoutDispatchRecheckIT {
     @Test // T15: campaign does not answer, repeatedly; nothing is dispatched, nothing is consumed, and it goes out once later
     void aCampaignThatDoesNotAnswerAtTheCheckNeverLetsAnyMoneyLeaveAndTheReleaseGoesOutOnceWhenItIsBack() {
         Fixture f = approvedRelease();
-        long admin = user("ADMIN");
-        long otherAdmin = user("ADMIN");
-        long suspendedAdmin = user("ADMIN");
-        jdbc.update("UPDATE app_user SET status = 'SUSPENDED' WHERE id = ?", suspendedAdmin);
         CAMPAIGN_DOWN.set(true);
 
+        // EEC-110 T15: the stuck-operation alert of EEC-108 (an ERROR log line, at most once a day) after ten failed
+        // checks, and the admin payment-monitoring view flags the payout.
         failChecks(f, 9);
-        assertThat(alerts(f)).isEmpty();
+        assertThat(operation(f, "authorization_check_alerted_at")).isNull();
+        assertThat(alertAudits(f)).isZero();
+        assertThat(flaggedInMonitoring(f)).isFalse();
         failChecks(f, 1);
-        assertThat(alerts(f)).contains(admin, otherAdmin).doesNotContain(suspendedAdmin, f.brand());
-        int recipients = alerts(f).size();
+        Object alertedAt = operation(f, "authorization_check_alerted_at");
+        assertThat(alertedAt).isNotNull();
+        assertThat(alertAudits(f)).isOne();
+        assertThat(flaggedInMonitoring(f)).isTrue();
         failChecks(f, 2);
-        assertThat(alerts(f)).hasSize(recipients);
+        assertThat(operation(f, "authorization_check_alerted_at")).isEqualTo(alertedAt);
+        assertThat(alertAudits(f)).isOne();
 
         assertThat(CHECKS.get()).isEqualTo(12);
         assertThat(provider.submits.get()).isZero();
@@ -151,7 +156,7 @@ class PayoutDispatchRecheckIT {
         assertThat(operation(f, "lease_token")).isNull();
         assertThat(operation(f, "payment_transaction_id")).isNull();
         assertThat(operation(f, "dispatch_attempts")).isEqualTo(0);
-        assertThat(operation(f, "authorization_check_failures")).isEqualTo(10);
+        assertThat(operation(f, "authorization_check_failures")).isEqualTo(12);
         assertThat(escrow(f)).isEqualTo("HELD");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM payment_transaction WHERE escrow_id = ? AND type = 'RELEASE'",
                 Integer.class, f.escrow())).isZero();
@@ -164,6 +169,8 @@ class PayoutDispatchRecheckIT {
         assertThat(provider.submits.get()).isEqualTo(1);
         assertThat(operation(f, "status")).isEqualTo("CONFIRMED");
         assertThat(operation(f, "authorization_check_failures")).isEqualTo(0);
+        assertThat(operation(f, "authorization_check_alerted_at")).isNull();
+        assertThat(flaggedInMonitoring(f)).isFalse();
         assertThat(escrow(f)).isEqualTo("RELEASED");
         assertThat(campaign(f)).isEqualTo("COMPLETED");
     }
@@ -171,25 +178,24 @@ class PayoutDispatchRecheckIT {
     @Test
     void aValidCheckResetsTheStreakBeforeANewDispatchRetry() {
         Fixture f = approvedRelease();
-        long admin = user("ADMIN");
         CAMPAIGN_DENIES_RELEASE.set(true);
         failChecks(f, 10);
-        assertThat(alerts(f)).contains(admin);
-        int recipients = alerts(f).size();
+        assertThat(alertAudits(f)).isOne();
 
         provider.rejectDispatch = true;
         CAMPAIGN_DENIES_RELEASE.set(false);
         assertThat(payouts.processOperation(f.operation())).isTrue();
         assertThat(operation(f, "status")).isEqualTo("FAILED");
         assertThat(operation(f, "authorization_check_failures")).isEqualTo(0);
+        assertThat(operation(f, "authorization_check_alerted_at")).isNull();
         jdbc.update("UPDATE escrow_release_operation SET next_attempt_at = now() - interval '1 minute' WHERE id = ?",
                 f.operation());
 
         CAMPAIGN_DENIES_RELEASE.set(true);
         failChecks(f, 9);
-        assertThat(alerts(f)).hasSize(recipients);
+        assertThat(alertAudits(f)).isOne();
         failChecks(f, 1);
-        assertThat(alerts(f)).hasSize(2 * recipients);
+        assertThat(alertAudits(f)).isEqualTo(2);
         assertThat(provider.submits.get()).isEqualTo(1);
     }
 
@@ -264,9 +270,13 @@ class PayoutDispatchRecheckIT {
         }
     }
 
-    private List<Long> alerts(Fixture f) {
-        return jdbc.queryForList("SELECT user_id FROM notification WHERE campaign_id = ? AND type = ?",
-                Long.class, f.campaign(), Notification.PAYOUT_AUTHORIZATION_CHECK_FAILED);
+    private int alertAudits(Fixture f) {
+        return jdbc.queryForObject("SELECT count(*) FROM audit_log WHERE action = ? AND entity_type = ? AND entity_id = ?",
+                Integer.class, Notification.PAYOUT_AUTHORIZATION_CHECK_FAILED, "escrow_release_operation", f.operation());
+    }
+
+    private boolean flaggedInMonitoring(Fixture f) {
+        return monitoring.snapshots(List.of(f.campaign())).get(f.campaign()).needsReview();
     }
 
     private Fixture approvedRelease() {

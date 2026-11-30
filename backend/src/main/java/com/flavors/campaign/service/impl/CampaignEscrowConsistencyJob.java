@@ -10,6 +10,8 @@ import com.flavors.payment.api.PaymentMonitoring;
 import com.flavors.payment.api.PaymentMonitoring.PaymentSnapshot;
 import com.flavors.service.AuditLogger;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -20,6 +22,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 /** Reports contradictions between committed campaign and payment facts in the shared database. */
 @Component
 public class CampaignEscrowConsistencyJob {
+    private static final Logger LOGGER = LoggerFactory.getLogger(CampaignEscrowConsistencyJob.class);
     private static final PageRequest BATCH = PageRequest.ofSize(500);
 
     private final CampaignJobLock jobLock;
@@ -64,6 +67,8 @@ public class CampaignEscrowConsistencyJob {
             if (inconsistent(campaign, escrow)) {
                 String status = escrow == null ? "MISSING" : escrow.escrowStatus().name();
                 String outcome = campaign.getMoneyOutcome() == null ? "NONE" : campaign.getMoneyOutcome().name();
+                LOGGER.error("ALERT: campaign {} is {} with money outcome {} and escrow {}", campaign.getId(),
+                        campaign.getStatus(), outcome, status);
                 audit.record(Notification.CAMPAIGN_ESCROW_INCONSISTENCY, "campaign", campaign.getId(),
                         Map.of("campaignStatus", campaign.getStatus().name(), "moneyOutcome", outcome,
                                 "escrowStatus", status));

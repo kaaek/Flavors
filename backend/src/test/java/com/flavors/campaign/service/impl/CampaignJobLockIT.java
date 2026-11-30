@@ -51,6 +51,8 @@ class CampaignJobLockIT {
             var running = executor.submit(first);
             try {
                 assertThat(started.await(10, TimeUnit.SECONDS)).isTrue();
+                assertThat(heldLocks(timerB ? CampaignJobLock.PAYMENT_DEADLINE : CampaignJobLock.RELEASE_DEADLINE))
+                        .isOne();
                 second.run();
                 assertThat(runs).hasValue(0);
                 otherTimer.run();
@@ -83,7 +85,8 @@ class CampaignJobLockIT {
     private int heldLocks(long key) {
         return jdbc.queryForObject("""
                 select count(*) from pg_locks
-                where locktype = 'advisory' and classid = 0 and objid::bigint = ? and objsubid = 1 and granted
+                where locktype = 'advisory' and objsubid = 1 and granted
+                  and ((classid::bigint << 32) | objid::bigint) = ?
                 """, Integer.class, key);
     }
 }

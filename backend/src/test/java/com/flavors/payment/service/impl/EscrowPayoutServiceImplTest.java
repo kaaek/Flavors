@@ -26,8 +26,7 @@ class EscrowPayoutServiceImplTest {
     private final PayoutProvider provider = mock(PayoutProvider.class);
     private final EscrowPayoutServiceImpl service = spy(new EscrowPayoutServiceImpl(mock(com.flavors.campaign.api.CampaignFacade.class),
             mock(EscrowPaymentRepository.class), operations, mock(PaymentTransactionRepository.class),
-            mock(AuditLogger.class), mock(com.flavors.notification.api.NotificationWritePort.class),
-            mock(com.flavors.platform.outbox.OutboxWriter.class), provider, mock(TransactionOperations.class),
+            mock(AuditLogger.class), mock(com.flavors.platform.outbox.OutboxWriter.class), provider, mock(TransactionOperations.class),
             Clock.fixed(NOW, ZoneOffset.UTC), null));
 
     @Test

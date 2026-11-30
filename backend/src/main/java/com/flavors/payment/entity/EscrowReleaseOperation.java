@@ -93,6 +93,9 @@ public class EscrowReleaseOperation {
     @Column(nullable = false)
     private int authorizationCheckFailures;
 
+    /** When the last "stuck pre-dispatch check" alert was logged (StuckOperationAlert: at most once a day). */
+    private Instant authorizationCheckAlertedAt;
+
     @Column(nullable = false)
     private boolean retryable;
 
@@ -176,6 +179,7 @@ public class EscrowReleaseOperation {
         lastAttemptAt = now;
         dispatchAttempts = Math.incrementExact(dispatchAttempts);
         authorizationCheckFailures = 0;
+        authorizationCheckAlertedAt = null;
         status = PayoutStatus.UNKNOWN;
         retryable = false;
         nextAttemptAt = null;
@@ -183,13 +187,14 @@ public class EscrowReleaseOperation {
         updatedAt = now;
     }
 
-    /** Returns true on the threshold crossing only. The caller holds the operation lock. */
-    public boolean recordAuthorizationCheckFailure(int threshold) {
-        if (authorizationCheckFailures >= threshold) {
-            return false;
-        }
-        authorizationCheckFailures++;
-        return authorizationCheckFailures == threshold;
+    /** One more failed pre-dispatch check in the current streak. The caller holds the operation lock. */
+    public void recordAuthorizationCheckFailure() {
+        authorizationCheckFailures = Math.incrementExact(authorizationCheckFailures);
+    }
+
+    /** A "stuck pre-dispatch check" alert was logged now (StuckOperationAlert); the next one waits a day. */
+    public void markAuthorizationCheckAlerted(Instant now) {
+        authorizationCheckAlertedAt = Objects.requireNonNull(now);
     }
 
     /** A status query is metadata only; it must never authorize a new dispatch. */
@@ -468,5 +473,13 @@ public class EscrowReleaseOperation {
     }
     public Instant getNeedsReviewAt() {
         return needsReviewAt;
+    }
+
+    public int getAuthorizationCheckFailures() {
+        return authorizationCheckFailures;
+    }
+
+    public Instant getAuthorizationCheckAlertedAt() {
+        return authorizationCheckAlertedAt;
     }
 }

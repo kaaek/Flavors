@@ -2,7 +2,6 @@ package com.flavors.payment.service.impl;
 
 import com.flavors.dto.CurrentUser;
 import com.flavors.entity.Notification;
-import com.flavors.notification.api.NotificationWritePort;
 import com.flavors.payment.config.ConditionalOnPaymentExecution;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -25,6 +24,7 @@ import com.flavors.payment.repository.EscrowPaymentRepository;
 import com.flavors.payment.repository.EscrowReleaseOperationRepository;
 import com.flavors.payment.repository.PaymentTransactionRepository;
 import com.flavors.service.AuditLogger;
+import com.flavors.service.StuckOperationAlert;
 import com.flavors.payment.service.EscrowPayoutService;
 import com.flavors.payment.service.EscrowSettlementService;
 import com.flavors.util.Money;
@@ -33,6 +33,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -52,14 +53,12 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
     private static final Logger LOGGER = LoggerFactory.getLogger(EscrowPayoutServiceImpl.class);
     private static final Duration LEASE = Duration.ofMinutes(2);
     private static final int REVIEW_THRESHOLD = 10;
-    private static final int AUTHORIZATION_ALERT_THRESHOLD = 10;
     private static final Duration MAX_BACKOFF = Duration.ofHours(1);
     private final CampaignFacade campaigns;
     private final EscrowPaymentRepository escrows;
     private final EscrowReleaseOperationRepository operations;
     private final PaymentTransactionRepository transactions;
     private final AuditLogger audit;
-    private final NotificationWritePort notifications;
     private final OutboxWriter outbox;
     private final PayoutProvider provider;
     private final TransactionOperations tx;
@@ -70,19 +69,18 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
     @Autowired
     public EscrowPayoutServiceImpl(CampaignFacade campaigns, EscrowPaymentRepository escrows,
             EscrowReleaseOperationRepository operations, PaymentTransactionRepository transactions,
-            AuditLogger audit, NotificationWritePort notifications, OutboxWriter outbox, PayoutProvider provider,
+            AuditLogger audit, OutboxWriter outbox, PayoutProvider provider,
             TransactionOperations tx, EscrowSettlementService settlements) {
-        this(campaigns, escrows, operations, transactions, audit, notifications, outbox, provider, tx,
+        this(campaigns, escrows, operations, transactions, audit, outbox, provider, tx,
                 Clock.systemUTC(), settlements);
     }
 
     EscrowPayoutServiceImpl(CampaignFacade campaigns, EscrowPaymentRepository escrows,
             EscrowReleaseOperationRepository operations, PaymentTransactionRepository transactions,
-            AuditLogger audit, NotificationWritePort notifications, OutboxWriter outbox, PayoutProvider provider,
+            AuditLogger audit, OutboxWriter outbox, PayoutProvider provider,
             TransactionOperations tx, Clock clock, EscrowSettlementService settlements) {
         this.campaigns = campaigns; this.escrows = escrows; this.operations = operations;
         this.transactions = transactions; this.audit = audit; this.outbox = outbox;
-        this.notifications = notifications;
         this.provider = provider; this.tx = tx; this.clock = clock; this.settlements = settlements;
     }
 
@@ -184,16 +182,24 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
         var escrow = escrows.findByIdForUpdate(escrowId).orElseThrow();
         var operation = operations.findByEscrowIdForUpdate(escrowId).orElseThrow();
         // A response from before a concurrent dispatch belongs to the previous failure streak.
-        if (Objects.equals(operation.getId(), snapshot.getId())
-                && operation.getDispatchAttempts() == snapshot.getDispatchAttempts()
-                && requiresDispatch(operation)
-                && operation.recordAuthorizationCheckFailure(AUTHORIZATION_ALERT_THRESHOLD)) {
+        if (!Objects.equals(operation.getId(), snapshot.getId())
+                || operation.getDispatchAttempts() != snapshot.getDispatchAttempts()
+                || !requiresDispatch(operation)) {
+            return;
+        }
+        operation.recordAuthorizationCheckFailure();
+        // EEC-110 T15: the same stuck-operation rule and alert as a stuck refund (EEC-108). The monitoring view shows it.
+        Instant now = now();
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("campaignId", escrow.getCampaignId());
+        details.put("escrowId", escrow.getId());
+        details.put("operationId", operation.getId());
+        details.put("failedChecks", operation.getAuthorizationCheckFailures());
+        if (StuckOperationAlert.raiseIfDue("payout pre-dispatch check", operation.getAuthorizationCheckFailures(), false,
+                operation.getAuthorizationCheckAlertedAt(), now, details)) {
+            operation.markAuthorizationCheckAlerted(now);
             audit.record(Notification.PAYOUT_AUTHORIZATION_CHECK_FAILED, "escrow_release_operation", operation.getId(),
-                    Map.of("campaignId", escrow.getCampaignId(), "failedChecks", AUTHORIZATION_ALERT_THRESHOLD));
-            notifications.alertAdmins(escrow.getCampaignId(), Notification.PAYOUT_AUTHORIZATION_CHECK_FAILED,
-                    "Payout operation " + operation.getId() + " for campaign " + escrow.getCampaignId()
-                            + " failed " + AUTHORIZATION_ALERT_THRESHOLD
-                            + " pre-dispatch authorization checks. Dispatch is blocked and will retry.");
+                    details);
         }
     }
 

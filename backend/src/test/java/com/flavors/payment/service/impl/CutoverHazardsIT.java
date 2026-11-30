@@ -400,8 +400,8 @@ class CutoverHazardsIT {
     }
 
     private EscrowPayoutServiceImpl payoutOwner(PayoutProvider provider, Clock clock) {
-        return new EscrowPayoutServiceImpl(campaigns, escrows, releases, transactions, audit, notifications, outbox,
-                provider, txOps, clock, null);
+        return new EscrowPayoutServiceImpl(campaigns, escrows, releases, transactions, audit, outbox, provider,
+                txOps, clock, null);
     }
 
     private static Clock afterTheLease() {

@@ -1743,9 +1743,9 @@ The shared internal key guards the two new reads, as it does the EEC-52 ones. Ca
 
 ## 29. Money-flow safeguards (EEC-110)
 
-- Payment records consecutive rejected or unavailable pre-dispatch authorization checks per payout operation. At ten
-  it audits and alerts active admins through `NotificationWritePort`. A valid check that prepares dispatch resets the
-  streak. The existing provider retry, query, and lease behavior applies.
+- Payment records consecutive rejected or unavailable pre-dispatch authorization checks per payout operation. From ten
+  the shared `StuckOperationAlert` (EEC-108) logs an ERROR line and an audit event, at most once a day, and the admin
+  payment-monitoring view flags the payout for manual review. A valid check that prepares dispatch resets the streak. The existing provider retry, query, and lease behavior applies.
 - Campaign Timers B and C each take a distinct PostgreSQL transaction-level advisory lock for the scheduled batch.
   The lock holder borrows a connection until the batch ends. Per-campaign work uses its own transactions and row-lock
   rechecks. Allow pool capacity for both the lock holder and the job work.
@@ -1754,5 +1754,5 @@ The shared internal key guards the two new reads, as it does the EEC-52 ones. Ca
   within repeatable-read transactions in the shared database. It reports expired campaigns with held, frozen or released
   escrow and contradictions with a recorded final money outcome. Missing escrow is a contradiction for a recorded final
   outcome. A split requires a settled partial decision in payment. Earlier activation, freeze, payout and refund states
-  can legitimately lag across domains, and the design specifies no lag deadline. Each reported campaign produces an audit
-  and an in-app alert for every active admin per scan. Financial records are read-only for this job.
+  can legitimately lag across domains, and the design specifies no lag deadline. Each reported campaign produces an ERROR log
+  line, an audit and an in-app alert for every active admin per scan. Financial records are read-only for this job.

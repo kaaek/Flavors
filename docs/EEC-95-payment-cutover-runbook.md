@@ -28,7 +28,7 @@ Never run two processes with the switch `true` against one broker unless a rollb
 single-active-consumer, so only one of them would consume; both would still run the jobs.
 
 For EEC-110, apply the backend Flyway migration V21 before starting the updated payment service. It adds the payout
-authorization failure counter with a zero default for existing operations.
+authorization failure counter (zero for existing operations) and its last-alert time.
 
 ## Same provider settings on both deployments
 

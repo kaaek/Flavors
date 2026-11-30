@@ -6,9 +6,10 @@ import org.springframework.stereotype.Component;
 
 @Component
 class CampaignJobLock {
-    static final long PAYMENT_DEADLINE = 37_002L;
-    static final long RELEASE_DEADLINE = 37_003L;
-    static final long ESCROW_CONSISTENCY = 37_004L;
+    // Negative: EscrowPaymentRepository.lockPaymentsOfCampaign uses the (positive) campaign id as its advisory key.
+    static final long PAYMENT_DEADLINE = -37_002L;
+    static final long RELEASE_DEADLINE = -37_003L;
+    static final long ESCROW_CONSISTENCY = -37_004L;
 
     private final DataSource dataSource;
 

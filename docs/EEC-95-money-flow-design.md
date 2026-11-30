@@ -376,9 +376,10 @@ null, older than 2 minutes. It replaces the join at `PaymentTransactionRepositor
   It must answer `authorized=true` with the same `source`, `submissionId`, `reviewId` or `disputeId`. If campaign
   disagrees, times out or is unreachable, **do not dispatch**: release the lease, retry next minute, and alert after 10
   tries. Queries (`UNKNOWN`/`SUBMITTED`) skip this check, because a query moves no money.
-  EEC-110 records the failure streak on the payout operation under payment's existing locks. The tenth failure writes
-  one audit event and one in-app alert per active admin in the same transaction. The count stays at ten until a dispatch
-  is prepared with a valid check, which resets it. The implementation checks before acquiring a lease.
+  EEC-110 records the failure streak on the payout operation under payment's existing locks. From the tenth failure the
+  shared `StuckOperationAlert` (EEC-108) logs one ERROR line and an audit event, repeated at most once a day, and the
+  admin payment-monitoring view flags the payout for manual review. A dispatch prepared with a valid check resets the
+  streak. The implementation checks before acquiring a lease.
 - **Own claim, then the provider call outside any transaction** (unchanged, `:115-125`).
 - **Apply:** a local transaction locks escrow, then the operation. If the claim matches (lease token and identity),
   **always record the provider result**. Do not re-run eligibility (this fixes `:185`).
