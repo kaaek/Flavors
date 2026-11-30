@@ -5,7 +5,7 @@ import com.flavors.payment.service.EscrowSettlementService;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/** Runs the refunds that campaign's decisions authorized (today: the remainder of a decided dispute). Same cadence as payouts. */
+/** Runs due refunds on the same cadence as payouts. */
 @Component
 @ConditionalOnPaymentExecution
 public class EscrowRefundJob {

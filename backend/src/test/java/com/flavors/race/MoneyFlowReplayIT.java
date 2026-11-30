@@ -227,11 +227,14 @@ class MoneyFlowReplayIT {
         out.append(jdbc.queryForList("SELECT status, authorization_source, original_amount_cents, fee_cents, "
                 + "creator_net_cents, dispatch_attempts, query_attempts FROM escrow_release_operation WHERE escrow_id IN "
                 + "(SELECT id FROM escrow_payment WHERE campaign_id = ?)", f.campaign())).append('\n');
+        out.append(jdbc.queryForList("SELECT charge_transaction_id, reason, status, amount_cents, attempts "
+                + "FROM escrow_refund_operation WHERE escrow_id IN "
+                + "(SELECT id FROM escrow_payment WHERE campaign_id = ?) ORDER BY id", f.campaign())).append('\n');
         out.append(jdbc.queryForList("SELECT type, status, amount_cents, activation_outcome, activation_refused_reason "
                 + "FROM payment_transaction WHERE escrow_id IN (SELECT id FROM escrow_payment WHERE campaign_id = ?) "
                 + "ORDER BY id", f.campaign())).append('\n');
         for (String table : List.of("audit_log", "outbox", "inbox", "notification", "payment_transaction",
-                "escrow_release_operation", "proof_review", "idempotency_key")) {
+                "escrow_release_operation", "escrow_refund_operation", "proof_review", "idempotency_key")) {
             out.append(table).append('=').append(jdbc.queryForObject("SELECT count(*) FROM " + table, Integer.class))
                     .append('\n');
         }

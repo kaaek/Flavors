@@ -22,6 +22,7 @@ import com.flavors.payment.provider.PayoutResult;
 import com.flavors.payment.provider.SimulatedPaymentProvider;
 import com.flavors.payment.provider.SimulatedPayoutProvider;
 import com.flavors.payment.repository.EscrowPaymentRepository;
+import com.flavors.payment.repository.EscrowRefundOperationRepository;
 import com.flavors.payment.repository.EscrowReleaseOperationRepository;
 import com.flavors.payment.repository.PaymentTransactionRepository;
 import com.flavors.payment.service.PaymentService;
@@ -391,9 +392,11 @@ class CutoverHazardsIT {
         }
     }
 
+    @Autowired EscrowRefundOperationRepository refundOperations;
+
     private PaymentServiceImpl owner(com.flavors.payment.provider.PaymentProvider provider) {
         return new PaymentServiceImpl(campaigns, escrows, transactions, notifications, audit, idempotency, provider, txOps,
-                "http://localhost:8080", Clock.systemUTC(), mapper, beanPayoutProvider, outbox);
+                "http://localhost:8080", Clock.systemUTC(), mapper, beanPayoutProvider, outbox, refundOperations);
     }
 
     private EscrowPayoutServiceImpl payoutOwner(PayoutProvider provider, Clock clock) {

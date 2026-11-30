@@ -737,6 +737,14 @@ class DisputeSettlementIT {
         assertThat(jdbc.queryForMap("SELECT status, last_error_code, attempts FROM escrow_refund_operation WHERE "
                 + "escrow_id = ?", f.escrow())).containsEntry("status", "AUTHORIZED")
                 .containsEntry("last_error_code", "REFUND_PROVIDER_UNSUPPORTED").containsEntry("attempts", 1);
+        // EEC-108: retrying cannot help, so the stuck-refund alert is raised on the first attempt.
+        assertThat(jdbc.queryForObject("SELECT stuck_alerted_at IS NOT NULL FROM escrow_refund_operation "
+                + "WHERE escrow_id = ?", Boolean.class, f.escrow())).isTrue();
+        var refunds = monitoring.get(f.campaign(), 0, 20).payment().escrow().refunds();
+        assertThat(refunds.needsAttention()).isTrue();
+        assertThat(refunds.attempts()).isEqualTo(1);
+        assertThat(refunds.lastErrorCode()).isEqualTo("REFUND_PROVIDER_UNSUPPORTED");
+        assertThat(refunds.authorizedAt()).isNotNull();
         assertThat(escrowStatus(f)).isEqualTo("FROZEN");
         assertThat(campaignStatus(f)).isEqualTo("DISPUTED");
         assertThat(jdbc.queryForObject("SELECT settled_at IS NULL FROM dispute WHERE id = ?", Boolean.class, dispute))

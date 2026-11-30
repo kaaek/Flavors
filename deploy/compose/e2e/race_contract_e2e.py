@@ -305,16 +305,23 @@ def case_r2(args, brand, brand_id, creator_id):
     base.Session(args.gateway).request("GET", f"/api/public/payments/callback?externalId={external_id}")
     base.wait_for("the late payment is recorded as received (the charge is SUCCEEDED) and not held",
                   lambda: base.psql(charge) == "SUCCEEDED", 60, 2)
+    refund = (" FROM escrow_refund_operation r JOIN escrow_payment e ON e.id = r.escrow_id "
+              "JOIN payment_transaction charge ON charge.id = r.charge_transaction_id "
+              f"WHERE e.campaign_id = {campaign} AND charge.activation_outcome = 'REFUSED' "
+              "AND r.reason = 'NOT_HELD_RETURN' AND r.amount_cents = charge.amount_cents")
+    assert base.psql("SELECT count(*)" + refund) == "1"
+    base.wait_for("the payment refund job confirms the refused charge return",
+                  lambda: base.psql("SELECT r.status" + refund) == "CONFIRMED", args.payout_wait, 2)
     quiet(args)
     assert base.campaign_status(campaign) == "EXPIRED"
-    # Never HELD. The demo gateway returns a late payment by itself (REFUNDED); a provider without refunds leaves PENDING.
-    assert base.escrow_status(campaign) in ("PENDING", "REFUNDED"), base.escrow_status(campaign)
+    assert base.escrow_status(campaign) == "REFUNDED"
+    assert base.psql(f"SELECT money_outcome IS NULL FROM campaign WHERE id = {campaign}") == "t"
     assert base.psql(f"SELECT count(*) FROM audit_log WHERE action = 'PAYMENT_NOT_HELD' AND entity_id = {campaign}") == "1"
     assert base.psql(f"SELECT count(*) FROM audit_log WHERE action = 'ESCROW_HELD' AND entity_id = {campaign}") == "0"
     assert base.psql(f"SELECT count(*) FROM outbox WHERE type = 'payment.charge-received-not-held' "
                      f"AND payload->>'campaignId' = '{campaign}'") == "1"
     assert base.psql(f"SELECT count(*) FROM payment_transaction t JOIN escrow_payment e ON e.id = t.escrow_id "
-                     f"WHERE e.campaign_id = {campaign} AND t.type = 'REFUND'") in ("0", "1")  # returned at most once
+                     f"WHERE e.campaign_id = {campaign} AND t.type = 'REFUND' AND t.status = 'SUCCEEDED'") == "1"
     record("R2 T1/T6/T8 Timer B vs a late payment", "PASS", f"(campaign {campaign})")
 
 

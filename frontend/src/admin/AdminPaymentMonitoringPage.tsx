@@ -86,6 +86,10 @@ interface PaymentRow {
       authorizedCents: number
       confirmedCents: number
       retryPending: boolean
+      needsAttention: boolean
+      attempts: number | null
+      lastErrorCode: string | null
+      authorizedAt: string | null
     }
     settlement: {
       creatorSharePercent: number
@@ -245,6 +249,16 @@ function PaymentFacts({ payment }: { payment: PaymentRow }) {
             {refunds?.authorizedCount
               ? `${formatUSD(refunds.authorizedCents)} authorized${refunds.retryPending ? ' · Waiting to retry' : ''}`
               : 'Requested by campaign · No refund operation recorded'}
+          </dd>
+        </>
+      )}
+      {refunds?.needsAttention && (
+        <>
+          <dt>Stuck refund</dt>
+          <dd>
+            Needs attention · {refunds.attempts} failed attempts
+            {refunds.lastErrorCode && <> · Last error {refunds.lastErrorCode}</>}
+            {refunds.authorizedAt && <> · Authorized {formatWhen(refunds.authorizedAt)}</>}
           </dd>
         </>
       )}

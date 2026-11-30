@@ -771,11 +771,9 @@ EEC-54's evidence-window enforcement, EEC-73's counter-offer deadline length, an
 
 ## 8. Implementation notes: EEC-54 (disputes and settlement), where the code is more specific than this design
 
-- **Refund.** `escrow_refund_operation` exists with two statuses (`AUTHORIZED`, `CONFIRMED`); the in-flight statuses, lease and
-  guard trigger of the payout operation are not cloned yet (nothing needs them while the only provider that can refund is the
-  in-memory demo one). It executes through the same rule as the refund of a charge that never entered escrow: demo provider only,
-  anything else stays `AUTHORIZED` and the dispute stays unsettled (Q2(b)). A partial refund of the demo provider is recorded for
-  the amount owed; the provider has no notion of the amount.
+- **Refund.** `escrow_refund_operation` uses `AUTHORIZED` and `CONFIRMED`. The demo provider computes a local receipt for
+  the authorized amount. Other providers leave the operation `AUTHORIZED` and the dispute unsettled (Q2(b)).
+  EEC-108 applies the same worker to all refund reasons, as described in section 9.
 - **Settlement row.** `escrow_dispute_settlement` (unique per escrow and per dispute) keeps the cents payment computed once, so
   finalization and every replay use the same numbers, and a different second `SettleDispute` is rejected
   (`DIFFERENT_SETTLEMENT_EXISTS`).
@@ -787,3 +785,17 @@ EEC-54's evidence-window enforcement, EEC-73's counter-offer deadline length, an
   a dispute's refund, because campaign parks a refund reason it has no handler for; `payment.dispute-settled` carries the cents.
 - **Evidence** is allowed until `evidence_deadline`; **the admin's seven days** are shown (`overdue`), not enforced. Q: should a
   missed deadline do something (refund, escalate)? The design says no timer acts, and so does the code.
+
+## 9. Implementation notes for EEC-108
+
+- S6 and S7 authorize a full refund against the activated charge and audit `ESCROW_REFUND_AUTHORIZED`. The payment
+  projections read the pending operation directly. `EscrowRefundJob` records the refund and publishes the existing
+  `payment.escrow-refunded` event only upon confirmation. Campaign applies that event to record its final outcome.
+- S9 authorizes a `NOT_HELD_RETURN` for each refused paid charge in the same transaction as its refusal audit and
+  `payment.charge-received-not-held`. The charge ID is unique across refund operations. A refused-charge confirmation
+  writes a refund transaction and `PAYMENT_REFUNDED` audit record. It leaves the accepted escrow and campaign outcome
+  alone. An escrow with no accepted charge can close after a terminal refusal and all recorded returns have confirmed.
+- Q2(b) applies to collection-only providers. Demo receipts are deterministic and can be reproduced after a database
+  rollback or a restart. The refund worker holds the escrow and operation locks while producing the local receipt and
+  committing the confirmation. A future external refund provider needs its own idempotent dispatch or reconciliation
+  before it can enter this workflow. V20 adds nullable correlation metadata and leaves historical refunds in the ledger.

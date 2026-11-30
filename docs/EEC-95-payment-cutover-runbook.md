@@ -62,9 +62,8 @@ SELECT id, escrow_id, status, lease_until, dispatch_attempts, query_attempts, ne
 FROM escrow_release_operation
 WHERE status <> 'CONFIRMED' OR lease_until > now();
 
--- 3. Refund operations not confirmed yet (dispute remainders; the demo provider's refund reference is derived from the
---    charge, so the refund job must run in one place only).
-SELECT id, escrow_id, reason, status, attempts, next_attempt_at
+-- 3. Refund operations of all reasons awaiting confirmation.
+SELECT id, escrow_id, charge_transaction_id, reason, status, attempts, last_error_code, next_attempt_at
 FROM escrow_refund_operation
 WHERE status <> 'CONFIRMED';
 
@@ -149,6 +148,19 @@ that `payment` is not it. The open demo checkouts of the new owner are lost the 
 | Both stacks' black-box run, including one consumer per payment queue and the monolith's 404s | `deploy/compose/e2e/race_contract_e2e.py` (case X1) |
 | Both deployments read the same provider settings | this page, section "Same provider settings" |
 
+## EEC-108 refund deployment
+
+Apply backend Flyway V20 before starting the updated payment service. Drain the old owner's commands and refund job
+before changing owners. V20 adds nullable correlation metadata to existing operations. Historical refunds remain in
+the transaction ledger, and authorized dispute operations retain their original keys and status.
+
+Keep one payment owner with `FLAVORS_PAYMENT_EXECUTION_ENABLED=false` on deployed backend instances. Confirm
+one active consumer on each payment queue. An unconfirmed demo operation can resume with the same simulated receipt.
+A checkout paid before the demo process stopped still needs a provider answer if payment did not verify it in time.
+Whish and other unsupported providers require operator review. Their operations stay authorized, so query 3 will
+continue to list them. Keep them visible until authoritative provider evidence can be processed through a supported
+refund workflow.
+
 ## Not done here (follow-ups)
 
 * Campaign's `PaymentFacade` escrow read and `PaymentMonitoring` still read payment's tables (shared database). They become
@@ -157,6 +169,4 @@ that `payment` is not it. The open demo checkouts of the new owner are lost the 
   `payment.escrow-held` consumer in the notification service in P3.
 * Per-service databases and a limited database role for payment (P3). Until then the payment service connects to the
   monolith's database as the monolith's user.
-* The cancellation and removal refunds still run in the command handler under the escrow lock (demo provider only). Moving
-  them onto `escrow_refund_operation` (the way the dispute remainder runs) is still open.
 * Deleting the payment executors' sources from `backend` (they are gated off, not deleted; the in-process saga suite needs them).

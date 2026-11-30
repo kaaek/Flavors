@@ -215,6 +215,14 @@ class PaymentCutoverRabbitIT {
 
         send(RefundEscrowV1.TYPE, RefundEscrowV1.VERSION, f.campaign(), version,
                 new RefundEscrowV1(f.campaign(), reason, 20_000, null, version));
+        String operations = " FROM escrow_refund_operation r JOIN escrow_payment e ON e.id = r.escrow_id "
+                + "WHERE e.campaign_id = ?";
+        until(() -> count("SELECT count(*)" + operations + " AND r.status = 'AUTHORIZED'", f.campaign()) == 1,
+                "payment authorizes the refund");
+        assertThat(escrow(f)).isEqualTo("HELD");
+        long operation = jdbc.queryForObject("SELECT r.id" + operations, Long.class, f.campaign());
+        assertThat(settlements.processRefund(operation)).isTrue();
+        assertThat(count("SELECT count(*)" + operations + " AND r.status = 'CONFIRMED'", f.campaign())).isEqualTo(1);
         PaymentEscrowRefundedV1 refunded = heard(PaymentEscrowRefundedV1.TYPE, PaymentEscrowRefundedV1.class, f);
         assertThat(refunded.reason()).isEqualTo(reason);
         assertThat(refunded.refundedCents()).isEqualTo(20_000);

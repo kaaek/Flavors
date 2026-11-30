@@ -30,14 +30,14 @@ Test classes are in `backend/src/test/java/com/flavors/` unless a module is name
 
 | Test | Release blocker | Status | Where |
 |---|---|---|---|
-| T1 late charge after Timer B: refused, not held, audited | yes | **pass** (P2b, P2c). The `NOT_HELD_RETURN` refund operation is **not built** (no refund capability, decision Q2) | P2b `payment/service/impl/PaymentSagaIT`; P2c `campaign/service/impl/PaymentWindowRaceIT` (Timer B first in the lock queue; payer pays after payment already closed the attempt); `race/MoneyFlowReplayIT` (late charge, then replay) |
+| T1 late charge after Timer B | yes | **pass**. The paid charge is refused, audited and recorded with one `NOT_HELD_RETURN` authorization. Replay leaves the operation intact. The standalone worker confirms the demo return on Compose. | `PaymentSagaIT`, `PaymentWindowRaceIT`, `MoneyFlowReplayIT`, Compose R2 |
 | T2 activation first, Timer B leaves the campaign alone | yes | **pass** | P2b `PaymentSagaIT`; P2c `PaymentWindowRaceIT` (activation first in the lock queue) |
 | T3 eight concurrent `reconcile` calls hold once | yes | **pass** | P2b `PaymentSagaIT`; P2c `payment/service/impl/CutoverHazardsIT` (eight calls split across two payment owners); stack case R1 |
-| T4 two paid charges: second refused `OTHER_CHARGE_ACTIVATED` | yes | **pass**; the refund operation is **not built** (Q2) | P2b `PaymentSagaIT`; P2c `race/InternalApiContractIT` (the same refusal over the internal API) |
+| T4 two paid charges: second refused `OTHER_CHARGE_ACTIVATED` | yes | **pass**. Payment returns only refused charges. Concurrent callbacks and workers preserve one confirmation per charge and the accepted escrow, campaign outcome and review eligibility. | `PaymentSagaIT`, `InternalApiContractIT`, `DemoPaymentGatewayIT` |
 | T5 activation committed, payment crashed before the hold | yes | **pass** | P2b `PaymentSagaIT` |
-| T6 stale payability, Timer B, then payment | yes | **pass**; refund operation **not built** | P2b `PaymentSagaIT`; stack case R2 |
+| T6 stale payability, Timer B, then payment | yes | **pass**. Expiry wins and payment authorizes `NOT_HELD_RETURN` for the late charge. | `PaymentSagaIT`, `PaymentWindowRaceIT`, Compose R2 |
 | T7 campaign down during the paid callback | yes | **pass** | P2b `PaymentSagaIT` (before and after the deadline) |
-| T8 late `PAID` after cancel or expiry | yes | **pass** for expiry (Timer B) and for a real cancellation (EEC-55): cancel and activation in both lock orders (cancel first: refused, not held, `PAYMENT_NOT_HELD`; activation first: held, and the cancel is a full-refund `RefundEscrow`), and a charge paid after payment closed the attempt. The `NOT_HELD_RETURN` refund operation is **not built** (no refund capability, decision Q2) | P2b `PaymentSagaIT`; P2c `PaymentWindowRaceIT`; EEC-55 `campaign/service/impl/CancellationRaceIT` |
+| T8 late `PAID` after cancel or expiry | yes | **pass**. Cancellation or expiry first produces one refused-charge return. Activation first authorizes `CANCELLED_BEFORE_WORK` on held escrow. Demo cancellation confirms through the worker and campaign consumer. | `PaymentSagaIT`, `PaymentWindowRaceIT`, `CancellationRaceIT`, `CampaignCancellationServiceIT` |
 | T9 approve vs Timer C at the boundary: one `AuthorizeRelease` | yes | **pass** | P2b `ReleaseSagaIT`, `EscrowReleaseTimerCIT`; P2c `campaign/service/impl/ReviewDecisionRaceIT` (all six orders of approve, reject and Timer C) |
 | T10 reject, then Timer C: no `AuthorizeRelease`, campaign `DISPUTED`, escrow `FROZEN` | yes | **pass**, in full (EEC-54): the rejection opens the dispute (`DISPUTED`, an open `REJECTION` dispute, `FreezeEscrow` with its id), and Timer C and an approval that queue behind it change nothing. **Cancel half passes**: cancel against approval and against Timer C in both lock orders. The release first gives exactly one `AuthorizeRelease`, no refund, freeze or close command, no dispute, and the cancel refused. The cancel first (work started with the proof) opens the dispute: no `AuthorizeRelease`, one `FreezeEscrow`, the escrow `FROZEN`, and the release that queued behind it refused (approval) or doing nothing (Timer C) | P2b `EscrowFreezingIT`; P2c `ReviewDecisionRaceIT`, `race/MoneyFlowReplayIT`, stack flow 2; EEC-55 `CancellationRaceIT` (updated by EEC-54) |
 | T11 after authorization, cancel, dispute or removal gives 409 and no command | yes | **pass** for cancellation and dispute guards. The EEC-57 removal-versus-approval race verifies that only one can succeed and authorize money movement | `ReleaseSagaIT`, `EscrowFreezingIT`, `PayoutDispatchRecheckIT`, `CancellationRaceIT`, `race/DisputeSettlementIT` |
@@ -52,20 +52,19 @@ Test classes are in `backend/src/test/java/com/flavors/` unless a module is name
 | T20 60% split settles once | yes | **pass** (EEC-54): 20,000 cents at 60% is share 12,000, fee 1,800, net 10,200, refund 8,000. The payout and the refund confirm at the same moment from two threads and the escrow settles once: one `DISPUTE_SETTLED` audit row, one `payment.dispute-settled`, escrow `RELEASED` with the cents adding up, campaign `COMPLETED` / `SPLIT`. Running both again changes nothing | `race/DisputeSettlementIT`; `payment/entity/EscrowDisputeSettlementTest` (the arithmetic, including HALF_UP on odd cents) |
 | T21 0% and 100% splits | yes | **pass** (EEC-54): 0% creates no release operation, refunds the whole escrow, escrow `REFUNDED`, `money_outcome = REFUNDED`; 100% creates no refund, releases the whole escrow less the 15% fee, `RELEASED` | `race/DisputeSettlementIT` |
 | T22 two campaign replicas, Timer B and Timer C | yes | **pass**. Each timer excludes a concurrent runner while the other timer can run. The advisory lock is released on success and failure, and the campaign row-lock rechecks still allow only one effect | `CampaignJobLockIT`, `EscrowReleaseTimerCIT`, `PaymentWindowRaceIT` |
-| T23 removal during settlement | no | **pass** for the removal and refund guards through the merged campaign and payment consumers | `race/DisputeSettlementIT`, `ReleaseSagaIT` |
-| T24 removal of an active campaign | no | **pass** for the demo refund, event replay, and recorded creator outcome. Offer projection is covered in the offer suite | `AdminRemovalRefundSagaIT`, `services/offer` |
-| T25 cancel before work, full refund | no | **pass** for both sides with the demo provider. Payment records one refund and changes escrow to `REFUNDED`, and campaign applies the confirmation once | `CampaignCancellationServiceIT`; with payment as its own process on a real broker, for all three reasons and an unknown one: `services/payment` `PaymentCutoverRabbitIT` |
+| T23 removal during release or dispute settlement | no | **pass**. Release-first and dispute-reserved paths exclude a competing refund operation. Removal first excludes release and reserves one refund. | `DisputeSettlementIT`, `ReleaseSagaIT` |
+| T24 removal of an active campaign | no | **pass**. One demo refund is authorized and then confirmed. The actor and reason are audited, campaign records its outcome and notifies both parties once, and offer updates storefront and claim eligibility on the status event. Replays preserve those effects. | `AdminRemovalRefundSagaIT`, `services/offer OfferServiceImplIT` |
+| T25 cancel before work, full refund | no | **pass**. The demo worker confirms the held refund once and campaign applies the event once. Standalone payment executes each of the three held refund reasons over RabbitMQ. | `CampaignCancellationServiceIT`, `services/payment PaymentCutoverRabbitIT` |
 | T26 `money_outcome` set after a refund or split | no | **pass** for release, cancellation refund, removal refund, and the three dispute outcomes | `CampaignEventHandlersIT`, `CampaignCancellationServiceIT`, `AdminRemovalRefundSagaIT`, `race/DisputeSettlementIT` |
 | T27 nightly cross-check of campaign and escrow | no | **pass**. An expired campaign with held escrow and a recorded release with missing escrow each write an audit and admin alert. Consistent rows and legitimate saga lag produce no alerts. Mismatched financial rows stay as they were | `CampaignEscrowConsistencyIT` |
 | T28 broker down, outbox drains in order | no | **pass** | P2b `libs/platform` `MessagingIT`; P2c `MoneyFlowRabbitIT` (an approval while the broker is paused), stack case R4 |
 
-The merged demo refund handler covers cancellation and removal. `ReleaseSagaIT` verifies the removal versus approval race.
-The refund-operation clause of T1, T4, T6 and T8 for charges that never entered escrow is tracked separately.
-
-Result: T1 to T22 hold wherever the code they test exists. Disputes and settlement (EEC-54) are built, so T10, T14, T18, T19,
-T20 and T21 pass in full and T11 passes for cancel and dispute. What is left among the release blockers: the refund-operation clause of T1, T4, T6 and T8, which waits for refunds of charges
-that never entered escrow (`NOT_HELD_RETURN`; the cancellation and removal refunds are built and pass, T25).
-**The stories that are left must add their tests when they build the behaviour; Gate P2 cannot cover money paths that do not exist.**
+EEC-108 adds durable refused-charge operations and moves all held refunds to the existing worker.
+The demo adapter can reproduce the same receipt after a rollback. `DemoPaymentGatewayIT` checks the failure
+between provider success and ledger insertion, backoff after a provider error, concurrent workers, a window-close
+command that arrives after refund confirmation, and an unverified charge whose checkout is unavailable.
+`RefundOperationMigrationIT` upgrades populated V19 data to V20 and preserves historical refunds.
+Unsupported providers leave an authorized operation for review (Q2).
 
 ## What P2c added
 
@@ -218,5 +217,4 @@ Still open (not part of the cutover):
   databases are split (P3); the test `theHoldNotificationIsWrittenOnceWhateverRepairsAndRedeliveriesFollow` is the one to keep.
 - [ ] **Campaign's `PaymentFacade` read** works because campaign and payment share a database. It is replaced by a call to
   payment's escrow API in P3; `campaignsReadOfTheEscrow...` becomes the contract test of that call.
-- [ ] **Behaviour that does not exist yet**: everything marked "not built" above. The cancellation and removal refunds
-  still run inside the command handler (they are not `escrow_refund_operation` rows yet).
+- [ ] **Behaviour that does not exist yet**: everything marked "not built" above.
