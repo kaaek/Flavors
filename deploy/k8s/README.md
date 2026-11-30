@@ -118,6 +118,12 @@ Then, in the first terminal: `curl -s localhost:8088/healthz` (answers `ok`) and
 (answers `{"status":"UP"}`). To open the app in your browser, open the **Ports** tab in VS Code, find port **8088** (add it
 if it is not listed) and click the globe icon.
 
+> **Keep every forwarded port Private.** In the **Ports** tab, the Visibility of port 8088 (and of any other port the
+> codespace forwards, such as RabbitMQ's 5672 or 15672) must stay **Private**, the default: only you, signed in to
+> GitHub, can open it. Never choose "Make Public" or "Public". This cluster seeds an admin account with a known demo
+> password (`admin@flavors.local` / `FAKE-admin-password-change-me`) and runs demo payments, so a public link would let
+> anyone log in as the admin.
+
 The demo payment page sends the browser back to `FLAVORS_APP_BASE_URL`, which is `http://flavors.local` in the base. To
 pay in the browser through the codespace, point it at the forwarded address (this restarts `backend` and `payment`):
 
@@ -130,6 +136,16 @@ kubectl -n flavors set env deployment/backend deployment/payment \
 
 ```bash
 python3 e2e/run.py --base-url http://localhost:8088 --target k8s
+```
+
+The suite (`e2e/`) comes with PR #75 (branch `EEC-105-e2e-suite`). Until that PR is merged, `e2e/run.py` does not exist on
+`develop`; run the suite from that branch in a separate folder instead:
+
+```bash
+git fetch origin
+git worktree add --detach /tmp/e2e-run origin/EEC-105-e2e-suite
+python3 /tmp/e2e-run/e2e/run.py --base-url http://localhost:8088 --target k8s
+git worktree remove --force /tmp/e2e-run     # when you are done
 ```
 
 **7. Look at a failing pod.**
