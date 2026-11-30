@@ -15,22 +15,175 @@ changes how the monolith is built or deployed today (Railway); this is the targe
 
 Every Java workload has startup, liveness (`/actuator/health/liveness`) and readiness (`/actuator/health/readiness`) probes.
 
+**What runs today.** `backend`, `web`, `identity`, `brand`, `creator`, `proof`, `payment` and `offer` have images and one
+replica each, and their Services select their own pods. In Phase 1 every service uses the monolith's database
+(`monolith-db`), whose Flyway owns the schema; the other Postgres StatefulSets are reserved for the later data split and
+nothing connects to them yet.
+
 **Placeholders.** Campaign and notification still use placeholder images (payment is real since the EEC-95 payment cutover: one replica, and the `payment` Service and the Ingress route the public payment URLs to it; see [the runbook](../../docs/EEC-95-payment-cutover-runbook.md) for the order of a live cutover). Their Deployments are annotated `flavors.io/placeholder: "true"`,
 use image tags `placeholder-not-built` and have `replicas: 0`, so the base applies cleanly. Their Services point at the
 monolith (`selector: app.kubernetes.io/name: backend`), so every route keeps working. **Strangler cutover for one service:**
 build its image, set its Deployment's `replicas: 1`, and change its Service selector from `backend` to the service name.
 `web` and `backend` need images too (step 3) but are real today.
 
-## Start Minikube (about 12 GB RAM; the host has 32 GB)
+## What the Minikube overlay changes
+
+`minikube/kustomization.yaml` (each patch has a comment saying why):
+
+- Image tags `:dev` (the tags built below) and `imagePullPolicy: IfNotPresent`: the images exist only inside Minikube.
+- Memory sized for a 10 GB Minikube (per pod, request / limit): `backend` and `payment` 384Mi / 896Mi; `identity`, `brand`,
+  `creator`, `proof`, `offer` 256Mi / 640Mi; `monolith-db` 192Mi / 768Mi; the 8 unused Postgres 64Mi / 256Mi; `rabbitmq`
+  192Mi / 512Mi; `web` 32Mi / 128Mi. Requests add up to about 2.9 GiB, limits to about 8.3 GiB.
+- The JVMs run with `-XX:MaxRAMPercentage=55 -XX:+UseSerialGC -XX:TieredStopAtLevel=1` (less memory, faster start on few
+  CPUs). Probes get a 5 s timeout and startup gets 10 minutes, so a busy JVM is not restarted for nothing.
+- Start order, like compose's `depends_on`: `backend` waits for its database; `identity`, `brand`, `creator`, `proof`,
+  `payment` and `offer` wait until `backend` is ready (it creates the shared tables). While they wait, `kubectl get pods`
+  shows `Init:0/1`. That is normal.
+- `WHISH_MODE=demo` and `FLAVORS_PAYOUT_MODE=simulated` in the shared ConfigMap: the demo payment gateway and simulated
+  payouts. `backend` and `payment` read the same ConfigMap, so they always match.
+- A local admin account, like compose: `admin@flavors.local`, password `FAKE-admin-password-change-me` (from the Secret).
+  Log in, then enroll an authenticator app.
+- No host rule on the Ingress: it answers for any host name (`flavors.local`, the Minikube IP, or a port-forward).
+
+## Run it in a GitHub Codespace (4-core, 16 GB)
+
+> **To be verified on a real cluster.** These commands were written from the manifests and the Dockerfiles. Nobody has
+> run them end to end yet; fix this section when something differs.
+
+The codespace has 4 CPUs and 16 GB. Minikube gets all 4 CPUs and 10 GB; the rest stays for the codespace itself, VS Code
+and the image builds. Run everything from the repository root (`/workspaces/<repository>`). Run either this cluster or the
+compose stack, not both at the same time: there is not enough memory for both.
+
+**1. Install kubectl and Minikube.** Skip a line if `kubectl version --client` or `minikube version` already works.
+
+```bash
+curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+sudo install -o root -g root -m 0755 kubectl /usr/local/bin/kubectl && rm kubectl
+curl -LO https://storage.googleapis.com/minikube/releases/latest/minikube-linux-amd64
+sudo install minikube-linux-amd64 /usr/local/bin/minikube && rm minikube-linux-amd64
+kubectl version --client && minikube version && docker info --format '{{.ServerVersion}}'
+```
+
+**2. Start Minikube and the Ingress controller.**
+
+```bash
+minikube start -p flavors --driver=docker --container-runtime=docker --cpus=4 --memory=10240
+minikube -p flavors addons enable ingress
+kubectl -n ingress-nginx wait --for=condition=ready pod -l app.kubernetes.io/component=controller --timeout=300s
+```
+
+`minikube start -p flavors` also makes `flavors` the current kubectl context.
+
+**3. Build the images inside Minikube's Docker, one at a time.** Each build runs Maven (or npm) inside Docker and downloads
+its dependencies, so on 4 cores expect about 5 to 10 minutes per Java image and close to an hour the first time. Do not run
+the builds in parallel: they would fight for the 4 CPUs and the 10 GB. The `eval` line only affects this terminal.
+
+```bash
+eval "$(minikube -p flavors docker-env)"
+docker build -t flavors/backend:dev .
+docker build -f deploy/web/Dockerfile -t flavors/web:dev .
+docker build -f services/identity/Dockerfile -t flavors-identity:dev .
+docker build -f services/brand/Dockerfile -t flavors-brand:dev .
+docker build -f services/creator/Dockerfile -t flavors/creator:dev .
+docker build -f services/proof/Dockerfile -t flavors-proof:dev .
+docker build -f services/offer/Dockerfile -t flavors/offer:dev .
+docker build -f services/payment/Dockerfile -t flavors/payment:dev .
+docker pull postgres:17-alpine && docker pull rabbitmq:4-management-alpine   # the two images used as they are
+docker images | grep flavors      # 8 images, all tagged dev
+df -h                             # if a disk is nearly full: docker builder prune -f (keeps the images)
+```
+
+**4. Apply the overlay and wait.** The databases and RabbitMQ start first, then `backend`, then the services. The first
+start takes about 5 to 10 minutes on 4 CPUs.
+
+```bash
+kubectl apply -k deploy/k8s/minikube
+kubectl -n flavors get pods -w    # Ctrl+C when every pod is Running and READY 1/1
+kubectl -n flavors wait --for=condition=available deployment --all --timeout=900s
+```
+
+**5. Reach the app.** In a codespace the browser cannot use `/etc/hosts`, so forward the Ingress controller to a local
+port. Open a **second terminal** and leave this running:
+
+```bash
+kubectl -n ingress-nginx port-forward svc/ingress-nginx-controller 8088:80
+```
+
+Then, in the first terminal: `curl -s localhost:8088/healthz` (answers `ok`) and `curl -s localhost:8088/actuator/health`
+(answers `{"status":"UP"}`). To open the app in your browser, open the **Ports** tab in VS Code, find port **8088** (add it
+if it is not listed) and click the globe icon.
+
+The demo payment page sends the browser back to `FLAVORS_APP_BASE_URL`, which is `http://flavors.local` in the base. To
+pay in the browser through the codespace, point it at the forwarded address (this restarts `backend` and `payment`):
+
+```bash
+kubectl -n flavors set env deployment/backend deployment/payment \
+  FLAVORS_APP_BASE_URL="https://${CODESPACE_NAME}-8088.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}"
+```
+
+**6. Run the end-to-end suite** (first terminal, while the port-forward runs). See [e2e/README.md](../../e2e/README.md).
+
+```bash
+python3 e2e/run.py --base-url http://localhost:8088 --target k8s
+```
+
+**7. Look at a failing pod.**
+
+```bash
+kubectl -n flavors get pods
+kubectl -n flavors describe pod <pod-name>            # Events at the bottom: image, memory, probe problems
+kubectl -n flavors logs deployment/identity --tail=200
+kubectl -n flavors logs <pod-name> --previous         # the run before the last restart
+kubectl -n flavors logs <pod-name> -c wait-for-schema # a pod that stays in Init:0/1 (backend uses wait-for-database)
+```
+
+After a code change, rebuild only that image and restart its Deployment (the tag stays `dev`, so Kubernetes does not
+notice a new image by itself):
+
+```bash
+eval "$(minikube -p flavors docker-env)"
+docker build -f services/brand/Dockerfile -t flavors-brand:dev .
+kubectl -n flavors rollout restart deployment/brand
+```
+
+**8. Stop or delete, to save your free hours.** The codespace is billed while it runs, whether the cluster runs or not. A
+4-core codespace uses 4 core-hours per hour (the free plan includes 120 core-hours a month: about 30 hours of this machine).
+
+```bash
+minikube -p flavors stop     # stops the cluster; keeps images and data. Later: minikube -p flavors start
+minikube -p flavors delete   # deletes the cluster with its images and data (frees disk)
+```
+
+Then stop the codespace: in VS Code, the Codespaces menu (bottom left) and "Stop Current Codespace", or
+`gh codespace stop` from your own computer. A stopped codespace keeps its files.
+
+### Troubleshooting
+
+| What you see | Meaning and fix |
+|---|---|
+| `ImagePullBackOff` or `ErrImagePull` on a `flavors` image | The image was not built inside Minikube's Docker, or its name or tag differs. In the terminal that builds, run `eval "$(minikube -p flavors docker-env)"`, check `docker images \| grep flavors` against step 3, build it, then `kubectl -n flavors delete pod <pod-name>`. The overlay sets `imagePullPolicy: IfNotPresent`, so Kubernetes never pulls these images from the internet. |
+| `CrashLoopBackOff` | The app starts and dies. Read why with `kubectl -n flavors logs <pod-name> --previous`. If `describe` shows `OOMKilled`, raise that pod's memory limit in the overlay. |
+| `Pending` | Not enough memory or CPU for the pod's request: `kubectl -n flavors describe pod <pod-name>` says `Insufficient memory`. Check with `minikube -p flavors ssh -- free -m`. First free the 8 Postgres that nothing uses yet: `kubectl -n flavors scale statefulset identity-db creator-db brand-db campaign-db proof-db payment-db offer-db notification-db --replicas=0`. Keep `monolith-db`, `rabbitmq`, `backend`, `web` and the six services: the app needs all of them. (`campaign` and `notification` are placeholders and run no pod already.) |
+| `Init:0/1` for more than 10 minutes | The service waits for `backend`. Look at `kubectl -n flavors logs deployment/backend`. |
+| `kubectl apply` fails with `failed calling webhook "validate.nginx.ingress.kubernetes.io"` | The Ingress controller was not ready yet. Run the `wait` line of step 2, then apply again. |
+| `503` through the port-forward | The route's Service has no ready pod yet (`kubectl -n flavors get pods`). |
+| The port-forward stops (`lost connection to pod`) | Run it again. |
+| A build fails with `no space left on device` | `docker builder prune -f` (with the `eval` line) and `docker system df`. |
+| `toomanyrequests: You have reached your pull rate limit` | Docker Hub limits anonymous pulls, and codespaces share addresses. Run `docker login` (a free Docker Hub account) in the terminal with the `eval` line, then repeat the build or the two `docker pull` lines of step 3. |
+
+## Start Minikube on your own machine (about 10 GB RAM)
 
 Run everything from the repository root. The Docker runtime is required for `minikube docker-env`.
 
 ```bash
-minikube start -p flavors --driver=docker --container-runtime=docker --cpus=4 --memory=12288 --disk-size=30g
+minikube start -p flavors --driver=docker --container-runtime=docker --cpus=4 --memory=10240 --disk-size=30g
 minikube -p flavors addons enable ingress
+kubectl -n ingress-nginx wait --for=condition=ready pod -l app.kubernetes.io/component=controller --timeout=300s
 ```
 
 ## Build the images into Minikube's Docker
+
+Same lines as step 3 above:
 
 ```bash
 eval "$(minikube -p flavors docker-env)"          # this shell's `docker` now talks to Minikube
@@ -50,7 +203,7 @@ docker build -f services/payment/Dockerfile -t flavors/payment:dev .   # payment
 ```bash
 kubectl config use-context flavors
 kubectl apply -k deploy/k8s/minikube
-kubectl -n flavors get pods -w                    # databases and rabbitmq first, then backend and web
+kubectl -n flavors get pods -w                    # databases and rabbitmq first, then backend, then the services
 ```
 
 Without a cluster you can still render and lint it: `kubectl kustomize deploy/k8s/minikube` (CI also runs `kubeconform`).
@@ -62,9 +215,11 @@ echo "$(minikube -p flavors ip) flavors.local" | sudo tee -a /etc/hosts
 open http://flavors.local/                        # SPA via the Ingress; /api/** routes per the table
 ```
 
-Fallbacks if the Ingress is not reachable (for example Docker Desktop on macOS, where you also need `minikube tunnel`):
+The Ingress has no host rule, so `http://$(minikube -p flavors ip)/` works too. Fallbacks if the Ingress is not reachable
+(for example Docker Desktop on macOS, where you also need `minikube tunnel`):
 
 ```bash
+kubectl -n ingress-nginx port-forward svc/ingress-nginx-controller 8088:80   # the whole app on http://localhost:8088
 kubectl -n flavors port-forward svc/web 8080:8080          # SPA only
 kubectl -n flavors port-forward svc/backend 8081:8080      # monolith API
 kubectl -n flavors port-forward svc/rabbitmq 15672:15672   # RabbitMQ UI (flavors / see secret.yaml)
