@@ -8,11 +8,11 @@ import {
   getOffer,
   offerStateHint,
   offerStateLabel,
+  offerStateTone,
   saveOffer,
   type Day,
   type Offer,
   type OfferInput,
-  type OfferState,
 } from '../api/offers'
 import { Icon } from '../layout/Icon'
 import { useFetchWith } from '../layout/useFetch'
@@ -59,16 +59,6 @@ const dayShort: Record<Day, string> = {
   FRIDAY: 'Fri',
   SATURDAY: 'Sat',
   SUNDAY: 'Sun',
-}
-
-const stateTone: Record<OfferState, 'neutral' | 'success' | 'warning' | 'danger' | 'info'> = {
-  NOT_LIVE_YET: 'neutral',
-  LIVE: 'success',
-  IN_REVIEW: 'neutral',
-  PAUSED: 'warning',
-  EXPIRED: 'danger',
-  FULL: 'info',
-  ENDED: 'neutral',
 }
 
 const day = new Intl.DateTimeFormat(LOCALE, { dateStyle: 'medium', timeZone: 'UTC' })
@@ -332,7 +322,7 @@ function OfferForm({ campaign, offer: initialOffer, branches }: Loaded) {
       {offer && (
         <section className="fl-card fl-section" aria-label="Offer status">
           <div className="fl-row">
-            <span className={`fl-chip fl-chip--${stateTone[offer.state]}`}>
+            <span className={`fl-chip fl-chip--${offerStateTone[offer.state]}`}>
               {offerStateLabel[offer.state]}
             </span>
             <span>{offerStateHint[offer.state]}</span>

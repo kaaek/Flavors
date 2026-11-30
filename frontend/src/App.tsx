@@ -13,6 +13,7 @@ import type { Role } from './auth/authContext'
 import { AdminCampaignPage } from './admin/AdminCampaignPage'
 import './auth/authPages.css'
 import { BrandAccountPage } from './brand/BrandAccountPage'
+import { BrandAnalyticsPage } from './brand/BrandAnalyticsPage'
 import { BrandHome } from './brand/BrandHome'
 import { CampaignDetailPage } from './brand/CampaignDetailPage'
 import { CampaignFormPage } from './brand/CampaignFormPage'
@@ -95,6 +96,7 @@ export function AppRoutes() {
         <Route path="/brand/campaigns/:id/edit" element={<CampaignFormPage />} />
         <Route path="/brand/campaigns/:id/offer" element={<OfferPage />} />
         <Route path="/brand/redemptions/scan" element={<RedemptionScanPage />} />
+        <Route path="/brand/analytics" element={<BrandAnalyticsPage />} />
         <Route path="/brand/account" element={<BrandAccountPage />} />
         <Route path="/brand/*" element={<NotFoundPage />} />
       </Route>

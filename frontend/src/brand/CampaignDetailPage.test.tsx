@@ -81,6 +81,16 @@ it('does not show agreed price, payment deadline or accepted rows before the cre
   expect(screen.queryByText('Accepted')).not.toBeInTheDocument()
 })
 
+it('links to the performance of the campaign', async () => {
+  apiFetchMock.mockResolvedValue(campaign)
+  renderPage()
+
+  expect(await screen.findByRole('link', { name: 'View performance' })).toHaveAttribute(
+    'href',
+    '/brand/analytics?campaign=42',
+  )
+})
+
 it('does not offer reviews for active campaigns', async () => {
   apiFetchMock.mockResolvedValue({
     ...campaign,
