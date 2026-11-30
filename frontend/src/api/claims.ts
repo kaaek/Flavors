@@ -7,6 +7,9 @@ export interface OfferClaim {
   offer: StorefrontOffer
 }
 
+export const isClaimToken = (value: string) =>
+  value.length === 43 && /^[A-Za-z0-9_-]{43}$/.test(value)
+
 export const claimOffer = (offerId: number, phone: string, consentAccepted: boolean) =>
   apiFetch<OfferClaim>(`/api/public/offers/${offerId}/claims`, {
     method: 'POST',

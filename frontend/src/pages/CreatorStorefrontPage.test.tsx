@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -116,5 +116,39 @@ describe('public creator storefront', () => {
     fetchMock.mockRejectedValue(new Error('Not found'))
     page()
     expect(await screen.findByText('Storefront not available')).toBeInTheDocument()
+  })
+
+  it('replaces the active QR with Redeemed after the claim status changes', async () => {
+    vi.useFakeTimers()
+    try {
+      const token = 'a'.repeat(43)
+      const offer = {
+        restaurant: 'Burger House',
+        discountPercent: 20,
+        expiresOn: '2030-02-01',
+        validDays: ['MONDAY'],
+        branches: [],
+        minPurchaseCents: 0,
+        perPersonLimit: 1,
+      }
+      fetchMock
+        .mockResolvedValueOnce({ status: 'UNUSED', offer })
+        .mockResolvedValueOnce({ status: 'REDEEMED', offer })
+      await act(async () => {
+        render(
+          <MemoryRouter initialEntries={[`/claim#${token}`]}>
+            <DinerClaimPage />
+          </MemoryRouter>,
+        )
+      })
+      expect(screen.getByTitle('Your personal QR code')).toBeInTheDocument()
+      await act(() => vi.advanceTimersByTimeAsync(5000))
+      expect(screen.getByRole('status')).toHaveTextContent('Redeemed')
+      expect(screen.queryByTitle('Your personal QR code')).not.toBeInTheDocument()
+      await act(() => vi.advanceTimersByTimeAsync(10000))
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

@@ -13,6 +13,13 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @RestControllerAdvice
 class OfferExceptionHandler {
 
+    @ExceptionHandler(ScanRejectedException.class)
+    ProblemDetail scanRejected(ScanRejectedException e) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(e.reason().status(), e.getMessage());
+        problem.setProperty("reason", e.reason().name());
+        return problem;
+    }
+
     @ExceptionHandler(CampaignNotFoundException.class)
     ProblemDetail campaignNotFound(CampaignNotFoundException e) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());

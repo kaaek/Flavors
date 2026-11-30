@@ -5,12 +5,10 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import java.time.Instant;
 
 /**
  * A diner's redemption at the till (table {@code redemption}, V4).
- *
- * <p>This class maps only the columns the portfolio counts and sums. The redemption stories
- * (the scan, the dashboards) add the other columns and the methods that create one.
  */
 @Entity
 public class Redemption {
@@ -19,8 +17,23 @@ public class Redemption {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Column(nullable = false, unique = true)
+    private Long claimId;
+
+    @Column(nullable = false)
+    private Long offerId;
+
     @Column(nullable = false)
     private Long campaignId;
+
+    @Column(nullable = false)
+    private Long creatorId;
+
+    @Column(nullable = false)
+    private Long brandId;
+
+    @Column(nullable = false)
+    private Long branchId;
 
     /** The bill total before the discount, as the cashier typed it. */
     @Column(nullable = false)
@@ -29,8 +42,24 @@ public class Redemption {
     @Column(nullable = false)
     private long discountCents;
 
+    @Column(nullable = false)
+    private Instant redeemedAt;
+
     /** For JPA only. */
     protected Redemption() {
+    }
+
+    public Redemption(long claimId, long offerId, long campaignId, long creatorId, long brandId, long branchId,
+                      long billCents, long discountCents, Instant redeemedAt) {
+        this.claimId = claimId;
+        this.offerId = offerId;
+        this.campaignId = campaignId;
+        this.creatorId = creatorId;
+        this.brandId = brandId;
+        this.branchId = branchId;
+        this.billCents = billCents;
+        this.discountCents = discountCents;
+        this.redeemedAt = redeemedAt;
     }
 
     public Long getId() {
