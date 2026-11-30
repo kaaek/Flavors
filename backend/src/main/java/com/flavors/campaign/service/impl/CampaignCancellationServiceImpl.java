@@ -20,7 +20,7 @@ import com.flavors.exception.CampaignCancellationException;
 import com.flavors.exception.CampaignNotFoundException;
 import com.flavors.exception.CancellationRequiresDisputeException;
 import com.flavors.exception.ValidationFailedException;
-import com.flavors.repository.NotificationRepository;
+import com.flavors.notification.api.NotificationWritePort;
 import com.flavors.repository.ProfileWarningRepository;
 import com.flavors.service.AuditLogger;
 import com.flavors.service.IdempotencyService;
@@ -54,7 +54,7 @@ public class CampaignCancellationServiceImpl implements CampaignCancellationServ
     private final CampaignRepository campaigns;
     private final CancellationRepository cancellations;
     private final ProfileWarningRepository warnings;
-    private final NotificationRepository notifications;
+    private final NotificationWritePort notifications;
     private final AuditLogger audit;
     private final CampaignOutbox outbox;
     private final IdempotencyService idempotency;
@@ -64,7 +64,7 @@ public class CampaignCancellationServiceImpl implements CampaignCancellationServ
 
     @Autowired
     public CampaignCancellationServiceImpl(CampaignRepository campaigns, CancellationRepository cancellations,
-                                           ProfileWarningRepository warnings, NotificationRepository notifications,
+                                           ProfileWarningRepository warnings, NotificationWritePort notifications,
                                            AuditLogger audit, CampaignOutbox outbox, IdempotencyService idempotency,
                                            CancellationDisputeGateway disputes,
                                            @Value("${flavors.campaign.zone:Asia/Beirut}") String zone) {
@@ -73,7 +73,7 @@ public class CampaignCancellationServiceImpl implements CampaignCancellationServ
     }
 
     CampaignCancellationServiceImpl(CampaignRepository campaigns, CancellationRepository cancellations,
-                                    ProfileWarningRepository warnings, NotificationRepository notifications,
+                                    ProfileWarningRepository warnings, NotificationWritePort notifications,
                                     AuditLogger audit, CampaignOutbox outbox, IdempotencyService idempotency,
                                     CancellationDisputeGateway disputes, Clock clock, ZoneId zone) {
         this.campaigns = campaigns;

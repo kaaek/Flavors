@@ -1,5 +1,6 @@
 package com.flavors.race;
 
+import static com.flavors.platform.messaging.MessagingTopology.NOTIFICATION_EVENTS_QUEUE;
 import static com.flavors.platform.messaging.MessagingTopology.OFFER_EVENTS_QUEUE;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -119,6 +120,44 @@ class MoneyFlowRabbitIT {
         assertThat(deadLetters()).isEmpty();
     }
 
+    @Test // EEC-103 review: campaign declares the notification queue too, so an event published before notification
+          // first starts (or while it is down) waits in the queue instead of being dropped
+    void aProofSubmittedWhileNotificationIsOfflineWaitsInTheNotificationQueue() {
+        Fixture f = fixture();
+        payments.startPayment(f.brand(), f.campaign(), UUID.randomUUID().toString());
+        String reference = jdbc.queryForObject("SELECT t.provider_ref FROM payment_transaction t JOIN escrow_payment e "
+                + "ON t.escrow_id = e.id WHERE e.campaign_id = ?", String.class, f.campaign());
+        simulated.setOutcome(reference, ProviderPaymentStatus.PAID);
+        payments.reconcile(reference);
+        until(() -> "ACTIVE".equals(campaign(f)), "the charge activates the campaign");
+        long submission = jdbc.queryForObject("INSERT INTO proof_submission (campaign_id, round, status, submitted_at) "
+                + "VALUES (?, 1, 'SUBMITTED', now()) RETURNING id", Long.class, f.campaign());
+        tx.executeWithoutResult(s -> outbox.write(ProofSubmissionSubmittedV1.TYPE, 1, "proof_submission",
+                String.valueOf(submission), null,
+                new ProofSubmissionSubmittedV1(f.campaign(), submission, 1, f.creator(), Instant.now())));
+        until(() -> "PROOF_SUBMITTED".equals(campaign(f)), "campaign accepts the proof");
+
+        // No notification service runs in this test: the queue exists only because campaign declared it.
+        List<CampaignStatusChangedV1> received = new ArrayList<>();
+        until(() -> {
+            var message = amqp.receive(NOTIFICATION_EVENTS_QUEUE, 500);
+            if (message != null) {
+                var change = codec.decode(message.getBody(), CampaignStatusChangedV1.class).payload();
+                if (change.campaignId() == f.campaign()) {
+                    received.add(change);
+                }
+            }
+            return received.stream().anyMatch(change -> "PROOF_SUBMITTED".equals(change.toStatus()));
+        }, "the notification queue holds the proof submission");
+
+        assertThat(received).last().satisfies(change -> {
+            assertThat(change.toStatus()).isEqualTo("PROOF_SUBMITTED");
+            assertThat(change.brandId()).isEqualTo(f.brand());
+            assertThat(change.name()).isEqualTo("Broker");
+        });
+        assertThat(deadLetters()).isEmpty();
+    }
+
     @Test // T13, T16 on the real broker: the whole saga, then the relay publishes every row of the outbox again
     void theSagaCompletesOverTheBrokerAndPublishingTheWholeOutboxAgainChangesNothing() throws Exception {
         Fixture f = fixture();
@@ -205,7 +244,9 @@ class MoneyFlowRabbitIT {
     private boolean moneyFlowIdle() {
         return jdbc.queryForObject("SELECT count(*) FROM outbox WHERE published_at IS NULL", Integer.class) == 0
                 && queueDepths().entrySet().stream()
-                        .filter(entry -> !OFFER_EVENTS_QUEUE.equals(entry.getKey()))
+                        // Their services do not run here; campaign only declares their queues (they fill up).
+                        .filter(entry -> !OFFER_EVENTS_QUEUE.equals(entry.getKey())
+                                && !NOTIFICATION_EVENTS_QUEUE.equals(entry.getKey()))
                         .allMatch(entry -> entry.getValue() == 0);
     }
 

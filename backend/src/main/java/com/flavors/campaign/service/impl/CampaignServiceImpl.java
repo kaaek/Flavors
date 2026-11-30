@@ -28,7 +28,7 @@ import com.flavors.repository.BranchRepository;
 import com.flavors.repository.BrandRepository;
 import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.repository.CreatorProfileRepository;
-import com.flavors.repository.NotificationRepository;
+import com.flavors.notification.api.NotificationWritePort;
 import com.flavors.service.AuditLogger;
 import com.flavors.campaign.service.CampaignService;
 import java.time.Clock;
@@ -56,7 +56,7 @@ public class CampaignServiceImpl implements CampaignService {
     private final BrandRepository brands;
     private final CreatorProfileRepository creators;
     private final AppUserRepository users;
-    private final NotificationRepository notifications;
+    private final NotificationWritePort notifications;
     private final CampaignMapper mapper;
     private final AuditLogger auditLogger;
     private final PaymentFacade escrows;
@@ -70,7 +70,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Autowired
     public CampaignServiceImpl(CampaignRepository campaigns, BranchRepository branches, BrandRepository brands,
                                CreatorProfileRepository creators, AppUserRepository users,
-                               NotificationRepository notifications, CampaignMapper mapper, AuditLogger auditLogger,
+                               NotificationWritePort notifications, CampaignMapper mapper, AuditLogger auditLogger,
                                PaymentFacade escrows,
                                @Value("${flavors.campaign.zone:Asia/Beirut}") String zone) {
         this(campaigns, branches, brands, creators, users, notifications, mapper, auditLogger, escrows,
@@ -79,7 +79,7 @@ public class CampaignServiceImpl implements CampaignService {
 
     CampaignServiceImpl(CampaignRepository campaigns, BranchRepository branches, BrandRepository brands,
                         CreatorProfileRepository creators, AppUserRepository users,
-                        NotificationRepository notifications, CampaignMapper mapper, AuditLogger auditLogger,
+                        NotificationWritePort notifications, CampaignMapper mapper, AuditLogger auditLogger,
                         PaymentFacade escrows, Clock clock, ZoneId zone) {
         this.campaigns = campaigns;
         this.branches = branches;

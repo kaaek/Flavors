@@ -30,6 +30,7 @@ import org.springframework.amqp.core.QueueBuilder;
 public class MessagingTopology {
 
     public static final String OFFER_EVENTS_QUEUE = "offer.events-in";
+    public static final String NOTIFICATION_EVENTS_QUEUE = "notification.events-in";
 
     private final MessagingProperties properties;
 
@@ -49,6 +50,14 @@ public class MessagingTopology {
     /** Both campaign and offer declare this durable subscription, including when offer is offline at publish time. */
     public Declarables offerEventsQueue() {
         return consumerQueue(OFFER_EVENTS_QUEUE, Exchanges.EVENTS, true, CampaignStatusChangedV1.TYPE);
+    }
+
+    /**
+     * Both campaign and notification declare this durable subscription (EEC-103), so a campaign event committed while
+     * notification is offline, or before it first starts, waits in the queue instead of being dropped.
+     */
+    public Declarables notificationEventsQueue() {
+        return consumerQueue(NOTIFICATION_EVENTS_QUEUE, Exchanges.EVENTS, false, CampaignStatusChangedV1.TYPE);
     }
 
     /**
