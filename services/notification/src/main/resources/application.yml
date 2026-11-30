@@ -55,3 +55,9 @@ flavors:
       jwks-uri: ${FLAVORS_JWKS_URI}
       issuer: ${FLAVORS_JWT_ISSUER:}
       access-cookie-name: ${FLAVORS_ACCESS_COOKIE:flavors_access}
+  app:
+    base-url: ${FLAVORS_APP_BASE_URL:http://localhost:8088}
+  mail:
+    # log: write the email to the log (local). resend: send over HTTPS (staging), with RESEND_API_KEY.
+    provider: ${FLAVORS_MAIL_PROVIDER:log}
+    from: ${FLAVORS_MAIL_FROM:no-reply@flavors.local}
