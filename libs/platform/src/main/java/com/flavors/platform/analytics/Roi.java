@@ -39,6 +39,26 @@ public final class Roi {
         return agreedPriceCents - refundedCents + discountCents;
     }
 
+    /**
+     * Cost per redemption (FR-F13.4), rounded half up to the cent. Null with no redemption, so the screen shows a
+     * dash.
+     */
+    public static Long costPerRedemptionCents(long costCents, long redemptions) {
+        return redemptions == 0 ? null : divideHalfUp(costCents, redemptions);
+    }
+
+    /**
+     * One branch's cost (FR-F13.5): its own discounts plus its share of what the brand paid for the creator. The creator
+     * is paid once for the whole campaign, so the price left after any refund ({@code agreed price - refunded}) is split
+     * across the branches in proportion to their redemptions: a branch with 3 of the 5 redemptions carries 3/5 of it.
+     * Each share is rounded half up to the cent, so the shares can add up to a few cents more or less than the price.
+     */
+    public static long branchCostCents(long paidPriceCents, long branchRedemptions, long totalRedemptions,
+                                       long branchDiscountCents) {
+        long share = totalRedemptions == 0 ? 0 : divideHalfUp(paidPriceCents * branchRedemptions, totalRedemptions);
+        return share + branchDiscountCents;
+    }
+
     /** True when something was refunded and none of the agreed price is left. */
     public static boolean isFullyRefunded(long agreedPriceCents, long refundedCents) {
         return refundedCents > 0 && refundedCents >= agreedPriceCents;
@@ -60,6 +80,11 @@ public final class Roi {
             return agreedPriceCents - share;
         }
         return 0;
+    }
+
+    private static long divideHalfUp(long dividend, long divisor) {
+        return BigDecimal.valueOf(dividend).divide(BigDecimal.valueOf(divisor), 0, RoundingMode.HALF_UP)
+                .longValueExact();
     }
 
     /**

@@ -4,6 +4,7 @@ import com.flavors.contracts.internal.v1.InternalOffersV1;
 import com.flavors.platform.web.ProblemException;
 import com.flavors.repository.RedemptionRepository;
 import com.flavors.service.OfferService;
+import com.flavors.service.impl.RedemptionDetailsService;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.List;
@@ -19,12 +20,15 @@ public class InternalOfferController {
 
     private final OfferService offers;
     private final RedemptionRepository redemptions;
+    private final RedemptionDetailsService redemptionDetails;
     private final byte[] key;
 
     public InternalOfferController(OfferService offers, RedemptionRepository redemptions,
+                                   RedemptionDetailsService redemptionDetails,
                                    @Value("${flavors.internal.key:}") String key) {
         this.offers = offers;
         this.redemptions = redemptions;
+        this.redemptionDetails = redemptionDetails;
         this.key = key.getBytes(StandardCharsets.UTF_8);
     }
 
@@ -43,6 +47,14 @@ public class InternalOfferController {
                 .map(totals -> new InternalOffersV1.RedemptionTotals(
                         totals.getRedemptions(), totals.getRevenueCents(), totals.getDiscountCents()))
                 .orElseGet(() -> new InternalOffersV1.RedemptionTotals(0, 0, 0));
+    }
+
+    /** For the brand's campaign results (EEC-51). Campaign checks that the campaign is the brand's before calling. */
+    @GetMapping(InternalOffersV1.REDEMPTION_DETAILS_PATH)
+    InternalOffersV1.RedemptionDetails redemptionDetails(@PathVariable long campaignId,
+            @RequestHeader(value = InternalOffersV1.KEY_HEADER, required = false) String presented) {
+        requireKey(presented);
+        return redemptionDetails.details(campaignId);
     }
 
     private void requireKey(String presented) {

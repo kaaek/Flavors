@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.flavors.TestcontainersConfiguration;
@@ -136,6 +137,89 @@ class OfferClaimServiceIT {
                 .andExpect(status().isOk())
                 .andExpect(content().json("{\"redemptions\":0,\"revenueCents\":0,\"discountCents\":0}",
                         JsonCompareMode.STRICT));
+    }
+
+    @Test
+    void internalDetailsGroupByBranchListTheNewestFirstAndMaskEveryPhone() throws Exception {
+        long offerId = liveOffer();
+        long campaignId = jdbc.queryForObject("SELECT campaign_id FROM offer WHERE id = ?", Long.class, offerId);
+        long hamra = branch(campaignId, "Hamra");
+        long verdun = branch(campaignId, "Verdun");
+        claims.claim(offerId, new ClaimRequest("+12025550123", true));
+        String first = claims.claim(offerId, new ClaimRequest("+12025550124", true)).qrToken();
+        String second = claims.claim(offerId, new ClaimRequest("+12025550125", true)).qrToken();
+        String third = claims.claim(offerId, new ClaimRequest("+12025550126", true)).qrToken();
+        recordRedemption(first, hamra, 10_000, 2_000, "2030-01-02T08:00:00Z");
+        recordRedemption(second, verdun, 15_000, 3_000, "2030-01-02T09:00:00Z");
+        recordRedemption(third, hamra, 20_000, 4_000, "2030-01-02T10:00:00Z");
+        // A refused scan is logged in scan_failure and never counted (EX-F13.1.2).
+        jdbc.update("""
+                INSERT INTO scan_failure (qr_token, branch_id, bill_cents, reason)
+                VALUES (?, ?, 50000, 'ALREADY_USED')
+                """, first, hamra);
+
+        mvc.perform(get(InternalOffersV1.REDEMPTION_DETAILS_PATH, campaignId)).andExpect(status().isUnauthorized());
+        mvc.perform(get(InternalOffersV1.REDEMPTION_DETAILS_PATH, campaignId)
+                        .header(InternalOffersV1.KEY_HEADER, "test-internal-key"))
+                .andExpect(status().isOk())
+                .andExpect(content().json("""
+                        {"qrCodesIssued":4,
+                         "branches":[
+                           {"branchId":%1$d,"branchName":"Hamra","redemptions":2,"revenueCents":30000,
+                            "discountCents":6000},
+                           {"branchId":%2$d,"branchName":"Verdun","redemptions":1,"revenueCents":15000,
+                            "discountCents":3000}],
+                         "recent":[
+                           {"redeemedAt":"2030-01-02T10:00:00Z","branchId":%1$d,"branchName":"Hamra","billCents":20000,
+                            "discountCents":4000,"maskedPhone":"+1 ********26"},
+                           {"redeemedAt":"2030-01-02T09:00:00Z","branchId":%2$d,"branchName":"Verdun","billCents":15000,
+                            "discountCents":3000,"maskedPhone":"+1 ********25"},
+                           {"redeemedAt":"2030-01-02T08:00:00Z","branchId":%1$d,"branchName":"Hamra","billCents":10000,
+                            "discountCents":2000,"maskedPhone":"+1 ********24"}]}
+                        """.formatted(hamra, verdun), JsonCompareMode.STRICT))
+                .andExpect(result -> assertThat(result.getResponse().getContentAsString())
+                        .doesNotContain("5550124", "5550125", "5550126"));
+        mvc.perform(get(InternalOffersV1.REDEMPTION_DETAILS_PATH, Long.MAX_VALUE)
+                        .header(InternalOffersV1.KEY_HEADER, "test-internal-key"))
+                .andExpect(status().isOk())
+                .andExpect(content().json("{\"qrCodesIssued\":0,\"branches\":[],\"recent\":[]}",
+                        JsonCompareMode.STRICT));
+    }
+
+    @Test
+    void internalDetailsListOnlyTheLatestFiftyRedemptions() throws Exception {
+        long offerId = liveOffer();
+        long campaignId = jdbc.queryForObject("SELECT campaign_id FROM offer WHERE id = ?", Long.class, offerId);
+        long branchId = branch(campaignId, "Hamra");
+        jdbc.update("UPDATE offer SET per_person_limit = 100 WHERE id = ?", offerId);
+        for (int i = 0; i < RedemptionDetailsService.RECENT_LIMIT + 1; i++) {
+            String code = claims.claim(offerId, new ClaimRequest("+12025550123", true)).qrToken();
+            recordRedemption(code, branchId, 1_000 + i, 100, "2030-01-02T08:00:00Z");
+        }
+
+        mvc.perform(get(InternalOffersV1.REDEMPTION_DETAILS_PATH, campaignId)
+                        .header(InternalOffersV1.KEY_HEADER, "test-internal-key"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.qrCodesIssued").value(RedemptionDetailsService.RECENT_LIMIT + 1))
+                .andExpect(jsonPath("$.branches[0].redemptions").value(RedemptionDetailsService.RECENT_LIMIT + 1))
+                .andExpect(jsonPath("$.recent.length()").value(RedemptionDetailsService.RECENT_LIMIT))
+                // Same time: the later redemption comes first.
+                .andExpect(jsonPath("$.recent[0].billCents").value(1_000 + RedemptionDetailsService.RECENT_LIMIT));
+    }
+
+    private long branch(long campaignId, String name) {
+        return jdbc.queryForObject("""
+                INSERT INTO branch (brand_id, name, location)
+                SELECT brand_id, ?, 'Beirut' FROM campaign WHERE id = ? RETURNING id
+                """, Long.class, name, campaignId);
+    }
+
+    private void recordRedemption(String code, long branchId, long bill, long discount, String redeemedAt) {
+        recordRedemption(code, branchId, bill, discount);
+        jdbc.update("""
+                UPDATE redemption SET redeemed_at = CAST(? AS timestamptz)
+                WHERE claim_id = (SELECT id FROM offer_claim WHERE qr_token = ?)
+                """, redeemedAt, code);
     }
 
     private void recordRedemption(String code, long branchId, long bill, long discount) {
