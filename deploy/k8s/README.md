@@ -15,7 +15,7 @@ changes how the monolith is built or deployed today (Railway); this is the targe
 
 Every Java workload has startup, liveness (`/actuator/health/liveness`) and readiness (`/actuator/health/readiness`) probes.
 
-**Placeholders.** Campaign, payment, offer, and notification still use placeholder images. Their Deployments are annotated `flavors.io/placeholder: "true"`,
+**Placeholders.** Campaign and notification still use placeholder images (payment is real since the EEC-95 payment cutover: one replica, and the `payment` Service and the Ingress route the public payment URLs to it; see [the runbook](../../docs/EEC-95-payment-cutover-runbook.md) for the order of a live cutover). Their Deployments are annotated `flavors.io/placeholder: "true"`,
 use image tags `placeholder-not-built` and have `replicas: 0`, so the base applies cleanly. Their Services point at the
 monolith (`selector: app.kubernetes.io/name: backend`), so every route keeps working. **Strangler cutover for one service:**
 build its image, set its Deployment's `replicas: 1`, and change its Service selector from `backend` to the service name.
@@ -41,6 +41,7 @@ docker build -f services/brand/Dockerfile -t flavors-brand:dev .         # the b
 docker build -f services/proof/Dockerfile -t flavors-proof:dev .         # the proof service (same)
 docker build -f services/creator/Dockerfile -t flavors/creator:dev .     # the creator service (same)
 docker build -f services/offer/Dockerfile -t flavors/offer:dev .
+docker build -f services/payment/Dockerfile -t flavors/payment:dev .   # payment: executes every money action (the build copies backend/src/main/java, so build from the repo root)
 # other services, once they exist (Phase 1):  docker build -f services/<name>/Dockerfile -t flavors/<name>:dev .
 ```
 

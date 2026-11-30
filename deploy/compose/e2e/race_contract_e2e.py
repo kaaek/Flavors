@@ -5,15 +5,18 @@ The in-process suite (backend `race.*IT`, `PaymentWindowRaceIT`, `ReviewDecision
 libs/platform) holds database locks, controls clocks and injects faults inside the services. This script runs what can be done
 from outside, against whatever is deployed behind the URLs it is given, so it works for both topologies:
 
-  * the monolith owns payment (the default stack), and
-  * payment as its own deployment (`--profile payment`): the staged `services/payment` container.
+  * payment as its own deployment (the default stack since the EEC-95 payment cutover): the `services/payment` container
+    executes every money action and the gateway routes the public payment URLs to it (`--profile payment` is still accepted);
+  * the monolith owning payment (the rollback, or a stack built before the cutover): pass `--payment-url ''`.
 
 Cases (T = design test of docs/EEC-95-money-flow-design.md section 4):
 
   C1  campaign's internal API has exactly the contract's fields and semantics (payability, activation, release authorization,
       proof context; the key is required). Field names come from the frozen samples in libs/platform/src/test/resources/contracts.
-  C2  payment's escrow read (the staged payment service, when `--payment-url` is reachable) equals the escrow read the gateway
-      serves (the monolith), in every state it can be put in (no escrow, PENDING, HELD, FROZEN, RELEASED).
+  C2  payment's escrow read on its own address equals the escrow read the gateway serves (which must be the payment service
+      since the cutover), in every state it can be put in (no escrow, HELD, FROZEN).
+  X1  one owner: the monolith answers 404 for every payment route (pay, escrow, callback, return, payout review), and the broker
+      shows exactly one consumer on `payment.commands` and on `payment.events-in` (never two payment command consumers).
   R1  T3: eight concurrent provider callbacks for one paid charge hold it once (one audit row, one event, two notifications).
   R2  T1/T6/T8: Timer B expires an unpaid campaign; a payment made after that is recorded, not held, and the campaign stays EXPIRED.
   R3  T13/T16: after a complete saga the relay publishes every outbox row again; nothing changes (state and table sizes).
@@ -171,6 +174,39 @@ def case_c2(args, internal, brand, creator, brand_id, creator_id):
     base.psql(f"UPDATE escrow_payment SET status = 'FROZEN' WHERE campaign_id = {campaign}")
     compare("FROZEN", campaign)
     record("C2 payment escrow read parity", "PASS", f"(gateway vs {args.payment_url}: none, HELD, FROZEN)")
+
+
+# ---- X1 ----------------------------------------------------------------------------------------------------------------------
+
+def consumers_of(queue):
+    out = subprocess.run(COMPOSE + ["exec", "-T", "rabbitmq", "rabbitmqctl", "list_queues", "-q", "name", "consumers"],
+                         capture_output=True, text=True)
+    for line in out.stdout.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0] == queue and parts[1].isdigit():
+            return int(parts[1])
+    return 0
+
+
+def case_x1(args, internal, brand, brand_id, creator_id):
+    if not args.payment_url:
+        record("X1 one owner of payment", "SKIPPED", "(no --payment-url: the monolith owns payment in this stack)")
+        return
+    campaign = base.new_campaign(brand_id, creator_id)
+    # The monolith serves none of the payment routes any more: 404 from the monolith itself, not from the gateway. (Only
+    # GETs can be told apart from a refused request here; the POST routes are checked in PaymentCutoverBackendIT.)
+    for path in (f"/api/brand/campaigns/{campaign}/escrow", "/api/public/payments/callback?externalId=demo:none",
+                 "/api/public/payments/return?externalId=demo:none"):
+        code, _ = internal.call(args.campaign_url, "GET", path, with_key=False, cookie=cookie_header(brand))
+        assert code == 404, f"the monolith answered GET {path} with {code}; payment must be the only owner (404 expected)"
+    for queue in ("payment.commands", "payment.events-in"):
+        base.wait_for(f"{queue} has its consumer", lambda q=queue: consumers_of(q) >= 1, 60, 2)
+        count = consumers_of(queue)
+        assert count == 1, f"{queue} has {count} consumers; exactly one process may execute payment commands"
+    # The gateway sends the public payment URLs to the payment service (an unknown reference answers 200 / 302 there).
+    status, _, _ = base.Session(args.gateway).request("GET", "/api/public/payments/callback?externalId=demo:none")
+    assert status == 200, f"the gateway's callback route answered {status}"
+    record("X1 one owner of payment", "PASS", "(the monolith answers 404 on the payment routes; one consumer on each payment queue)")
 
 
 # ---- the money-flow helpers ---------------------------------------------------------------------------------------------------
@@ -358,6 +394,8 @@ def main():
     case_c1(args, internal, brand_id, creator_id)
     print("== C2 payment escrow read parity")
     case_c2(args, internal, brand, creator, brand_id, creator_id)
+    print("== X1 one owner of payment")
+    case_x1(args, internal, brand, brand_id, creator_id)
     print("== R1 concurrent callbacks")
     case_r1(args, brand, brand_id, creator_id)
     print("== R2 Timer B vs a late payment")

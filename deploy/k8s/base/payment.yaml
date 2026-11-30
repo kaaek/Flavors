@@ -8,10 +8,10 @@ metadata:
     app.kubernetes.io/name: payment
     app.kubernetes.io/part-of: flavors
     flavors.io/tier: service
-  annotations:
-    flavors.io/staged: "true"
 spec:
-  replicas: 0
+  # One replica: the payment queues are single-active-consumer and the payout and refund jobs hold leases, so a second
+  # replica would idle on the queues and add nothing but a second job runner.
+  replicas: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: payment
@@ -46,8 +46,28 @@ spec:
             - name: FLAVORS_INTERNAL_KEY
               valueFrom:
                 secretKeyRef: { name: flavors-secrets, key: internal-api-key }
-            - name: FLAVORS_PAYOUT_MODE
-              value: disabled
+            # EEC-95 payment cutover: this service executes every money action, the monolith runs with it off.
+            # WHISH_MODE and FLAVORS_PAYOUT_MODE come from the shared ConfigMap, so the monolith
+            # and this service can never differ.
+            - name: FLAVORS_PAYMENT_EXECUTION_ENABLED
+              value: "true"
+            # The payer is sent back to the app at this address (the demo checkout builds its URL from it). Same value on
+            # both deployments; the monolith reads it only while payment execution is on.
+            - name: FLAVORS_APP_BASE_URL
+              value: http://flavors.local
+            # Whish credentials, needed only when WHISH_MODE is sandbox or live (not set in the template Secret).
+            - name: WHISH_BASE_URL
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: whish-base-url, optional: true }
+            - name: WHISH_CHANNEL
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: whish-channel, optional: true }
+            - name: WHISH_SECRET
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: whish-secret, optional: true }
+            - name: WHISH_WEBSITE_URL
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: whish-website-url, optional: true }
             - name: SPRING_RABBITMQ_USERNAME
               valueFrom:
                 secretKeyRef: { name: flavors-secrets, key: rabbitmq-username }
@@ -80,24 +100,7 @@ metadata:
     app.kubernetes.io/part-of: flavors
     flavors.io/tier: service
 spec:
-  # Public payment routes continue to reach the monolith while the Deployment is staged.
-  selector:
-    app.kubernetes.io/name: backend
-  ports:
-    - name: http
-      port: 8080
-      targetPort: http
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: payment-staging
-  namespace: flavors
-  labels:
-    app.kubernetes.io/name: payment-staging
-    app.kubernetes.io/part-of: flavors
-    flavors.io/tier: service
-spec:
+  # The Ingress sends the public payment URLs here (pay, escrow reads, provider callbacks and returns, payout review).
   selector:
     app.kubernetes.io/name: payment
   ports:

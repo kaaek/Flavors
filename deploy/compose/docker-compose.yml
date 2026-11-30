@@ -5,7 +5,8 @@
 #   open http://localhost:15672                     # RabbitMQ management UI (flavors / flavors-dev-pw)
 #
 # Always on: one Postgres per service (+ one for the monolith), RabbitMQ, the monolith (`backend`), `identity`
-# (since EEC-95 P1a: logins are JWTs it issues), `brand`, `proof`, `offer`, `creator`, `web`, `gateway`.
+# (since EEC-95 P1a: logins are JWTs it issues), `brand`, `proof`, `payment` (since the EEC-95 payment cutover: it
+# executes every money action and the gateway routes the public payment URLs to it), `offer`, `creator`, `web`, `gateway`.
 # The other service containers are placeholders behind compose profiles: they stay off until the service exists
 # (its Maven project under services/<name>) and you ask for them:
 #
@@ -13,8 +14,10 @@
 #
 # Then point the gateway route at the service (deploy/gateway/nginx.conf, `set $up_<service>`) and reload it.
 # Money-flow end-to-end run (EEC-95 P2b): bring the stack up with the demo gateway and simulated payouts, then
-#   WHISH_MODE=demo FLAVORS_PAYOUT_MODE=simulated docker compose -f deploy/compose/docker-compose.yml up -d --build
+#   WHISH_MODE=demo FLAVORS_PAYOUT_MODE=simulated FLAVORS_APP_BASE_URL=http://localhost:8088 \
+#     docker compose -f deploy/compose/docker-compose.yml up -d --build
 #   deploy/compose/e2e/money_flow_e2e.py        # pay -> proof -> approve -> release -> complete, and reject -> freeze
+#   deploy/compose/e2e/race_contract_e2e.py     # the contract and race subset, and one consumer per payment queue
 # The root docker-compose.yml (one Postgres for ./mvnw spring-boot:run) is unrelated and unchanged.
 # Every password below is a throwaway local value.
 
@@ -215,6 +218,13 @@ services:
       # Campaign reads proof over the proof service's internal API (the screenshots are in that service now).
       FLAVORS_PROOF_URL: http://proof:8080
       FLAVORS_OFFER_URL: http://offer:8080
+      # EEC-95 payment cutover: the payment service executes every money action (Pay, checkout, callbacks, payouts,
+      # refunds, reconciliation, the payment queue consumers). The monolith keeps campaign's side and its read of the
+      # escrow. Setting this to true (and routing the gateway's `up_payment` back to backend, with `payment` stopped)
+      # is the rollback (docs/EEC-95-payment-cutover-runbook.md).
+      FLAVORS_PAYMENT_EXECUTION_ENABLED: "false"
+      # Not used by the monolith while execution is off. They stay equal to the payment service's so a rollback needs
+      # one switch and an owner never meets a payment another provider started.
       WHISH_MODE: ${WHISH_MODE:-mock}
       FLAVORS_PAYOUT_MODE: ${FLAVORS_PAYOUT_MODE:-disabled}
       FLAVORS_APP_BASE_URL: ${FLAVORS_APP_BASE_URL:-http://localhost:5173}
@@ -258,6 +268,7 @@ services:
       identity: { condition: service_started }
       brand: { condition: service_started }
       proof: { condition: service_started }
+      payment: { condition: service_started }
       offer: { condition: service_started }
       creator: { condition: service_healthy }
       web: { condition: service_started }
@@ -400,9 +411,11 @@ services:
       FLAVORS_INTERNAL_KEY: dev-internal-key
       FLAVORS_PROOF_STORAGE_PATH: /tmp/proof-files
 
+  # Payment (EEC-95 payment cutover): executes every money action. The gateway sends the public payment URLs here
+  # (deploy/gateway/nginx.conf `up_payment`). Phase 1: it shares the monolith's database, whose Flyway owns the schema.
+  # It must run with the same WHISH_MODE and FLAVORS_PAYOUT_MODE as the monolith's (both read the variables below).
   payment:
     <<: *service-defaults
-    profiles: ["payment", "services"]
     image: flavors/payment:dev
     build:
       context: ../..
@@ -420,7 +433,14 @@ services:
       PGPASSWORD: monolith-dev-pw
       FLAVORS_CAMPAIGN_URL: http://backend:8080
       FLAVORS_INTERNAL_KEY: dev-internal-key
+      FLAVORS_PAYMENT_EXECUTION_ENABLED: "true"
+      WHISH_MODE: ${WHISH_MODE:-mock}
       FLAVORS_PAYOUT_MODE: ${FLAVORS_PAYOUT_MODE:-disabled}
+      FLAVORS_APP_BASE_URL: ${FLAVORS_APP_BASE_URL:-http://localhost:5173}
+      WHISH_BASE_URL: ${WHISH_BASE_URL:-}
+      WHISH_CHANNEL: ${WHISH_CHANNEL:-}
+      WHISH_SECRET: ${WHISH_SECRET:-}
+      WHISH_WEBSITE_URL: ${WHISH_WEBSITE_URL:-}
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health/readiness HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
       interval: 5s

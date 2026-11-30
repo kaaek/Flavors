@@ -1,6 +1,7 @@
 package com.flavors.payment.controller;
 
 import com.flavors.dto.CurrentUser;
+import com.flavors.payment.config.ConditionalOnPaymentExecution;
 import com.flavors.payment.dto.PaymentStartResponse;
 import com.flavors.payment.service.PaymentService;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -12,6 +13,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** The brand pays for a campaign it accepted (UC-F7.1). Under /api/brand, so only the BRAND role gets in. */
 @RestController
+@ConditionalOnPaymentExecution
 @RequestMapping("/api/brand/campaigns/{campaignId}")
 public class BrandPaymentController {
 

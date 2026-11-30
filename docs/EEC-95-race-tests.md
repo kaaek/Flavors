@@ -13,6 +13,7 @@
 | Contract tests (`libs/platform`) | `cd libs && ./mvnw -pl platform -am test -Dtest=ContractCompatibilityTest` | nothing |
 | In-process race, contract and cutover tests | `cd libs && ./mvnw install -DskipTests && cd ../backend && ./mvnw verify` | Docker (Testcontainers: Postgres, and RabbitMQ for `MoneyFlowRabbitIT`) |
 | Proof-side replay | `cd services/proof && ./mvnw verify` | Docker |
+| Payment service (cutover wiring, the service on Postgres and RabbitMQ) | `cd libs && ./mvnw install -DskipTests && cd ../services/payment && ./mvnw verify` | Docker (Postgres and RabbitMQ) |
 | Black-box run on the compose stack | see "On the compose stack" below | the stack up, Docker |
 
 The tests wait for conditions and never for time. Races are made deterministic with `LockChoreography`
@@ -39,7 +40,7 @@ Test classes are in `backend/src/test/java/com/flavors/` unless a module is name
 | T8 late `PAID` after cancel or expiry | yes | **pass** for expiry (Timer B) and for a real cancellation (EEC-55): cancel and activation in both lock orders (cancel first: refused, not held, `PAYMENT_NOT_HELD`; activation first: held, and the cancel is a full-refund `RefundEscrow`), and a charge paid after payment closed the attempt. The `NOT_HELD_RETURN` refund operation is **not built** (no refund capability, decision Q2) | P2b `PaymentSagaIT`; P2c `PaymentWindowRaceIT`; EEC-55 `campaign/service/impl/CancellationRaceIT` |
 | T9 approve vs Timer C at the boundary: one `AuthorizeRelease` | yes | **pass** | P2b `ReleaseSagaIT`, `EscrowReleaseTimerCIT`; P2c `campaign/service/impl/ReviewDecisionRaceIT` (all six orders of approve, reject and Timer C) |
 | T10 reject, then Timer C: no `AuthorizeRelease`, campaign `DISPUTED`, escrow `FROZEN` | yes | **pass**, in full (EEC-54): the rejection opens the dispute (`DISPUTED`, an open `REJECTION` dispute, `FreezeEscrow` with its id), and Timer C and an approval that queue behind it change nothing. **Cancel half passes**: cancel against approval and against Timer C in both lock orders. The release first gives exactly one `AuthorizeRelease`, no refund, freeze or close command, no dispute, and the cancel refused. The cancel first (work started with the proof) opens the dispute: no `AuthorizeRelease`, one `FreezeEscrow`, the escrow `FROZEN`, and the release that queued behind it refused (approval) or doing nothing (Timer C) | P2b `EscrowFreezingIT`; P2c `ReviewDecisionRaceIT`, `race/MoneyFlowReplayIT`, stack flow 2; EEC-55 `CancellationRaceIT` (updated by EEC-54) |
-| T11 after authorization, cancel, dispute or removal gives 409 and no command | yes | **partial**: the decisions that exist (approve, reject, corrections) are refused after authorization, also while the transfer is in flight. **Cancel (EEC-55) passes**: refused with 409 and no command or event after an approval or Timer C authorization, for the brand and for the creator, after completion, and while the payout transfer is in flight (the transfer is recorded and the campaign completes). **Dispute (EEC-54) passes**: after an authorization neither a rejection nor a cancel opens a dispute (409, no dispute row, no command, no event, no version bump). Removal is **not built** (EEC-57; pull request 60's `removable` switch already answers false for `DISPUTED`) | P2b `ReleaseSagaIT`, `EscrowFreezingIT`; P2c `race/PayoutDispatchRecheckIT`; EEC-55 `CancellationRaceIT`, `PayoutDispatchRecheckIT`; EEC-54 `race/DisputeSettlementIT` |
+| T11 after authorization, cancel, dispute or removal gives 409 and no command | yes | **partial**: the decisions that exist (approve, reject, corrections) are refused after authorization, also while the transfer is in flight. **Cancel (EEC-55) passes**: refused with 409 and no command or event after an approval or Timer C authorization, for the brand and for the creator, after completion, and while the payout transfer is in flight (the transfer is recorded and the campaign completes). **Dispute (EEC-54) passes**: after an authorization neither a rejection nor a cancel opens a dispute (409, no dispute row, no command, no event, no version bump). Removal (EEC-57, pull request 60, now on develop): its `removable` switch answers false for `DISPUTED`, and payment refuses a removal refund while the escrow is reserved for a dispute (`ESCROW_RESERVED_FOR_DISPUTE`, `race/DisputeSettlementIT`); rows T23 and T24 below were not re-run against it in the cutover change | P2b `ReleaseSagaIT`, `EscrowFreezingIT`; P2c `race/PayoutDispatchRecheckIT`; EEC-55 `CancellationRaceIT`, `PayoutDispatchRecheckIT`; EEC-54 `race/DisputeSettlementIT` |
 | T12 `AuthorizeRelease` before the hold is retried, not lost | yes | **pass** | P2b `ReleaseSagaIT`, `EscrowFreezingIT` |
 | T13 duplicates and replays have no second effect | yes | **pass**, now for every message of three whole sagas, in order and newest first, on the in-process bus and on a real broker | P2b `ReleaseSagaIT`, `EscrowFreezingIT`, `EscrowCommandServiceImplTest`, `libs/platform` `MessagingIT`; P2c `race/MoneyFlowReplayIT`, `race/MoneyFlowRabbitIT`, `services/proof` `ProofSubmissionReplayIT`; stack case R3 |
 | T14 out-of-order commands (`SettleDispute` before `FreezeEscrow`) | yes | **pass** (EEC-54): a `SettleDispute` that overtakes its `FreezeEscrow` applies from `HELD` (it freezes the escrow itself, in the same transaction), and the late freeze, which is not newer, is dropped and audited; the final escrow is `FROZEN` with the settlement authorized once. A command that is not newer than the escrow's last version is dropped and audited (unit), and replays newest first are harmless | P2b `EscrowCommandServiceImplTest`; P2c `MoneyFlowReplayIT`; EEC-54 `race/DisputeSettlementIT` |
@@ -53,15 +54,14 @@ Test classes are in `backend/src/test/java/com/flavors/` unless a module is name
 | T22 two campaign replicas, Timer B and Timer C | yes | **pass** for "one effect per campaign" (the row lock rechecks). The per-job advisory lock that keeps a second runner from even starting is **not built** (efficiency only; the design's "one runner per tick") | P2b `EscrowReleaseTimerCIT`; P2c `PaymentWindowRaceIT` (two Timer B runners) |
 | T23 removal during settlement | no | **not built** (EEC-57) | none |
 | T24 removal of an active campaign | no | **not built** (EEC-57) | none |
-| T25 cancel before work, full refund | no | **partial** (EEC-55): campaign side passes for either side: `CANCELLED`, `FULL_REFUND`, warning to the canceller only, `RefundEscrow(CANCELLED_BEFORE_WORK)` with the whole escrow and the new version, and `money_outcome = REFUNDED` when `payment.escrow-refunded` arrives. **Payment's execution of the refund and the escrow turning `REFUNDED` are not tested**: payment's refund handler is not on develop (EEC-57, pull request 60), so a test stand-in plays payment from the contract | EEC-55 `CampaignCancellationServiceIT` with `support/PaymentRefundStandIn` |
+| T25 cancel before work, full refund | no | **pass** (EEC-55 and EEC-57, pull request 60): campaign side as before (`CANCELLED`, `FULL_REFUND`, warning to the canceller only, `RefundEscrow(CANCELLED_BEFORE_WORK)` with the whole escrow and the new version, `money_outcome = REFUNDED` when `payment.escrow-refunded` arrives), and **payment's own handler executes it**: the test drains the bus into `EscrowRefundServiceImpl` (escrow `REFUNDED`, one `REFUND` transaction, one `payment.escrow-refunded` with the reason, a replay of the command changes nothing). The same for `NO_PROOF_BY_DEADLINE`, and for `REMOVED_BY_ADMIN` (`AdminRemovalRefundSagaIT`). On a real broker, with payment as its own process, for all three reasons and an unknown one (rejected, escrow stays `HELD`): `services/payment` `PaymentCutoverRabbitIT` | EEC-55 `CampaignCancellationServiceIT` (`assertRefundAndReplay`); EEC-57 `payment/service/impl/AdminRemovalRefundSagaIT`, `EscrowRefundServiceImplTest`; cutover `PaymentCutoverRabbitIT` |
 | T26 `money_outcome` set after a refund or split | no | **partial**: `RELEASED`, and `REFUNDED` after a cancellation (EEC-55, once, replay-safe, a wrong amount or an uncancelled campaign is parked). `REFUNDED` after an admin removal is EEC-57's. After a dispute (EEC-54) `money_outcome` is `SPLIT` (1 to 99%), `RELEASED` (100%) or `REFUNDED` (0%), set once when payment reports the settlement | P2b `CampaignEventHandlersIT`; EEC-55 `CampaignCancellationServiceIT`; EEC-54 `race/DisputeSettlementIT` |
 | T27 nightly cross-check of campaign and escrow | no | **not built** (no job, no admin alert) | none |
 | T28 broker down, outbox drains in order | no | **pass** | P2b `libs/platform` `MessagingIT`; P2c `MoneyFlowRabbitIT` (an approval while the broker is paused), stack case R4 |
 
 Result: T1 to T22 hold wherever the code they test exists. Disputes and settlement (EEC-54) are built, so T10, T14, T18, T19,
-T20 and T21 pass in full and T11 passes for cancel and dispute. What is left among the release blockers: T11's removal half
-(EEC-57, not on develop), and the refund-operation clause of T1, T4, T6 and T8, which waits for refunds of charges that never
-entered escrow and of cancellations (EEC-55's money half and EEC-57 need payment's refund handler, pull request 60).
+T20 and T21 pass in full and T11 passes for cancel and dispute. What is left among the release blockers: the refund-operation clause of T1, T4, T6 and T8, which waits for refunds of charges
+that never entered escrow (`NOT_HELD_RETURN`; the cancellation and removal refunds are built and pass, T25).
 **The stories that are left must add their tests when they build the behaviour; Gate P2 cannot cover money paths that do not exist.**
 
 ## What P2c added
@@ -102,17 +102,12 @@ entered escrow and of cancellations (EEC-55's money half and EEC-57 need payment
 | `EscrowFreezingIT`, `ReviewDecisionRaceIT`, `MoneyFlowReplayIT`, `ProofReviewServiceImplIT`, `ProofReviewServiceImplTest`, `CancellationRaceIT`, `CampaignCancellationServiceIT`, `CancellationDisputeHookIT` (changed) | They used to assert that a rejection leaves the campaign `PROOF_SUBMITTED` with no dispute and that a cancel after work started is a 409. They now assert the dispute: `DISPUTED`, one open dispute, the freeze names it, the cancel is `DISPUTE_OPENED`. Nothing was weakened or disabled: the assertions about the money, the locks, the replays and the 409s that remain (a cancel after an authorization, a cancel of a disputed campaign) are unchanged. `CancellationDisputeHookIT` keeps the 409 for a gateway that cannot take the request |
 | `libs/platform` `ContractCompatibilityTest` | The frozen sample of `InternalCampaignsV1.ReleaseAuthorization` gained `disputeId` and `creatorSharePercent` (fields added only) |
 
-**Not proven end to end.** (1) *Cancellation and removal refunds*: payment's handler for `RefundEscrowV1` is still pull request 60's
-and is not on develop, so EEC-55's refund half still runs against `support/PaymentRefundStandIn`. EEC-54 does **not** use or
-duplicate that handler: the dispute's refund is its own operation (`escrow_refund_operation`, `DISPUTE_REMAINDER`) executed by
-`EscrowSettlementService`, wired only to `SettleDispute`. (2) *The refund of a dispute through a real provider*: only the demo
-provider can return money (design Q2, Whish is collection-only); the test of a provider that cannot refund proves the refund
-stays outstanding and the dispute unsettled, not a real refund. (3) *Across processes and on a real broker*: `DisputeSettlementIT`
-uses the in-process bus; `race_contract_e2e.py` and `MoneyFlowRabbitIT` were not extended, and the staged `services/payment` still
-has no consumers, so payment executing `SettleDispute` from its own process is not run. (4) *Removal during a dispute*: nothing to
-test until EEC-57 lands.
-
-The refund half uses `support/PaymentRefundStandIn`, which plays payment from the P2b contract (`RefundEscrowV1` in, `PaymentEscrowRefundedV1` out) because payment's refund handler is not on develop. When it is, a test can drain the bus instead.
+**Not proven end to end.** (1) *The refund of a dispute through a real provider*: only the demo provider can return money (design
+Q2, Whish is collection-only), so the test of a provider that cannot refund proves the refund stays outstanding and the dispute
+unsettled, not a real refund. (2) *Removal during a dispute*, the campaign half (T23, T24, above). The two items this section used to
+list as open are closed by the payment cutover: payment's refund handler (pull request 60) is on develop and the cancellation
+tests drain the bus into it (the `PaymentRefundStandIn` test stand-in no longer exists), and the commands now run across
+processes (`PaymentCutoverRabbitIT`, `race_contract_e2e.py`, below).
 
 Contracts are frozen in `libs/platform/src/test/resources/contracts` (one JSON sample per record). When a contract changes
 on purpose (the rule is: add fields only; a breaking change gets a new `.v2` type), the sample changes in the same commit and
@@ -125,28 +120,40 @@ WHISH_MODE=demo FLAVORS_PAYOUT_MODE=simulated FLAVORS_APP_BASE_URL=http://localh
   docker compose -f deploy/compose/docker-compose.yml --profile payment up -d --build
 python deploy/compose/e2e/race_contract_e2e.py --gateway http://localhost:8088 \
   --campaign-url http://backend:8080 --payment-url http://payment:8080 --proof-url http://proof:8080
+python deploy/compose/e2e/money_flow_e2e.py --gateway http://localhost:8088
 ```
 
-The URLs are parameters: pass `--payment-url ''` for a stack without the payment container (the monolith then owns payment),
-or point them at the deployments of another environment (`--exec-service` names a container in the same network from which
-the internal calls are made). The script reads the contract field lists from the frozen samples, so the in-process and the
+Since the payment cutover `payment` is part of the default stack (`--profile payment` is still accepted), the gateway routes the
+public payment URLs to it, and `backend` runs with `FLAVORS_PAYMENT_EXECUTION_ENABLED=false`. The URLs are parameters: pass
+`--payment-url ''` for a stack where the monolith owns payment (the rollback, or a stack from before the cutover; X1 is then
+skipped), or point them at the deployments of another environment (`--exec-service` names a container in the same network from
+which the internal calls are made). The script reads the contract field lists from the frozen samples, so the in-process and the
 stack runs check the same contract.
 
-Result on this branch (2026-11-29, `--profile payment`, demo gateway and simulated payouts): C1, C2, R1, R2, R3, R4 and D1
-all PASS, with C2 reading the escrow from the staged `payment` container and the gateway and comparing the two answers (none,
-`HELD`, `FROZEN`). Against the same stack with `--payment-url ''` and `--skip-timer-b`: C1, R1, R3, R4, D1 PASS; C2 and R2
-SKIPPED by choice. R2 also showed the demo gateway returning a late payment by itself (escrow `REFUNDED`); the case accepts
-`PENDING` or `REFUNDED`, never `HELD`.
+**Result on this branch (2026-11-30, payment owning every money action, demo gateway and simulated payouts):**
+`race_contract_e2e.py`: C1, C2, X1, R1, R2, R3, R4 and D1 all **PASS**. X1 is new: the monolith answers 404 on the payment routes,
+and `rabbitmqctl list_queues name consumers` shows exactly one consumer on `payment.commands` and on `payment.events-in`. R1 (eight
+concurrent callbacks hold once), R2 (Timer B in the monolith closes the attempt through a command that payment executes, and the
+late payment is recorded, not held), R3 (the whole outbox replayed after a full saga changes nothing, no dead letters) and R4
+(the broker paused while the brand approves; the approval completes afterwards) all cross the two processes. `money_flow_e2e.py`:
+both flows **PASS** (pay, hold, proof, approve, release authorized by payment's consumer, payout confirmed by payment's job,
+campaign `COMPLETED`; and pay, proof, reject, escrow `FROZEN` by payment's consumer). During the run the monolith's log has no line
+from a payment executor and payment's has the hold, the payout and the late-payment refusal; the dead-letter queues stayed empty. (The images of this run were packaged from jars built on the host with the Dockerfiles' own
+Maven commands, because Maven inside `docker build` downloaded at about 10 kB/s on the machine that made the run; the Dockerfiles are
+unchanged.)
 
-**What cannot run across processes, and why.** The staged `services/payment` has no money routes, no queue consumers, no
-workers and no relay (docs/Microservices-Payment.md): until the coordinated cutover every payment *action* is executed by
-`backend`, whichever container the escrow *reads* come from. So with `--profile payment` the stack proves the reads and the
-saga end to end, not payment executing commands from its own process. Also not possible from outside: holding a row lock or
-freezing a clock (everything in `LockChoreography`, the skewed-clock Timer B and Timer C runs), making campaign
-unreachable for a single call, making the payout provider die after accepting a transfer (`PayoutDispatchRecheckIT`,
-`CutoverHazardsIT`) and two payment owners with their own in-memory demo checkouts and payout ledger. Those stay in-process.
-When payment executes commands in its own service, `ContractWiringIT`'s "every command has exactly one executor" moves to
-`services/payment` and `MoneyFlowRabbitIT` is the template for a run of the two services against one broker.
+Two things the run found, both in the scripts and not in the code: `money_flow_e2e.py` still asserted the campaign stays
+`PROOF_SUBMITTED` after a rejection (the behaviour before EEC-54; a rejection now opens the dispute and the campaign is `DISPUTED`),
+so its assertion was updated to the dispute (campaign `DISPUTED`, one `OPEN` dispute of origin `REJECTION`, the escrow `FROZEN`,
+no release operation), and `race_contract_e2e.py` C2 now compares the gateway with payment's own address (both are the payment
+service, the monolith serves no escrow read). Nothing in a Java test was loosened.
+
+**What still cannot run across processes, and why.** Holding a row lock or freezing a clock (everything in `LockChoreography`, the
+skewed-clock Timer B and Timer C runs), making campaign unreachable for a single call, making the payout provider die after
+accepting a transfer (`PayoutDispatchRecheckIT`, `CutoverHazardsIT`) and two payment owners with their own in-memory demo checkouts
+and payout ledger stay in-process: they need the single JVM that runs campaign and payment together, which the monolith's suite still
+does with the payment switch on. The cross-process counterpart that does not need the monolith is `services/payment`
+`PaymentCutoverRabbitIT` (payment as its own process on Postgres and RabbitMQ with campaign played over the contracts).
 
 ## Cutover checklist (payment changes owner)
 
@@ -169,30 +176,45 @@ What the tests prove (`CutoverHazardsIT`, `MoneyFlowRabbitIT`, `MoneyFlowReplayI
 - [x] **Messages survive a relay crash and a broker outage** and replay without effect (real broker).
 - [x] **The internal REST contract and the queue wiring** campaign and payment depend on are frozen and checked.
 
-What remains, and must be done in the rollout:
+Done by the payment cutover change (the payment service owns payment; see [the runbook](EEC-95-payment-cutover-runbook.md)):
 
-- [ ] **Drain open demo checkouts first.** A checkout paid at the old process but never confirmed there is lost to the new
-  one (it stays `PENDING` until Timer B fails it). Run `SELECT provider_ref FROM payment_transaction WHERE type = 'CHARGE'
-  AND status = 'PENDING' AND provider_ref LIKE 'demo:%'` until it is empty (the demo checkout lives minutes).
-- [ ] **Drain payouts.** `SELECT id FROM escrow_release_operation WHERE status <> 'CONFIRMED'` must be empty, with no live
-  lease, before the payout job moves. If the simulated ledger is lost mid-payout the operation needs a person (the admin
-  evidence endpoint); this is the in-memory simulator's limit, not a real provider's (which is queried by operation key).
-- [ ] **Set the same `WHISH_MODE` and `FLAVORS_PAYOUT_MODE` on both deployments** before traffic moves.
-- [ ] **Enable the payment queue consumers and the payout and reconciliation jobs in one rollout** with the route change, and
-  stop them in the monolith in the same step. Two owners are safe for charges, holds and payout dispatch (tested), but there is
-  no test that runs two payment *command consumers* at once; the single-active-consumer queue makes it one by design.
-- [ ] **Run `race_contract_e2e.py` and the P2b end-to-end script against the staged stack with the consumers moved**, which
-  this branch cannot do (the staged service has no consumers).
+- [x] **Set the same `WHISH_MODE` and `FLAVORS_PAYOUT_MODE` on both deployments.** Compose reads one shell variable for both;
+  Kubernetes reads them from the shared ConfigMap (`FLAVORS_APP_BASE_URL` is set the same on both Deployments). Documented in
+  the runbook and in docs/Microservices-Payment.md.
+- [x] **Enable the payment queue consumers and the payout, refund and reconciliation jobs in one rollout with the route change,
+  and stop them in the monolith in the same step.** One switch, `FLAVORS_PAYMENT_EXECUTION_ENABLED`: the service has it on, the
+  monolith in the stacks off, and the gateway, the Ingress and the compose file change in the same commit. The monolith
+  registers none of the money beans with it off (`race/PaymentCutoverBackendIT`); the service registers all of them and every
+  command has exactly one executor (`PaymentCutoverWiringIT`, which took over `ContractWiringIT`'s check); the broker shows one
+  consumer per payment queue (`PaymentCutoverRabbitIT`, `race_contract_e2e.py` case X1). The queues are single-active-consumer
+  by design; no test runs two payment command consumers at once and none may be added.
+- [x] **Run `race_contract_e2e.py` and the P2b end-to-end script against the stack with the consumers moved.** Result below.
+- [x] **Payment executes cancellation refunds.** Checked against the code on develop, not against this page's old text: the
+  refund handler of the removal story (EEC-57, pull request 60) accepts `CANCELLED_BEFORE_WORK`, `NO_PROOF_BY_DEADLINE` and
+  `REMOVED_BY_ADMIN` (`EscrowRefundServiceImpl.REFUND_REASONS`) and rejects every other reason with
+  `command-rejected(UNSUPPORTED_REFUND_REASON)`. The cancellation tests drain the bus into it (`CampaignCancellationServiceIT`),
+  and `PaymentCutoverRabbitIT` does it across the broker for all three reasons. `support/PaymentRefundStandIn` no longer exists.
+- [x] **Payment executes dispute settlements** (EEC-54). `SettleDispute` is consumed by the service, the payout half runs in its
+  payout job and the refund half in `EscrowRefundJob`, which moved with it and runs in one place only
+  (`PaymentCutoverRabbitIT.aFreezeAndAZeroPercentSettlementAreExecutedAndTheRefundJobReturnsTheMoney`).
+
+To do at every rollout (an operator step, with the exact SQL in the runbook; the boxes are for the rollout record, not for this change):
+
+- [ ] **Drain open demo checkouts first.** A checkout paid at the old process but never confirmed there is lost to the new one (it
+  stays `PENDING` until Timer B fails it).
+- [ ] **Drain payouts.** No `escrow_release_operation` that is not `CONFIRMED`, and no live lease, before the payout job moves.
+  If the simulated ledger is lost mid-payout the operation needs a person (the admin evidence endpoint); this is the in-memory
+  simulator's limit, not a real provider's (which is queried by operation key).
+- [ ] **Drain refunds and dispute settlements.** No `escrow_refund_operation` that is not `CONFIRMED` and no
+  `escrow_dispute_settlement` with `settled_at IS NULL` before the jobs move.
+
+Still open (not part of the cutover):
+
 - [ ] **The local notification write** (`PaymentServiceImpl.notify`) is a table write in payment's transaction, in the shared
   database. It is exactly-once today. It must move to a `payment.escrow-held` consumer in the notification service when the
   databases are split (P3); the test `theHoldNotificationIsWrittenOnceWhateverRepairsAndRedeliveriesFollow` is the one to keep.
 - [ ] **Campaign's `PaymentFacade` read** works because campaign and payment share a database. It is replaced by a call to
   payment's escrow API in P3; `campaignsReadOfTheEscrow...` becomes the contract test of that call.
-- [ ] **Payment executes cancellation refunds.** Campaign sends `RefundEscrow` with the reasons `CANCELLED_BEFORE_WORK` and `NO_PROOF_BY_DEADLINE` (EEC-55). The refund handler of the removal story (EEC-57) must accept these reasons too, not only `REMOVED_BY_ADMIN`, or payment answers them with `command-rejected`; until then a cancelled campaign's escrow stays `HELD` and `money_outcome` stays empty.
-- [ ] **Payment executes dispute settlements** (EEC-54). The release half uses the payout worker that moves with the payout job;
-  the refund half is `EscrowRefundJob`, a new job that must move with it (and not run in two places: it is idempotent per charge,
-  but the demo provider's refund reference is derived from the charge, so run it once). Drain `SELECT id FROM
-  escrow_refund_operation WHERE status <> 'CONFIRMED'` and `SELECT id FROM escrow_dispute_settlement WHERE settled_at IS NULL`
-  before the jobs move.
 - [ ] **Behaviour that does not exist yet**: everything marked "not built" above, plus the pre-dispatch "alert after 10
-  tries" and the per-job advisory lock for Timers B and C.
+  tries" and the per-job advisory lock for Timers B and C. The cancellation and removal refunds still run inside the command
+  handler (they are not `escrow_refund_operation` rows yet).

@@ -1,5 +1,6 @@
 package com.flavors.payment.service.impl;
 
+import com.flavors.payment.config.ConditionalOnPaymentExecution;
 import com.flavors.payment.dto.EscrowResponse;
 import com.flavors.payment.provider.HostedPaymentRequest;
 import com.flavors.payment.provider.HostedPaymentSession;
@@ -66,6 +67,7 @@ import org.springframework.transaction.support.TransactionOperations;
  * but not held, under the escrow row lock (payment's own lock). A repeated or concurrent answer finds the work already done.
  */
 @Service
+@ConditionalOnPaymentExecution
 public class PaymentServiceImpl implements PaymentService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(PaymentServiceImpl.class);

@@ -1,5 +1,6 @@
 package com.flavors.payment.provider;
 
+import com.flavors.payment.config.ConditionalOnPaymentExecution;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -12,6 +13,7 @@ import org.springframework.stereotype.Component;
  * through {@link #setOutcome}, so no HTTP path can mark a payment paid. Off in the prod profile.
  */
 @Component
+@ConditionalOnPaymentExecution
 @Profile("!prod")
 @ConditionalOnProperty(name = "flavors.whish.mode", havingValue = "mock", matchIfMissing = true)
 public class SimulatedPaymentProvider implements PaymentProvider {

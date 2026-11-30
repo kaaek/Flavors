@@ -1,56 +1,95 @@
-# Payment service staging (EEC-104, EEC-95 Part 2)
+# Payment service (EEC-104 staging, EEC-95 P2 cutover)
 
-`services/payment` is built from the service template. It can run alongside `backend` and serve the existing brand and
-creator escrow GETs on a private service address. It uses the same response mapper, payout configuration, JWT role rules,
-and ownership checks as the monolith. The ownership checks use campaign's existing internal context endpoint and continue
-to hide drafts from creators. Campaign unavailability yields a retryable 503.
+`services/payment` is the owner of everything that moves or records money. Since the cutover it executes, from its own
+process, what the monolith (`backend`) used to execute: the Pay, demo checkout, provider callback and return routes, the
+payout review route, the escrow reads on the public URLs, the payout job, the reconciliation job and the dispute refund job
+(`EscrowRefundJob`), the payment queue consumers (`payment.commands`: `AuthorizeRelease`, `FreezeEscrow`,
+`ClosePaymentWindow`, `RefundEscrow`, `SettleDispute`; `payment.events-in`: `campaign.activated`) and the outbox relay for
+what payment writes. **Campaign decides, payment executes**: campaign keeps its lifecycle, Timers B and C, its commands and
+events, and its read of the escrow.
 
-## Deployment during staging
+[The cutover runbook](EEC-95-payment-cutover-runbook.md) has the drain queries (with the exact SQL), the order of the steps,
+the checks and the rollback. [The race tests page](EEC-95-race-tests.md) says which test proves which race and has the
+cutover checklist and the result of the stack run.
 
-| Component | Staged payment service | Live monolith |
+## Who runs what
+
+| Component | `payment` service | `backend` (monolith) in the compose and Kubernetes stacks |
 |---|---|---|
-| Escrow reads | Private service address for verification | Public brand and creator URLs |
-| Pay, demo checkout, callbacks and returns | Compiled with the service | Public URLs and all provider execution |
-| Payout review evidence, payout and reconciliation | Compiled with the service | Admin route and both scheduled jobs |
-| Escrow commands and campaign activation events | Existing payment handlers compile with the service | Payment queue consumers and shared outbox relay |
-| Dispute settlement (`SettleDispute`, EEC-54) and its refund job (`EscrowRefundJob`) | Compiled with the service, no beans | The consumer, the payout worker (for the creator's share) and the refund job |
-| Campaign lifecycle and timers | Uses the published campaign REST contract | Campaign decisions, stage transitions, Timers A, B and C |
+| Public URLs: pay (`/api/brand/campaigns/{id}/payment`), escrow reads (`/api/{brand,creator,admin}/campaigns/{id}/escrow`), provider callback, return and demo checkout (`/api/public/payments/**`), payout review (`/api/admin/payouts/**`) | serves them (the gateway and the Ingress route here) | none: 404 |
+| Provider adapters (Whish, demo, mock, disabled) and the payout provider | yes | none |
+| Jobs: payout, dispute refund, reconciliation | yes | none |
+| Queue consumers `payment.commands`, `payment.events-in` | yes (one consumer per queue) | none |
+| Outbox relay | yes, for what payment writes | yes, for campaign's own commands and events (the table is shared until P3; one Postgres advisory lock lets one relay publish at a time, oldest row first) |
+| Campaign lifecycle, Timer B (`PaymentDeadlineExpirationJob`), Timer C, its commands and the consumers of payment's events | no | yes |
+| `PaymentFacade` and `PaymentMonitoring` (campaign's reads of the escrow, shared tables) | not used | yes, as before |
 
-The Maven build takes the payment package and explicitly listed Java dependencies from `backend/src/main/java`. The
-monolith remains the source of truth for the live controllers, providers and workers until their coordinated removal.
-Both builds use identical domain code, with no second checked-in copy. The payment application imports only the
-components needed for escrow reads. Money controllers, the scheduled workers and payment command consumers have no beans
-in this application. The outbox relay is off in its runtime configuration. The existing event topology and versioned
-records in `libs/contracts` are used as shipped by P2b.
+The switch is `FLAVORS_PAYMENT_EXECUTION_ENABLED` (`flavors.payment.execution.enabled`). The service has it `true`, the
+monolith in the stacks `false`. Unset it is `true`, so a single-process monolith (Railway, `./mvnw spring-boot:run`, the
+saga tests) still executes payment itself. The payment sources are still one tree, `backend/src/main/java/com/flavors/payment`,
+compiled into both artifacts (`services/payment/pom.xml` copies them, so there is no second checked-in copy); the monolith's
+beans are switched off with `@ConditionalOnPaymentExecution`, and the service lists the beans it runs in
+`PaymentApplication`. Both builds use the same domain code, the same response mapper, payout configuration, JWT role
+rules and exception answers, and the same provider settings (below).
 
-The service validates the shared PostgreSQL schema. Its Flyway is off and migrations remain in `backend`. The integration
-test applies the same migrations to a disposable database. Payment state and payout evidence storage retain their existing
-schema and semantics. The current admin operation records evidence in the audit log. The refund of a dispute's remainder
-(EEC-54, `escrow_refund_operation`, demo provider only) is the one refund this service's sources execute; the cancellation
-and removal refunds belong to later stories, while late demo payments use the existing automatic return.
+## Configuration
 
-## Run the local preview
+The service validates the shared PostgreSQL schema (Flyway is off, migrations stay in `backend`; the integration tests apply
+them to a disposable database). It talks to campaign through campaign's published internal REST contract
+(`RestCampaignFacade`: payability, activation, release authorization, proof context) with `FLAVORS_CAMPAIGN_URL` and
+`FLAVORS_INTERNAL_KEY`; campaign unavailability yields a retryable 503 and payment writes nothing.
+
+| Variable | Meaning | Must be equal on `backend` and `payment` |
+|---|---|---|
+| `WHISH_MODE` | `mock`, `demo`, `sandbox`, `live` or `disabled`. The service's default is `disabled` (fail closed), the monolith's `mock`: always set it | **yes** |
+| `FLAVORS_PAYOUT_MODE` | `disabled` (default) or `simulated` (needs the `dev`, `test` or `staging` profile) | **yes** |
+| `FLAVORS_APP_BASE_URL` | where the payer is sent back; the demo checkout builds its URL from it | **yes** |
+| `WHISH_BASE_URL`, `WHISH_CHANNEL`, `WHISH_SECRET`, `WHISH_WEBSITE_URL` | Whish credentials, `sandbox` or `live` only | payment only (the monolith does not execute) |
+| `FLAVORS_PAYMENT_EXECUTION_ENABLED` | the switch above | `true` on payment, `false` on the monolith |
+| `FLAVORS_OUTBOX_RELAY_ENABLED` | payment's outbox relay (default `true`) | n/a |
+| `FLAVORS_PAYOUT_PROCESSING_CRON`, `FLAVORS_PAYMENT_RECONCILIATION_CRON` | the job schedules; `-` pauses them (used while draining) | n/a |
+
+**Why equal.** An owner with another provider refuses to continue a payment the other one started (409, nothing changes:
+`CutoverHazardsIT`), and the in-memory demo checkout and the simulated payout ledger live in one process. In compose both
+services read the same shell variables; in Kubernetes `WHISH_MODE` and `FLAVORS_PAYOUT_MODE` come from the shared ConfigMap
+`flavors-config`. After the cutover the monolith ignores them (it executes nothing); they stay equal so that a rollback is
+one switch.
+
+## Run the stack locally
 
 ```sh
 WHISH_MODE=demo FLAVORS_PAYOUT_MODE=simulated FLAVORS_APP_BASE_URL=http://localhost:8088 \
-  docker compose -f deploy/compose/docker-compose.yml --profile payment up -d --build
-docker compose -f deploy/compose/docker-compose.yml --profile payment ps payment
+  docker compose -f deploy/compose/docker-compose.yml up -d --build      # payment is part of the default stack
 python deploy/compose/e2e/money_flow_e2e.py
+python deploy/compose/e2e/race_contract_e2e.py
 ```
 
-The demo opens through `http://localhost:8088` and exercises the live backend path. The staged container's health checks
-poll `/actuator/health/liveness` and `/actuator/health/readiness`. Its escrow endpoints can be called inside the Compose
-network with a valid brand or creator token. No host port is published for the staged container.
+The gateway (`deploy/gateway/nginx.conf`, `set $up_payment "payment:8080";`) sends the public payment URLs to the service;
+the frontend's URLs did not change. `--profile payment` is still accepted. No host port is published for the service; its
+health checks poll `/actuator/health/liveness` and `/actuator/health/readiness`.
 
-In Minikube, build `flavors/payment:dev` from `services/payment/Dockerfile` at the repository root, apply
-`deploy/k8s/minikube`, and scale the `payment` deployment to one replica for verification. The `payment-staging`
-Service selects that deployment. The existing `payment` Service continues to select the backend for public Ingress routes.
+In Minikube, build `flavors/payment:dev` from `services/payment/Dockerfile` at the repository root and apply
+`deploy/k8s/minikube`: the `payment` Deployment runs one replica (the queues are single-active-consumer and the jobs hold
+leases, so a second replica adds nothing) and the `payment` Service, which the Ingress names, selects it. Follow the
+runbook's order when you cut a live cluster over.
 
-## Coordinated cutover
+## Where the tests are
 
-After Khalil confirms readiness, coordinate the route change, removal of the corresponding backend implementations and
-enabling the payment workers and queue consumers in one rollout. Check the P2b and P2c race and contract tests with the services
-deployed separately ([EEC-95-race-tests.md](EEC-95-race-tests.md): what they prove, how to run the stack subset, and the cutover checklist). The new REST adapter already maps the existing payability, activation, release-authorization and
-campaign context endpoints. The in-memory demo checkout and simulated payout providers must stay with their callers, so
-drain open demo checkouts and handle existing payout leases before changing ownership. Keep campaign's read facade until
-its replacement is agreed.
+* `services/payment`: `PaymentStagingIT` (escrow reads and ownership; the money routes behind the monolith's role rules),
+  `PaymentDemoIT` (demo checkout), `PaymentCutoverWiringIT` (everything is registered; every command has exactly one
+  executor), `PaymentCutoverRabbitIT` (the service on Postgres and RabbitMQ: commands in, events out, replays),
+  `RestCampaignFacadeTest`.
+* `backend`: the whole saga and race suite (T1 to T22) runs campaign and payment in one JVM with the switch unset;
+  `PaymentCutoverBackendIT` runs the monolith as it is deployed in the stacks (switch off).
+* `deploy/compose/e2e`: both processes on one broker (`race_contract_e2e.py`, `money_flow_e2e.py`).
+
+The refund of a dispute's remainder (EEC-54, `escrow_refund_operation`) and the refunds of a cancellation, a missed proof
+deadline and an admin removal (`RefundEscrow`) are executed by this service and, for now, with the demo provider only (Whish
+is collection-only, design decision Q2). Late demo payments use the existing automatic return.
+
+## Follow-ups (not in the cutover)
+
+Per-service databases and a limited database role for payment, the replacement of campaign's `PaymentFacade` read by a call
+to payment's API, and the hold notification moving to the notification service (all P3); moving the cancellation and removal
+refunds onto `escrow_refund_operation`; the "alert after 10 tries" of the pre-dispatch check; a per-job advisory lock for
+Timers B and C; deleting the payment executors' sources from `backend`.

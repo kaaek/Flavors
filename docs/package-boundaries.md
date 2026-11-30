@@ -1,10 +1,12 @@
 # Package boundaries: campaign, proof and payment (EEC-95 P1f, updated for P2a and P2b)
 
-> **EEC-104 staging:** [services/payment](Microservices-Payment.md) builds the existing payment sources and verifies
-> escrow reads against the shared schema and campaign's internal REST API. The monolith still owns the public payment
-> routes, both workers and the payment consumers. P2b already removed the cross-package campaign write transaction.
-> Campaign's `PaymentFacade` escrow and payout reads still use the shared tables, and payment's direct notification
-> writes participate in its local payment transaction. Those dependencies are in scope for the coordinated cutover.
+> **Payment cutover (EEC-95 P2):** [services/payment](Microservices-Payment.md) now executes every money action (routes, jobs,
+> command handlers, queue consumers, its outbox relay); the monolith in the compose and Kubernetes stacks runs with
+> `flavors.payment.execution.enabled=false` and registers none of them. The payment sources are still this one tree (compiled
+> into both artifacts, the monolith's saga suite runs campaign and payment in one JVM through it); `com.flavors.payment.api`
+> and its two read implementations (`PaymentFacadeImpl`, `PaymentMonitoringImpl`) are what campaign keeps. Campaign's
+> `PaymentFacade` escrow and payout reads still use the shared tables, and payment's direct notification writes participate
+> in its local payment transaction: both belong to P3 (per-service databases).
 
 > **Update, P2b: the money flow between campaign, proof and payment is now commands and events, not facade calls in one
 > transaction** ([EEC-95-money-flow-design.md](EEC-95-money-flow-design.md), sagas S1 to S5). *Campaign decides, payment

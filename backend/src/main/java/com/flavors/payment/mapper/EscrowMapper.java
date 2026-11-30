@@ -1,5 +1,6 @@
 package com.flavors.payment.mapper;
 
+import com.flavors.payment.config.ConditionalOnPaymentExecution;
 import com.flavors.payment.dto.EscrowResponse;
 import com.flavors.payment.entity.EscrowPayment;
 import com.flavors.payment.entity.EscrowReleaseOperation;
@@ -7,6 +8,7 @@ import org.springframework.stereotype.Component;
 
 /** Public read model only: no provider references, destinations, leases, counters, or error details. */
 @Component
+@ConditionalOnPaymentExecution
 public class EscrowMapper {
     public EscrowResponse toResponse(EscrowPayment escrow, EscrowReleaseOperation operation,
                                     boolean payoutAvailable, boolean configuredSimulation) {

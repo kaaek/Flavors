@@ -8,6 +8,7 @@ import com.flavors.contracts.events.v1.PaymentCommandRejectedV1;
 import com.flavors.contracts.events.v1.PaymentEscrowFrozenV1;
 import com.flavors.contracts.events.v1.PaymentReleaseAuthorizedV1;
 import com.flavors.payment.api.EscrowStatus;
+import com.flavors.payment.config.ConditionalOnPaymentExecution;
 import com.flavors.payment.entity.EscrowPayment;
 import com.flavors.payment.entity.EscrowReleaseOperation;
 import com.flavors.payment.entity.PaymentTransaction;
@@ -42,6 +43,7 @@ import org.springframework.transaction.annotation.Transactional;
  * nothing from campaign state: the command says what campaign decided, the escrow says whether it can be executed.
  */
 @Service
+@ConditionalOnPaymentExecution
 public class EscrowCommandServiceImpl implements EscrowCommandService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(EscrowCommandServiceImpl.class);

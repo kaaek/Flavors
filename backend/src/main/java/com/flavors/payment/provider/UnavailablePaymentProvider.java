@@ -1,6 +1,7 @@
 package com.flavors.payment.provider;
 
 import com.flavors.exception.PaymentProviderException;
+import com.flavors.payment.config.ConditionalOnPaymentExecution;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.stereotype.Component;
 
@@ -9,6 +10,7 @@ import org.springframework.stereotype.Component;
  * Nothing can be paid: starting a payment answers 503, and nothing is ever reported as paid.
  */
 @Component
+@ConditionalOnPaymentExecution
 @ConditionalOnExpression("'${flavors.whish.mode:mock}' == 'disabled'")
 public class UnavailablePaymentProvider implements PaymentProvider {
 

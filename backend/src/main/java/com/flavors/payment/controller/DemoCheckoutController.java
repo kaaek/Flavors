@@ -1,5 +1,6 @@
 package com.flavors.payment.controller;
 
+import com.flavors.payment.config.ConditionalOnPaymentExecution;
 import com.flavors.payment.provider.DemoPaymentProvider;
 import com.flavors.payment.service.PaymentService;
 import java.net.URI;
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.util.HtmlUtils;
 
 @RestController
+@ConditionalOnPaymentExecution
 @RequestMapping(DemoPaymentProvider.CHECKOUT_PATH)
 @ConditionalOnProperty(name = "flavors.whish.mode", havingValue = "demo")
 public class DemoCheckoutController {

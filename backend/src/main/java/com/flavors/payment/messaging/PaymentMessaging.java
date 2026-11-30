@@ -7,6 +7,7 @@ import com.flavors.contracts.commands.v1.FreezeEscrowV1;
 import com.flavors.contracts.commands.v1.RefundEscrowV1;
 import com.flavors.contracts.commands.v1.SettleDisputeV1;
 import com.flavors.contracts.events.v1.CampaignActivatedV1;
+import com.flavors.payment.config.ConditionalOnPaymentExecution;
 import com.flavors.payment.service.EscrowCommandService;
 import com.flavors.payment.service.EscrowSettlementService;
 import com.flavors.payment.service.PaymentService;
@@ -23,13 +24,16 @@ import org.springframework.context.annotation.Configuration;
  * What payment hears (money-flow design section 3.4). Two queues, each read by one consumer at a time so a campaign's
  * commands are applied in the order campaign wrote them:
  * <ul>
- *   <li>{@code payment.commands}: campaign's commands (authorize release, freeze, close the payment window, and the
- *       refund and settle commands of EEC-54, 55 and 57, which payment answers with a rejection until they exist);</li>
+ *   <li>{@code payment.commands}: campaign's commands (authorize release, freeze, close the payment window, refund and settle
+ *       a dispute);</li>
  *   <li>{@code payment.events-in}: {@code campaign.activated}, to repair a hold that did not commit.</li>
  * </ul>
- * The code lives in the monolith for now, but nothing here depends on that: a payment service binds the same queues.
+ * Since the payment cutover these consumers run in {@code services/payment} only: this configuration is marked
+ * {@link ConditionalOnPaymentExecution}, so the monolith in the compose and Kubernetes stacks neither declares these queues
+ * nor listens to them (one active consumer per command queue, never two).
  */
 @Configuration(proxyBeanMethods = false)
+@ConditionalOnPaymentExecution
 public class PaymentMessaging {
 
     public static final String COMMANDS_QUEUE = "payment.commands";

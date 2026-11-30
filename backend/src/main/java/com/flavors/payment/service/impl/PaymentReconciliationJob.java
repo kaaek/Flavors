@@ -1,5 +1,6 @@
 package com.flavors.payment.service.impl;
 
+import com.flavors.payment.config.ConditionalOnPaymentExecution;
 import com.flavors.payment.service.PaymentService;
 import java.time.Duration;
 import org.slf4j.Logger;
@@ -13,6 +14,7 @@ import org.springframework.stereotype.Component;
  * alone, so the normal callback gets the first word.
  */
 @Component
+@ConditionalOnPaymentExecution
 public class PaymentReconciliationJob {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(PaymentReconciliationJob.class);

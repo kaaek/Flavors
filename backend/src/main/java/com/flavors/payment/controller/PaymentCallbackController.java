@@ -1,5 +1,6 @@
 package com.flavors.payment.controller;
 
+import com.flavors.payment.config.ConditionalOnPaymentExecution;
 import com.flavors.payment.dto.PaymentResult;
 import com.flavors.exception.PaymentProviderException;
 import com.flavors.payment.service.PaymentService;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
  * payment's status with the provider: what they carry is never believed. Under /api/public, so no login and no CSRF token.
  */
 @RestController
+@ConditionalOnPaymentExecution
 @RequestMapping("/api/public/payments")
 public class PaymentCallbackController {
 
