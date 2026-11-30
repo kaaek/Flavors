@@ -188,7 +188,7 @@ def consumers_of(queue):
     return 0
 
 
-def case_x1(args, internal, brand, brand_id, creator_id):
+def case_x1(args, internal, brand, creator, brand_id, creator_id):
     if not args.payment_url:
         record("X1 one owner of payment", "SKIPPED", "(no --payment-url: the monolith owns payment in this stack)")
         return
@@ -203,10 +203,18 @@ def case_x1(args, internal, brand, brand_id, creator_id):
         base.wait_for(f"{queue} has its consumer", lambda q=queue: consumers_of(q) >= 1, 60, 2)
         count = consumers_of(queue)
         assert count == 1, f"{queue} has {count} consumers; exactly one process may execute payment commands"
+    # EEC-53 creator payment tracking reads campaign data in-process: the monolith serves it (also with payment execution off),
+    # the payment service does not have it, and the gateway reaches the monolith's.
+    code, _ = internal.call(args.campaign_url, "GET", "/api/creator/payments", with_key=False, cookie=cookie_header(creator))
+    assert code == 200, f"the monolith must serve /api/creator/payments, answered {code}"
+    code, _ = internal.call(args.payment_url, "GET", "/api/creator/payments", with_key=False, cookie=cookie_header(creator))
+    assert code == 404, f"the payment service must not serve /api/creator/payments, answered {code}"
+    status, _, _ = creator.request("GET", "/api/creator/payments")
+    assert status == 200, f"the gateway's /api/creator/payments answered {status}"
     # The gateway sends the public payment URLs to the payment service (an unknown reference answers 200 / 302 there).
     status, _, _ = base.Session(args.gateway).request("GET", "/api/public/payments/callback?externalId=demo:none")
     assert status == 200, f"the gateway's callback route answered {status}"
-    record("X1 one owner of payment", "PASS", "(the monolith answers 404 on the payment routes; one consumer on each payment queue)")
+    record("X1 one owner of payment", "PASS", "(the monolith answers 404 on the payment routes and still serves the creator payment tracking; one consumer on each payment queue)")
 
 
 # ---- the money-flow helpers ---------------------------------------------------------------------------------------------------
@@ -395,7 +403,7 @@ def main():
     print("== C2 payment escrow read parity")
     case_c2(args, internal, brand, creator, brand_id, creator_id)
     print("== X1 one owner of payment")
-    case_x1(args, internal, brand, brand_id, creator_id)
+    case_x1(args, internal, brand, creator, brand_id, creator_id)
     print("== R1 concurrent callbacks")
     case_r1(args, brand, brand_id, creator_id)
     print("== R2 Timer B vs a late payment")

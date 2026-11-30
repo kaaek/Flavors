@@ -338,8 +338,9 @@ class PaymentCutoverRabbitIT {
     }
 
     private void heldEscrow(Fixture f, long amount) {
-        long escrow = jdbc.queryForObject("INSERT INTO escrow_payment (campaign_id, amount_cents, provider, status, "
-                + "held_at) VALUES (?, ?, 'DEMO', 'HELD', now()) RETURNING id", Long.class, f.campaign(), amount);
+        long escrow = jdbc.queryForObject("INSERT INTO escrow_payment (campaign_id, creator_id, amount_cents, provider, "
+                + "status, held_at) VALUES (?, ?, ?, 'DEMO', 'HELD', now()) RETURNING id", Long.class, f.campaign(),
+                f.creator(), amount);
         long charge = jdbc.queryForObject("INSERT INTO payment_transaction (escrow_id, type, status, amount_cents, "
                 + "provider_ref, activation_outcome) VALUES (?, 'CHARGE', 'SUCCEEDED', ?, ?, 'ACTIVATED') RETURNING id",
                 Long.class, escrow, amount, "demo:" + UUID.randomUUID());

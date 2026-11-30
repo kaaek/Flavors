@@ -133,9 +133,9 @@ skipped), or point them at the deployments of another environment (`--exec-servi
 which the internal calls are made). The script reads the contract field lists from the frozen samples, so the in-process and the
 stack runs check the same contract.
 
-**Result on this branch (2026-11-30, payment owning every money action, demo gateway and simulated payouts):**
+**Result on this branch (2026-11-30, rerun after merging develop with EEC-53 and PR 68, payment owning every money action, demo gateway and simulated payouts):**
 `race_contract_e2e.py`: C1, C2, X1, R1, R2, R3, R4 and D1 all **PASS**. X1 is new: the monolith answers 404 on the payment routes,
-and `rabbitmqctl list_queues name consumers` shows exactly one consumer on `payment.commands` and on `payment.events-in`. R1 (eight
+and `rabbitmqctl list_queues name consumers` shows exactly one consumer on `payment.commands` and on `payment.events-in`. X1 also checks the creator payment tracking of EEC-53: the monolith serves `/api/creator/payments`, the payment service does not, and the gateway reaches the monolith's. R1 (eight
 concurrent callbacks hold once), R2 (Timer B in the monolith closes the attempt through a command that payment executes, and the
 late payment is recorded, not held), R3 (the whole outbox replayed after a full saga changes nothing, no dead letters) and R4
 (the broker paused while the brand approves; the approval completes afterwards) all cross the two processes. `money_flow_e2e.py`:

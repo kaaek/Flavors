@@ -136,8 +136,8 @@ class PaymentCutoverBackendIT {
         long[] ids = campaignOfNewCreator();
         long campaign = ids[1];
         assertThat(payments.escrowStatus(campaign)).isEmpty();
-        jdbc.update("INSERT INTO escrow_payment (campaign_id, amount_cents, provider, status, held_at) "
-                + "VALUES (?, 20003, 'DEMO', 'HELD', now())", campaign);
+        jdbc.update("INSERT INTO escrow_payment (campaign_id, creator_id, amount_cents, provider, status, held_at) "
+                + "VALUES (?, ?, 20003, 'DEMO', 'HELD', now())", campaign, ids[0]);
         assertThat(payments.escrowStatus(campaign)).contains(EscrowStatus.HELD);
         assertThat(payments.payoutStatus(campaign)).isEmpty();
         assertThat(monitoring).isNotNull();
@@ -154,8 +154,8 @@ class PaymentCutoverBackendIT {
         assertThat(context.getBeansOfType(CreatorPaymentController.class)).hasSize(1);
         assertThat(context.getBeansOfType(CreatorPaymentReadService.class)).hasSize(1);
         long[] ids = campaignOfNewCreator();
-        jdbc.update("INSERT INTO escrow_payment (campaign_id, amount_cents, provider, status, held_at) "
-                + "VALUES (?, 20003, 'DEMO', 'HELD', now())", ids[1]);
+        jdbc.update("INSERT INTO escrow_payment (campaign_id, creator_id, amount_cents, provider, status, held_at) "
+                + "VALUES (?, ?, 20003, 'DEMO', 'HELD', now())", ids[1], ids[0]);
         mvc.perform(get("/api/creator/payments/" + ids[1]).with(login(ids[0], Role.CREATOR)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.campaignId").value(ids[1]));
         mvc.perform(get("/api/creator/payments").with(login(ids[0], Role.CREATOR))).andExpect(status().isOk());
