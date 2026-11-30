@@ -83,7 +83,7 @@ public class OfferClaimService {
 
     @Transactional(readOnly = true)
     public ClaimResponse get(String token) {
-        if (token == null || !token.matches("[A-Za-z0-9_-]{43}")) {
+        if (!OfferClaim.isQrToken(token)) {
             throw missingClaim();
         }
         OfferClaim claim = claims.findByQrToken(token).orElseThrow(OfferClaimService::missingClaim);

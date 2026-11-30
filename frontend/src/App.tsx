@@ -21,6 +21,7 @@ import { CreatorSearchPage } from './brand/CreatorSearchPage'
 import { AdminPaymentMonitoringPage } from './admin/AdminPaymentMonitoringPage'
 import { CreatorPortfolioPage } from './brand/CreatorPortfolioPage'
 import { OfferPage } from './brand/OfferPage'
+import { RedemptionScanPage } from './brand/RedemptionScanPage'
 import { BrandSearchPage } from './creator/BrandSearchPage'
 import { CreatorHome } from './creator/CreatorHome'
 import { CreatorCampaignListPage } from './creator/CreatorCampaignListPage'
@@ -91,6 +92,7 @@ export function AppRoutes() {
         <Route path="/brand/campaigns/:id" element={<CampaignDetailPage />} />
         <Route path="/brand/campaigns/:id/edit" element={<CampaignFormPage />} />
         <Route path="/brand/campaigns/:id/offer" element={<OfferPage />} />
+        <Route path="/brand/redemptions/scan" element={<RedemptionScanPage />} />
         <Route path="/brand/account" element={<BrandAccountPage />} />
         <Route path="/brand/*" element={<NotFoundPage />} />
       </Route>

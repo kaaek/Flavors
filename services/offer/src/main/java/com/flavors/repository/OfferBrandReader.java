@@ -26,6 +26,21 @@ public class OfferBrandReader {
                 (row, index) -> row.getString("business_name"), brandId).stream().findFirst();
     }
 
+    public boolean ownsBranch(long brandId, long branchId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM branch WHERE brand_id = ? AND id = ?)",
+                Boolean.class, brandId, branchId));
+    }
+
+    public boolean isActiveBrand(long brandId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM brand b JOIN app_user u ON u.id = b.user_id
+                    WHERE b.user_id = ? AND u.role = 'BRAND' AND u.status = 'ACTIVE'
+                )
+                """, Boolean.class, brandId));
+    }
+
     public record Branch(long id, String name, String location) {
     }
 }
