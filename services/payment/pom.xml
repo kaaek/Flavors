@@ -130,6 +130,7 @@
                                         <include>com/flavors/repository/NotificationRepository.java</include>
                                         <include>com/flavors/service/AuditLogger.java</include>
                                         <include>com/flavors/service/IdempotencyService.java</include>
+                                        <include>com/flavors/service/StuckOperationAlert.java</include>
                                         <include>com/flavors/service/impl/AuditLoggerImpl.java</include>
                                         <include>com/flavors/service/impl/IdempotencyServiceImpl.java</include>
                                         <include>com/flavors/exception/CampaignNotFoundException.java</include>

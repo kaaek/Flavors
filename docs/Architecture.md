@@ -1416,8 +1416,9 @@ design asks for).
 seconds after a click the other side catches up (the proof request waits up to three seconds for the answer; campaign's status
 trails the escrow by seconds after a payout). A rejection opens a dispute and moves the campaign to `DISPUTED` (EEC-54, section 24); the `FreezeEscrow` command carries
 the dispute's id.
-A charge that campaign refuses is recorded as received and not held, exactly as before; its automatic return exists for the demo
-gateway only (no refund capability exists for the others, design decision Q2).
+A paid charge that campaign refuses is recorded as received and not held. EEC-108 authorizes a
+`NOT_HELD_RETURN` in the same transaction and publishes the existing refusal event. Only the demo gateway can
+confirm the return (design decision Q2).
 
 ### Campaign review eligibility (EEC-96, FR-F1.10)
 
@@ -1522,10 +1523,10 @@ recorded as `CAMPAIGN_CANCELLATION_REQUESTED_AFTER_WORK_STARTED` and answered 40
 `CancellationDisputeHookIT` covers both answers. The read `GET .../cancellation` says "cancelling opens a dispute" with
 `canCancel = true` for such a campaign.
 
-EEC-57 executes `CANCELLED_BEFORE_WORK`, `NO_PROOF_BY_DEADLINE`, and `REMOVED_BY_ADMIN` refunds for demo payments.
-The handler records the refund transaction, moves escrow to `REFUNDED`, and sends confirmation to campaign. Late charges
-outside escrow follow the Timer B return flow and its provider limits (design Q2). The frontend shows the Cancel action,
-the one extension and the stage messages on the brand's and the creator's campaign page.
+EEC-108 authorizes `CANCELLED_BEFORE_WORK`, `NO_PROOF_BY_DEADLINE`, and `REMOVED_BY_ADMIN` in
+`escrow_refund_operation`. The escrow remains held while the operation is authorized. `EscrowRefundJob` runs in payment
+and commits the refund transaction, escrow update, audit and confirmation event together. The frontend shows the Cancel
+action, the extension and the stage messages on the brand's and the creator's campaign page.
 
 ## 24. Resolve a campaign dispute (UC-F8.1, EEC-54) — built
 
@@ -1591,6 +1592,27 @@ as the rest of the authorization); the new tables `escrow_refund_operation` (two
 **Frontend.** The brand's and the creator's campaign pages show the dispute (why, deadlines, both sides' evidence, an evidence
 form while the three days last, and the decision once made). The admin has "Disputes" in the top bar: the list, and a review page
 with the terms, the proof, the evidence, the share input with a live preview and a two-step confirmation (the decision is final).
+
+### Unified refund operations (EEC-108)
+
+Payment serializes authorization and execution on the escrow row. Release and dispute commands respect an existing
+authorization against the held charge. The worker rechecks the operation under the escrow and operation locks before
+running the demo simulation. The unique charge ID and `escrow-refund:<chargeTransactionId>` key are shared by the
+operation, demo receipt and refund ledger entry. Scheduled retries use the same key. The demo provider has no external
+side effects, so replay reconstructs the same receipt even when the checkout is gone. Whish leaves an authorized row
+with an error visible to operators.
+
+A failed attempt keeps the operation authorized and retries it after five minutes. After 10 failed attempts, or at the
+first attempt when the provider cannot refund at all (`REFUND_PROVIDER_UNSUPPORTED`), the shared `StuckOperationAlert`
+helper (`com.flavors.service`, reused by EEC-110) logs one `ALERT: stuck refund` ERROR line with the campaign, escrow
+and operation ids, the attempts and the last error. It repeats at most once a day (`stuck_alerted_at`, V20). The admin
+payment-monitoring view lists the escrow under "Needs manual review" and shows the attempts, authorization time and
+last error. Retries continue after the alert.
+
+Returning a refused charge preserves the accepted charge, its escrow allocation, the campaign money outcome and review
+eligibility. Payment closes an unheld escrow only after a definitive window refusal and confirmation of all recorded
+returns for it. Dispute completion requires its own refund operation. V20 preserves correlation IDs across confirmation
+and keeps existing financial data intact.
 
 ## 25. Admin payment monitoring (UC-F23.1, EEC-58)
 

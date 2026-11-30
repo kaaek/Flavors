@@ -257,6 +257,7 @@ P3. `RestProofFacade` is the only class that talks to the proof service.
 | EEC-58 monitor payments | `campaign` + `payment.api.PaymentMonitoring` | campaign composes the admin view from batched domain reads, and payment serves payment facts and history |
 | EEC-100 Whish replacement (the demo gateway is already in `payment/provider`) | `payment/provider` | implement `PaymentProvider`; select it in `payment/config/PaymentConfig` or by a `flavors.whish.mode` condition |
 | EEC-54 disputes | `campaign` + `payment` | campaign owns the dispute and decision. Payment handles `FreezeEscrow` and `SettleDispute` |
+| EEC-108 refunds | `payment` | Campaign authorizes held refunds by command. Reconciliation authorizes refused-charge returns. Both use payment-owned operations and the same refund job. |
 | EEC-55 cancellation | `campaign` | the cancel decision in campaign, under its lock, then the `RefundEscrow` command (contract record exists, design S6); campaign must also refuse the transition from an authorized release (`Campaign.isReleaseAuthorized`) |
 | EEC-57 removal | `campaign` | same: decision in campaign, the `RefundEscrow` command |
 | EEC-96 review eligibility | `campaign` | `CampaignReviewService`; reads campaign status and, when needed, `PaymentFacade.escrowStatus` |

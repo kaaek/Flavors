@@ -4,6 +4,7 @@ import static com.flavors.campaign.service.AdminPaymentMonitoringService.Status.
 import static com.flavors.campaign.service.AdminPaymentMonitoringService.Status.CHARGE_FAILED;
 import static com.flavors.campaign.service.AdminPaymentMonitoringService.Status.FROZEN;
 import static com.flavors.campaign.service.AdminPaymentMonitoringService.Status.HELD;
+import static com.flavors.campaign.service.AdminPaymentMonitoringService.Status.NEEDS_REVIEW;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
@@ -112,6 +113,21 @@ class AdminPaymentMonitoringServiceTest {
         assertThat(service.get(10L, 0, 20).payment().paymentStatus()).isEqualTo(FROZEN);
     }
 
+    // EEC-108: a stuck refund is flagged in the existing view, under the same filter as a payout that needs review.
+    @Test
+    void stuckRefundNeedsReviewAndHealthyRetryDoesNot() {
+        when(campaign.getStatus()).thenReturn(CampaignStatus.CANCELLED);
+        when(payments.campaignIdsBefore(null, 100)).thenReturn(List.of(10L));
+        var retrying = new RefundOperations(1, 0, 21_500, 0, true, false, 3, "PROVIDER_REFUND_FAILED", Instant.EPOCH);
+        when(payments.snapshots(List.of(10L))).thenReturn(Map.of(10L, escrow(EscrowStatus.HELD, "SUCCEEDED", retrying)));
+        assertThat(service.list(0, 20, NEEDS_REVIEW).content()).isEmpty();
+
+        var stuck = new RefundOperations(1, 0, 21_500, 0, true, true, 10, "PROVIDER_REFUND_FAILED", Instant.EPOCH);
+        when(payments.snapshots(List.of(10L))).thenReturn(Map.of(10L, escrow(EscrowStatus.HELD, "SUCCEEDED", stuck)));
+        assertThat(service.list(0, 20, NEEDS_REVIEW).content()).singleElement()
+                .satisfies(row -> assertThat(row.escrow().refunds().needsAttention()).isTrue());
+    }
+
     @Test
     void campaignAwaitingPaymentWithoutEscrowHasExpectedAmountAndEmptyHistory() {
         when(campaign.getStatus()).thenReturn(CampaignStatus.AWAITING_PAYMENT);
@@ -136,7 +152,11 @@ class AdminPaymentMonitoringServiceTest {
     }
 
     private static PaymentSnapshot escrow(EscrowStatus status, String latest) {
+        return escrow(status, latest, new RefundOperations(0, 0, 0, 0, false, false, null, null, null));
+    }
+
+    private static PaymentSnapshot escrow(EscrowStatus status, String latest, RefundOperations refunds) {
         return new PaymentSnapshot(42, status, 21_500, latest, latest.equals("SUCCEEDED"), null, false, false,
-                null, 0, new RefundOperations(0, 0, 0, 0, false), 0, null);
+                null, 0, refunds, 0, null);
     }
 }

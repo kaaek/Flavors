@@ -29,6 +29,7 @@ import com.flavors.payment.enums.PaymentTransactionStatus;
 import com.flavors.payment.enums.PaymentTransactionType;
 import com.flavors.payment.enums.ReleaseAuthorizationSource;
 import com.flavors.payment.repository.EscrowPaymentRepository;
+import com.flavors.payment.repository.EscrowRefundOperationRepository;
 import com.flavors.payment.repository.EscrowReleaseOperationRepository;
 import com.flavors.payment.repository.PaymentTransactionRepository;
 import com.flavors.payment.service.EscrowRefundService;
@@ -66,7 +67,7 @@ class EscrowCommandServiceImplTest {
     private final OutboxWriter outbox = mock(OutboxWriter.class);
     private final EscrowRefundService refunds = mock(EscrowRefundService.class);
     private final EscrowCommandServiceImpl service = new EscrowCommandServiceImpl(escrows, operations, transactions, audit,
-            outbox, refunds, Clock.fixed(NOW, ZoneOffset.UTC));
+            outbox, refunds, mock(EscrowRefundOperationRepository.class), Clock.fixed(NOW, ZoneOffset.UTC));
     private EscrowPayment escrow;
 
     @BeforeEach

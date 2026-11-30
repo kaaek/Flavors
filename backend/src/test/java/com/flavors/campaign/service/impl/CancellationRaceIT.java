@@ -60,8 +60,6 @@ import org.springframework.transaction.support.TransactionTemplate;
  *   <li><b>T11, cancel after release authorization</b>: refused, no command, whoever authorized.</li>
  * </ul>
  *
- * What is NOT covered, because the behaviour does not exist yet: the {@code NOT_HELD_RETURN} refund operation of T8 (payment
- * refunds, design Q2).
  */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(properties = {"flavors.payment.deadline-expiration-cron=-", "flavors.escrow.release-deadline-cron=-"})
@@ -133,6 +131,7 @@ class CancellationRaceIT {
             assertThat(messages("payment.cmd.refund-escrow", f.campaign())).isZero();
             assertThat(messages("payment.charge-received-not-held", f.campaign())).isEqualTo(1);
             assertThat(messages("payment.escrow-held", f.campaign())).isZero();
+            assertRefundOperation(reference, "NOT_HELD_RETURN");
         } else {
             // The payment was held and activated first: the cancel that follows is a full refund of the held escrow.
             assertThat(response.stage()).isEqualTo("BEFORE_WORK");
@@ -144,6 +143,7 @@ class CancellationRaceIT {
             assertThat(messages("payment.cmd.refund-escrow", f.campaign())).isEqualTo(1);
             assertThat(messages("payment.cmd.close-payment-window", f.campaign())).isZero();
             assertThat(messages("payment.escrow-held", f.campaign())).isEqualTo(1);
+            assertRefundOperation(reference, "CANCELLED_BEFORE_WORK");
         }
         assertThat(jdbc.queryForObject("SELECT count(*) FROM profile_warning WHERE user_id = ?", Integer.class, f.brand()))
                 .isEqualTo(1);
@@ -170,6 +170,13 @@ class CancellationRaceIT {
         assertThat(messages("payment.charge-received-not-held", f.campaign())).isEqualTo(1);
         assertThat(audits("CAMPAIGN_ACTIVATED", f.campaign())).isZero();
         assertThat(messages("payment.cmd.refund-escrow", f.campaign())).isZero();
+    }
+
+    private void assertRefundOperation(String reference, String reason) {
+        assertThat(jdbc.queryForMap("""
+                SELECT r.reason, r.status FROM escrow_refund_operation r
+                JOIN payment_transaction t ON t.id = r.charge_transaction_id WHERE t.provider_ref = ?
+                """, reference)).containsEntry("reason", reason).containsEntry("status", "AUTHORIZED");
     }
 
     // ---- T10: cancel vs approval and Timer C ----------------------------------------------------------------------

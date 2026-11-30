@@ -76,16 +76,18 @@ public class DemoPaymentProvider implements PaymentProvider {
         return "demo-refund:" + reference;
     }
 
-    /** Returns a refund reference for a persisted, successfully activated demo charge, even after a restart. */
-    public String refundConfirmedCharge(String reference, long amountCents, String currency) {
-        if (reference == null || reference.isBlank() || amountCents <= 0 || !"USD".equals(currency)) {
+    /** Computes the same simulated receipt on replay, including after a restart. No external transfer occurs. */
+    public String refundOperation(String operationKey, String reference, long chargedCents, long refundCents,
+                                  String currency) {
+        if (operationKey == null || operationKey.isBlank() || reference == null || reference.isBlank()
+                || refundCents <= 0 || refundCents > chargedCents || !"USD".equals(currency)) {
             throw new IllegalArgumentException("Invalid demo refund details.");
         }
 
-        if (hasCheckout(reference)) {
-            return refund(reference, amountCents, currency);
+        if (hasCheckout(reference) && queryStatus(reference, chargedCents, currency) != ProviderPaymentStatus.PAID) {
+            throw new IllegalStateException("A demo refund requires a paid checkout for the same original amount.");
         }
 
-        return "demo-refund:" + reference;
+        return "demo-refund:" + operationKey;
     }
 }

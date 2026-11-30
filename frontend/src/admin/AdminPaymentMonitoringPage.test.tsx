@@ -49,6 +49,10 @@ const split = {
       authorizedCents: 0,
       confirmedCents: 8_000,
       retryPending: false,
+      needsAttention: false,
+      attempts: null,
+      lastErrorCode: null,
+      authorizedAt: null,
     },
     settlement: {
       creatorSharePercent: 60,
@@ -85,6 +89,10 @@ describe('admin payment monitoring', () => {
         authorizedCents: 0,
         confirmedCents: 0,
         retryPending: false,
+        needsAttention: false,
+        attempts: null,
+        lastErrorCode: null,
+        authorizedAt: null,
       },
       settlement: null,
     }
@@ -165,6 +173,51 @@ describe('admin payment monitoring', () => {
     ).toBeInTheDocument()
     expect(request).toHaveBeenLastCalledWith('/api/admin/payments/8?page=1')
     expect(within(details).getByRole('button', { name: 'Next' })).toBeDisabled()
+  })
+
+  it('flags a stuck refund with its attempts, last error and authorization time', async () => {
+    const stuck = {
+      ...awaiting,
+      campaignId: 9,
+      campaignName: 'Stuck refund campaign',
+      campaignStatus: 'CANCELLED',
+      cancellationOutcome: 'FULL_REFUND',
+      paymentStatus: 'REFUND_PENDING',
+      awaitingPayment: false,
+      refundPending: true,
+      escrow: {
+        ...split.escrow,
+        escrowStatus: 'HELD',
+        payoutStatus: null,
+        payoutAmountCents: null,
+        paidOutCents: 0,
+        refundedCents: 0,
+        refunds: {
+          authorizedCount: 1,
+          confirmedCount: 0,
+          authorizedCents: 20_000,
+          confirmedCents: 0,
+          retryPending: true,
+          needsAttention: true,
+          attempts: 10,
+          lastErrorCode: 'PROVIDER_REFUND_FAILED',
+          authorizedAt: '2026-01-01T12:00:00Z',
+        },
+        settlement: null,
+      },
+    }
+    request
+      .mockResolvedValueOnce({ ...page([stuck]), size: 20, totalPages: 1 })
+      .mockResolvedValueOnce({ payment: stuck, history: page([]) })
+    render(<AdminPaymentMonitoringPage />)
+
+    const row = await screen.findByRole('row', { name: /Stuck refund campaign/ })
+    fireEvent.click(within(row).getByRole('button', { name: /view payment/i }))
+    const details = screen.getByRole('region', { name: 'Payment details' })
+    expect(await within(details).findByText('Stuck refund')).toBeInTheDocument()
+    expect(within(details).getByText(/Needs attention · 10 failed attempts/)).toHaveTextContent(
+      'Last error PROVIDER_REFUND_FAILED',
+    )
   })
 
   it('pages through results and resets the page when the server filter changes', async () => {

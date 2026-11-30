@@ -35,9 +35,14 @@ public interface PaymentMonitoring {
             Settlement settlement
     ) {}
 
-    /** At most one operation per charge, so pending and confirmed refunds can coexist on one escrow. */
+    /**
+     * At most one operation per charge, so pending and confirmed refunds can coexist on one escrow. {@code attempts},
+     * {@code lastErrorCode} and {@code authorizedAt} describe the pending operation that most needs attention (null when
+     * none is pending); {@code needsAttention} is the stuck-refund rule of {@code StuckOperationAlert} (EEC-108).
+     */
     record RefundOperations(long authorizedCount, long confirmedCount, long authorizedCents,
-                            long confirmedCents, boolean retryPending) {}
+                            long confirmedCents, boolean retryPending, boolean needsAttention, Integer attempts,
+                            String lastErrorCode, Instant authorizedAt) {}
 
     record Settlement(int creatorSharePercent, long creatorNetCents, long refundCents,
                       Instant decidedAt, Instant settledAt) {}

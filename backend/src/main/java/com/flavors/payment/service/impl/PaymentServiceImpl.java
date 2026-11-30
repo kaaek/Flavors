@@ -16,7 +16,9 @@ import com.flavors.contracts.events.v1.PaymentChargeFailedV1;
 import com.flavors.contracts.events.v1.PaymentChargeReceivedNotHeldV1;
 import com.flavors.contracts.events.v1.PaymentEscrowHeldV1;
 import com.flavors.platform.outbox.OutboxWriter;
+import com.flavors.platform.web.CorrelationContext;
 import com.flavors.payment.entity.EscrowPayment;
+import com.flavors.payment.entity.EscrowRefundOperation;
 import com.flavors.entity.Notification;
 import com.flavors.payment.entity.PaymentTransaction;
 import com.flavors.campaign.api.CampaignStatus;
@@ -31,6 +33,7 @@ import com.flavors.exception.ValidationFailedException;
 import com.flavors.payment.repository.EscrowPaymentRepository;
 import com.flavors.notification.api.NotificationWritePort;
 import com.flavors.payment.repository.PaymentTransactionRepository;
+import com.flavors.payment.repository.EscrowRefundOperationRepository;
 import com.flavors.service.AuditLogger;
 import com.flavors.service.IdempotencyService;
 import com.flavors.payment.provider.DemoPaymentProvider;
@@ -83,6 +86,7 @@ public class PaymentServiceImpl implements PaymentService {
 
     private final CampaignFacade campaigns;
     private final EscrowPaymentRepository escrows;
+    private final EscrowRefundOperationRepository refunds;
     private final PaymentTransactionRepository transactions;
     private final NotificationWritePort notifications;
     private final AuditLogger auditLogger;
@@ -101,9 +105,9 @@ public class PaymentServiceImpl implements PaymentService {
                               AuditLogger auditLogger, IdempotencyService idempotency, PaymentProvider provider,
                               TransactionOperations tx, @Value("${flavors.app.base-url}") String appBaseUrl,
                               EscrowMapper escrowMapper, PayoutProvider payouts,
-                              OutboxWriter outbox) {
+                              OutboxWriter outbox, EscrowRefundOperationRepository refunds) {
         this(campaigns, escrows, transactions, notifications, auditLogger, idempotency, provider, tx, appBaseUrl,
-                Clock.systemUTC(), escrowMapper, payouts, outbox);
+                Clock.systemUTC(), escrowMapper, payouts, outbox, refunds);
     }
 
     PaymentServiceImpl(CampaignFacade campaigns, EscrowPaymentRepository escrows,
@@ -111,10 +115,11 @@ public class PaymentServiceImpl implements PaymentService {
                        AuditLogger auditLogger, IdempotencyService idempotency, PaymentProvider provider,
                        TransactionOperations tx, String appBaseUrl, Clock clock,
                        EscrowMapper escrowMapper, PayoutProvider payouts,
-                       OutboxWriter outbox) {
+                       OutboxWriter outbox, EscrowRefundOperationRepository refunds) {
         this.outbox = outbox;
         this.campaigns = campaigns;
         this.escrows = escrows;
+        this.refunds = refunds;
         this.transactions = transactions;
         this.notifications = notifications;
         this.auditLogger = auditLogger;
@@ -314,28 +319,26 @@ public class PaymentServiceImpl implements PaymentService {
         if (status == ProviderPaymentStatus.PENDING) {
             return resultFor(reference);
         }
-        if (status == ProviderPaymentStatus.FAILED) {
-            return tx.execute(s -> applyFailure(reference, campaignId.get()));
-        }
-        // PAID. A second PAID for a payment already decided is the same payment (EX-F7.1.3): nothing more happens.
         PaymentTransaction charge = transactions.findByProviderRefAndType(reference, PaymentTransactionType.CHARGE)
                 .orElseThrow(PaymentNotFoundException::new);
+        long escrowId = charge.getEscrowId();
+        long chargeId = charge.getId();
+        if (status == ProviderPaymentStatus.FAILED) {
+            return tx.execute(s -> applyFailure(escrowId, chargeId, campaignId.get()));
+        }
+        // PAID. A second PAID for a payment already decided is the same payment (EX-F7.1.3): nothing more happens.
         if (charge.getActivationOutcome() != null) {
             return resultFor(reference);
         }
         // Step 3: campaign decides, under its own lock and transaction; none of payment's locks is held meanwhile.
-        ActivationResult activation = campaigns.activate(campaignId.get(), charge.getId(), charge.getAmountCents());
-        return tx.execute(s -> applyActivation(reference, campaignId.get(), activation));
+        ActivationResult activation = campaigns.activate(campaignId.get(), chargeId, charge.getAmountCents());
+        return tx.execute(s -> applyActivation(escrowId, chargeId, campaignId.get(), activation));
     }
 
     /** The provider ended the attempt without payment. Locks the escrow, then the charge. */
-    private Optional<PaymentResult> applyFailure(String reference, long campaignId) {
-        PaymentTransaction found = transactions.findByProviderRefAndType(reference, PaymentTransactionType.CHARGE)
-                .orElseThrow(PaymentNotFoundException::new);
-        escrows.findByIdForUpdate(found.getEscrowId()).orElseThrow(PaymentNotFoundException::new);
-        // Read after the lock: a concurrent answer that committed first is visible now.
-        PaymentTransaction payment = transactions.findByProviderRefAndType(reference, PaymentTransactionType.CHARGE)
-                .orElseThrow(PaymentNotFoundException::new);
+    private Optional<PaymentResult> applyFailure(long escrowId, long chargeId, long campaignId) {
+        escrows.findByIdForUpdate(escrowId).orElseThrow(PaymentNotFoundException::new);
+        PaymentTransaction payment = transactions.findById(chargeId).orElseThrow(PaymentNotFoundException::new);
         if (payment.getStatus() == PaymentTransactionStatus.PENDING) {
             payment.fail();
             auditLogger.record("PAYMENT_FAILED", "campaign", campaignId, Map.of("transactionId", payment.getId()));
@@ -350,13 +353,11 @@ public class PaymentServiceImpl implements PaymentService {
      * Step 4, in a local transaction under the escrow lock: record campaign's decision about a paid charge, once. An
      * accepted charge holds the escrow; a refused one is recorded as received but not held (and returned, S9).
      */
-    private Optional<PaymentResult> applyActivation(String reference, long campaignId, ActivationResult activation) {
-        PaymentTransaction found = transactions.findByProviderRefAndType(reference, PaymentTransactionType.CHARGE)
-                .orElseThrow(PaymentNotFoundException::new);
-        EscrowPayment escrow = escrows.findByIdForUpdate(found.getEscrowId()).orElseThrow(PaymentNotFoundException::new);
-        // Read after the lock: a concurrent answer that committed first is visible now, and the decision is written once.
-        PaymentTransaction payment = transactions.findByProviderRefAndType(reference, PaymentTransactionType.CHARGE)
-                .orElseThrow(PaymentNotFoundException::new);
+    private Optional<PaymentResult> applyActivation(long escrowId, long chargeId, long campaignId,
+                                                     ActivationResult activation) {
+        EscrowPayment escrow = escrows.findByIdForUpdate(escrowId).orElseThrow(PaymentNotFoundException::new);
+        // First load of the charge in this transaction, so a waiting callback sees the preceding commit.
+        PaymentTransaction payment = transactions.findById(chargeId).orElseThrow(PaymentNotFoundException::new);
         if (payment.getActivationOutcome() != null) {
             return Optional.of(resultOf(campaignId, payment));
         }
@@ -378,18 +379,8 @@ public class PaymentServiceImpl implements PaymentService {
             outbox.write(PaymentChargeReceivedNotHeldV1.TYPE, PaymentChargeReceivedNotHeldV1.VERSION, "escrow_payment",
                     String.valueOf(escrow.getId()), null, new PaymentChargeReceivedNotHeldV1(campaign.id(), escrow.getId(),
                             payment.getId(), payment.getAmountCents(), activation.reason(), now));
-            // Only the demo provider can return it today (no refund capability exists elsewhere: design Q2).
-            if (provider instanceof DemoPaymentProvider demo && DemoPaymentProvider.NAME.equals(escrow.getProvider())
-                    && escrow.getStatus() == EscrowStatus.PENDING) {
-                String refundReference = demo.refund(reference, payment.getAmountCents(), CURRENCY);
-                PaymentTransaction refund = new PaymentTransaction(escrow.getId(), PaymentTransactionType.REFUND,
-                        payment.getAmountCents(), refundReference, null);
-                refund.succeed();
-                transactions.save(refund);
-                escrow.refundUnheldCharge(now);
-                auditLogger.record("PAYMENT_REFUNDED", "campaign", campaign.id(), Map.of(
-                        "transactionId", refund.getId(), "chargeTransactionId", payment.getId()));
-            }
+            refunds.save(EscrowRefundOperation.returnCharge(escrow.getId(), payment.getId(),
+                    EscrowRefundOperation.NOT_HELD_RETURN, payment.getAmountCents(), now, CorrelationContext.current()));
         }
         return Optional.of(resultOf(campaign.id(), payment));
     }
@@ -417,12 +408,12 @@ public class PaymentServiceImpl implements PaymentService {
     @Override
     @Transactional
     public void repairActivatedCharge(long chargeTransactionId) {
-        PaymentTransaction found = transactions.findById(chargeTransactionId).orElse(null);
-        if (found == null || found.getType() != PaymentTransactionType.CHARGE) {
+        Long escrowId = transactions.findChargeEscrowId(chargeTransactionId).orElse(null);
+        if (escrowId == null) {
             LOGGER.warn("campaign.activated names charge {}, which payment does not know.", chargeTransactionId);
             return;
         }
-        EscrowPayment escrow = escrows.findByIdForUpdate(found.getEscrowId()).orElseThrow(PaymentNotFoundException::new);
+        EscrowPayment escrow = escrows.findByIdForUpdate(escrowId).orElseThrow(PaymentNotFoundException::new);
         PaymentTransaction payment = transactions.findById(chargeTransactionId).orElseThrow();
         if (payment.getActivationOutcome() != null) {
             return;
@@ -446,9 +437,9 @@ public class PaymentServiceImpl implements PaymentService {
     }
 
 
-    /** Held only when the escrow is held: a payment recorded after Timer B is SUCCEEDED but not held. */
+    /** Only the charge that activated the campaign can report held funds. */
     private PaymentResult resultOf(Long campaignId, PaymentTransaction payment) {
-        boolean held = escrows.findById(payment.getEscrowId())
+        boolean held = "ACTIVATED".equals(payment.getActivationOutcome()) && escrows.findById(payment.getEscrowId())
                 .map(e -> e.getStatus() == EscrowStatus.HELD)
                 .orElse(false);
         return new PaymentResult(campaignId, payment.getStatus(), held);

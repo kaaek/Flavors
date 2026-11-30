@@ -20,6 +20,7 @@ import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.payment.controller.DemoCheckoutController;
 import com.flavors.payment.enums.PaymentTransactionStatus;
 import com.flavors.payment.service.PaymentService;
+import com.flavors.payment.service.impl.EscrowRefundJob;
 import java.net.URI;
 import java.time.Instant;
 import java.util.UUID;
@@ -36,7 +37,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 /** Imports the demo checkout in a disposable test context only. */
-@SpringBootTest(properties = "flavors.whish.mode=demo")
+@SpringBootTest(properties = {"flavors.whish.mode=demo", "flavors.payout.processing-cron=-"})
 @AutoConfigureMockMvc
 @Import({PaymentStagingIT.Database.class, DemoCheckoutController.class})
 class PaymentDemoIT {
@@ -44,6 +45,7 @@ class PaymentDemoIT {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired PaymentService payments;
+    @Autowired EscrowRefundJob refundJob;
     @MockitoBean CampaignFacade campaigns;
 
     @ParameterizedTest
@@ -76,6 +78,14 @@ class PaymentDemoIT {
         assertThat(payments.reconcile(reference)).contains(result);
         assertThat(result.status()).isEqualTo(chargeStatus);
         assertThat(result.held()).isEqualTo("HELD".equals(escrowStatus));
+
+        if (late) {
+            assertThat(jdbc.queryForObject("SELECT r.status FROM escrow_refund_operation r "
+                    + "JOIN payment_transaction t ON t.id = r.charge_transaction_id WHERE t.provider_ref = ?",
+                    String.class, reference)).isEqualTo("AUTHORIZED");
+            assertThat(transactionCount(campaign, "REFUND")).isZero();
+            refundJob.processRefunds();
+        }
 
         assertThat(jdbc.queryForObject("SELECT status FROM escrow_payment WHERE campaign_id = ?", String.class, campaign))
                 .isEqualTo(escrowStatus);

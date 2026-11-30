@@ -38,8 +38,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
  * Saga S1, pay (EEC-95 P2b): payment asks campaign to activate a paid charge and campaign decides under its own lock;
  * payment holds the escrow or records the money as received but not held. Design tests T1, T2, T3, T4, T5, T6, T7 and T8,
  * with campaign's real {@code activate}, payment's real service and the outbox. Campaign can be switched off for a call
- * ("campaign is down") with {@link FlakyCampaign}. The refund operation of a not-held charge (T1, T4, T6, T8) is outside P2b
- * (design decision Q2): what is tested is the refusal, the not-held record and the event that drives the return.
+ * ("campaign is down") with {@link FlakyCampaign}. T1, T4, T6 and T8 assert the durable refused-charge return.
  */
 @Import({TestcontainersConfiguration.class, PaymentSagaIT.FlakyCampaign.class})
 @SpringBootTest
@@ -110,6 +109,7 @@ class PaymentSagaIT {
             assertThat(status(f)).isEqualTo(reason);
             assertThat(escrow(f)).isEqualTo("PENDING");
             assertThat(chargeOutcome(reference)).isEqualTo("REFUSED:NOT_AWAITING_PAYMENT");
+            assertNotHeldReturn(reference);
             assertThat(audits("PAYMENT_NOT_HELD", f)).isEqualTo(1);
             // The event that drives the admin view and the "it will be returned" notice.
             assertThat(events("payment.charge-received-not-held", f)).isEqualTo(1);
@@ -183,6 +183,11 @@ class PaymentSagaIT {
         assertThat(escrow(f)).isEqualTo("HELD");
         assertThat(chargeOutcome(first)).isEqualTo("ACTIVATED:");
         assertThat(chargeOutcome(second)).isEqualTo("REFUSED:OTHER_CHARGE_ACTIVATED");
+        assertNotHeldReturn(second);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM escrow_refund_operation r JOIN payment_transaction t
+                ON t.id = r.charge_transaction_id WHERE t.provider_ref = ?
+                """, Integer.class, first)).isZero();
         assertThat(audits("PAYMENT_NOT_HELD", f)).isEqualTo(1);
         assertThat(events("payment.charge-received-not-held", f)).isEqualTo(1);
         assertThat(events("campaign.activated", f)).isEqualTo(1);
@@ -230,6 +235,15 @@ class PaymentSagaIT {
         assertThat(status(f)).isEqualTo("EXPIRED");
         assertThat(escrow(f)).isEqualTo("PENDING");
         assertThat(chargeOutcome(reference)).isEqualTo("REFUSED:NOT_AWAITING_PAYMENT");
+        assertNotHeldReturn(reference);
+    }
+
+    private void assertNotHeldReturn(String reference) {
+        assertThat(jdbc.queryForMap("""
+                SELECT r.reason, r.status, r.amount_cents FROM escrow_refund_operation r
+                JOIN payment_transaction t ON t.id = r.charge_transaction_id WHERE t.provider_ref = ?
+                """, reference)).containsEntry("reason", "NOT_HELD_RETURN")
+                .containsEntry("status", "AUTHORIZED").containsEntry("amount_cents", AGREED);
     }
 
     @Test // T7: campaign down while the paid callback arrives
