@@ -209,25 +209,6 @@ class PortfolioViewServiceImplIT {
     }
 
     @Test
-    void includesSubmittedReviewsFromRefundedCancelledAndRemovedCampaigns() {
-        long creator = newCreator(true);
-        long brand = newBrand();
-        long cancelled = newCampaign(brand, creator, "CANCELLED", 50_000);
-        long removed = newCampaign(brand, creator, "ACTIVE", 50_000);
-        jdbc.update("UPDATE campaign SET status = 'REMOVED', removed_reason = 'Rules violation' WHERE id = ?", removed);
-        jdbc.update("UPDATE campaign SET money_outcome = 'REFUNDED' WHERE id IN (?, ?)", cancelled, removed);
-        review(cancelled, 4, "Review after cancellation", 2);
-        review(removed, 5, "Review after removal", 1);
-
-        var portfolio = service.view(creator);
-
-        assertThat(portfolio.reviewCount()).isEqualTo(2);
-        assertThat(portfolio.reviews()).extracting(CreatorPortfolioResponse.ReviewView::text)
-                .containsExactly("Review after removal", "Review after cancellation");
-        assertThat(portfolio.featuredCampaigns()).isEmpty();
-    }
-
-    @Test
     void reviewsOfOtherCreatorsAreNotIncluded() {
         long lara = newCreator(true);
         long other = newCreator(true);

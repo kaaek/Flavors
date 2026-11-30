@@ -1421,10 +1421,13 @@ gateway only (no refund capability exists for the others, design decision Q2).
 
 ### Campaign review eligibility (EEC-96, FR-F1.10)
 
-`Campaign.isReviewEligible()` uses the campaign status and confirmed money outcome.
-A campaign qualifies after normal completion, full settlement of a dispute (release, refund, or split),
-or a confirmed refund following cancellation or admin removal. Open disputes, decisions awaiting settlement,
-pending refunds, unpaid cancellations and removals, and other non-final states are ineligible.
+`Campaign.isReviewEligible()` is true only when the campaign status is `COMPLETED`. That covers normal completion and
+every settled dispute, whatever the split, because settlement completes the campaign. `CANCELLED` (for any reason, refunded
+or not) and `REMOVED` campaigns are never eligible, and neither are open disputes or any other non-final state.
+
+The rule is deliberately narrow. A brand that was refunded after cancelling a campaign, or after an admin removed it, must
+not be able to rate the creator for a campaign that did not complete. The
+money outcome therefore plays no part in eligibility.
 
 The campaign details response exposes `reviewEligible` for the brand's review form.
 `POST /api/brand/campaigns/{id}/review` checks brand ownership and the same eligibility rule under the
@@ -1465,7 +1468,7 @@ and account mappings for creator display, approval checks, and connected-account
 | `campaign` | `PortfolioServiceImpl` portfolio reads and updates | `PortfolioReadRepository.completedCampaignsForCreator` lists eligible completed campaigns in descending ID order. |
 | `campaign` | `PortfolioViewServiceImpl` | `PortfolioReadRepository.completedCampaignsById` loads completed featured campaigns with agreed prices in descending ID order. |
 | `redemption` | `PortfolioViewServiceImpl` | `PortfolioReadRepository.totalsByCampaign` groups redemption counts, pre-discount bill totals, and discount totals by featured campaign for verified results and ROI. |
-| `review`, `campaign` | `PortfolioViewServiceImpl` | `PortfolioReadRepository.reviewsForCreator` returns submitted reviews newest first, including reviews of unfeatured, refunded cancelled, and refunded removed campaigns. Review submission and eligibility checks belong to the campaign API. |
+| `review`, `campaign` | `PortfolioViewServiceImpl` | `PortfolioReadRepository.reviewsForCreator` returns reviews of the creator's campaigns newest first, including reviews of unfeatured campaigns. |
 | `app_user` | `StorefrontService` | `IdentityRegistrationReadRepository.statusOf` checks the account is active before serving a storefront. |
 Creator no longer reads `offer`, `offer_branch`, `redemption`, `campaign`, `branch`,
 or `brand` for storefront eligibility or display. Instead, `StorefrontOfferClient`

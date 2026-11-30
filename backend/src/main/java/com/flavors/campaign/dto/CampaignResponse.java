@@ -35,7 +35,7 @@ public record CampaignResponse(
         Instant updatedAt,
         /** The escrow status (FR-F7.7); null until the brand starts paying. */
         EscrowStatus escrowStatus,
-         boolean reviewEligible) {
+        boolean reviewEligible) {
 
     public record CreatorView(Long id, String displayName) {
     }

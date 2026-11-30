@@ -2,7 +2,6 @@ package com.flavors.payment.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static com.flavors.support.CampaignReviewApiAssertions.assertEligibleAndSubmit;
 import static com.flavors.support.CampaignReviewApiAssertions.assertIneligible;
 
 import com.flavors.TestcontainersConfiguration;
@@ -202,7 +201,7 @@ class AdminRemovalRefundSagaIT {
 
         assertThat(campaignStatus(campaign))
                 .isEqualTo("REMOVED");
-        assertEligibleAndSubmit(mvc, brand, campaign);
+        assertIneligible(mvc, brand, campaign);
 
         assertThat(refundCount(escrow))
                 .isEqualTo(1);

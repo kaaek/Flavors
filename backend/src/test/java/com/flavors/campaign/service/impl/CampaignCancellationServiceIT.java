@@ -2,7 +2,6 @@ package com.flavors.campaign.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static com.flavors.support.CampaignReviewApiAssertions.assertEligibleAndSubmit;
 import static com.flavors.support.CampaignReviewApiAssertions.assertIneligible;
 
 import com.flavors.TestcontainersConfiguration;
@@ -195,7 +194,7 @@ class CampaignCancellationServiceIT {
         assertThat(confirmedPayment.moneyOutcome()).isEqualTo(MoneyOutcome.REFUNDED);
         assertThat(confirmedPayment.paymentStatus()).isEqualTo(AdminPaymentMonitoringService.Status.REFUNDED);
         assertThat(confirmedPayment.refundPending()).isFalse();
-        assertEligibleAndSubmit(mvc, f.brand(), f.campaign());
+        assertIneligible(mvc, f.brand(), f.campaign());
     }
 
     @Test

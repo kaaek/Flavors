@@ -124,19 +124,27 @@ it('does not offer reviews while a dispute is open', async () => {
 })
 
 // TC-F1.4.5
-it.each(['CANCELLED', 'REMOVED'] as const)(
-  'offers reviews for a refunded %s campaign',
-  async (status) => {
+it.each([
+  ['CANCELLED', 'REFUNDED'],
+  ['REMOVED', 'REFUNDED'],
+  ['CANCELLED', 'HELD'],
+  ['REMOVED', 'HELD'],
+  ['CANCELLED', null],
+  ['REMOVED', null],
+] as const)(
+  'does not offer reviews for a %s campaign with escrow %s',
+  async (status, escrowStatus) => {
     apiFetchMock.mockResolvedValue({
       ...campaign,
       status,
-      escrowStatus: 'REFUNDED',
-      reviewEligible: true,
+      escrowStatus,
+      reviewEligible: false,
     })
 
     renderPage()
 
-    expect(await screen.findByTestId('campaign-review-form')).toHaveTextContent('42')
+    expect(await screen.findByText('Summer menu launch')).toBeInTheDocument()
+    expect(screen.queryByTestId('campaign-review-form')).not.toBeInTheDocument()
   },
 )
 
@@ -156,37 +164,6 @@ it.each(['RELEASED', 'REFUNDED'] as const)(
     expect(await screen.findByTestId('campaign-review-form')).toHaveTextContent('42')
   },
 )
-
-it.each(['CANCELLED', 'REMOVED'] as const)(
-  'does not offer reviews for a %s campaign with a pending refund',
-  async (status) => {
-    apiFetchMock.mockResolvedValue({
-      ...campaign,
-      status,
-      escrowStatus: 'HELD',
-      reviewEligible: false,
-    })
-
-    renderPage()
-
-    expect(await screen.findByText('Summer menu launch')).toBeInTheDocument()
-    expect(screen.queryByTestId('campaign-review-form')).not.toBeInTheDocument()
-  },
-)
-
-it('does not offer reviews for an unpaid cancellation', async () => {
-  apiFetchMock.mockResolvedValue({
-    ...campaign,
-    status: 'CANCELLED',
-    escrowStatus: null,
-    reviewEligible: false,
-  })
-
-  renderPage()
-
-  expect(await screen.findByText('Summer menu launch')).toBeInTheDocument()
-  expect(screen.queryByTestId('campaign-review-form')).not.toBeInTheDocument()
-})
 
 it('does not offer reviews while dispute settlement is pending', async () => {
   apiFetchMock.mockResolvedValue({

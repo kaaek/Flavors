@@ -9,13 +9,13 @@ import com.flavors.exception.ReviewNotAllowedException;
 import com.flavors.exception.ValidationFailedException;
 import com.flavors.campaign.repository.CampaignRepository;
 import com.flavors.campaign.repository.ReviewRepository;
+import java.time.Instant;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import java.time.Instant;
-import org.springframework.test.util.ReflectionTestUtils;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -134,33 +134,33 @@ class CampaignReviewServiceImplTest {
 
         verify(reviews, never()).saveAndFlush(any());
     }
-    @ParameterizedTest
-        @CsvSource(value = {
-                "COMPLETED, RELEASED, true",
-                "COMPLETED, SPLIT, true",
-                "COMPLETED, REFUNDED, true",
-                "COMPLETED, NULL, true",
-                "CANCELLED, REFUNDED, true",
-                "REMOVED, REFUNDED, true",
-                "CANCELLED, NULL, false",
-                "REMOVED, NULL, false",
-                "DISPUTED, NULL, false",
-                "ACTIVE, NULL, false",
-                "AWAITING_PAYMENT, NULL, false",
-                "DRAFT, NULL, false",
-                "REJECTED, NULL, false",
-                "DECLINED, NULL, false",
-                "EXPIRED, NULL, false",
-                "PROOF_SUBMITTED, NULL, false",
-                "CORRECTIONS_REQUESTED, NULL, false"
-        }, nullValues = "NULL")
-        void reviewEligibilityFollowsCampaignOutcome(
-                CampaignStatus status,
-                Campaign.MoneyOutcome outcome,
-                boolean eligible) {
 
-        Campaign campaign = new Campaign(
-                1L, "Test campaign", Instant.now());
+    @ParameterizedTest
+    @CsvSource(value = {
+            "COMPLETED, RELEASED, true",
+            "COMPLETED, SPLIT, true",
+            "COMPLETED, REFUNDED, true",
+            "COMPLETED, NULL, true",
+            "CANCELLED, REFUNDED, false",
+            "REMOVED, REFUNDED, false",
+            "CANCELLED, NULL, false",
+            "REMOVED, NULL, false",
+            "DISPUTED, NULL, false",
+            "ACTIVE, NULL, false",
+            "AWAITING_PAYMENT, NULL, false",
+            "DRAFT, NULL, false",
+            "REJECTED, NULL, false",
+            "DECLINED, NULL, false",
+            "EXPIRED, NULL, false",
+            "PROOF_SUBMITTED, NULL, false",
+            "CORRECTIONS_REQUESTED, NULL, false"
+    }, nullValues = "NULL")
+    void reviewEligibilityFollowsCampaignOutcome(
+            CampaignStatus status,
+            Campaign.MoneyOutcome outcome,
+            boolean eligible) {
+
+        Campaign campaign = new Campaign(1L, "Test campaign", Instant.now());
 
         ReflectionTestUtils.setField(campaign, "id", 10L);
         ReflectionTestUtils.setField(campaign, "status", status);
@@ -169,28 +169,22 @@ class CampaignReviewServiceImplTest {
         when(campaigns.findByIdAndBrandIdForUpdate(10L, 1L))
                 .thenReturn(Optional.of(campaign));
 
-        assertThat(campaign.isReviewEligible())
-                .isEqualTo(eligible);
+        assertThat(campaign.isReviewEligible()).isEqualTo(eligible);
 
         if (eligible) {
-                when(reviews.saveAndFlush(any(Review.class)))
-                        .thenAnswer(invocation ->
-                                invocation.getArgument(0));
+            when(reviews.saveAndFlush(any(Review.class)))
+                    .thenAnswer(invocation -> invocation.getArgument(0));
 
-                Review result = service.submit(
-                        1L, 10L, (short) 5, "Great work");
+            Review result = service.submit(1L, 10L, (short) 5, "Great work");
 
-                assertThat(result.getCampaignId()).isEqualTo(10L);
-
-                verify(reviews).saveAndFlush(any(Review.class));
-
+            assertThat(result.getCampaignId()).isEqualTo(10L);
+            verify(reviews).saveAndFlush(any(Review.class));
         } else {
-                assertThatThrownBy(() ->
-                        service.submit(1L, 10L, (short) 5, "Great work"))
-                        .isInstanceOf(ReviewNotAllowedException.class)
-                        .hasMessage("Campaign is not eligible for review");
+            assertThatThrownBy(() -> service.submit(1L, 10L, (short) 5, "Great work"))
+                    .isInstanceOf(ReviewNotAllowedException.class)
+                    .hasMessage("Campaign is not eligible for review");
 
-                verify(reviews, never()).saveAndFlush(any());
+            verify(reviews, never()).saveAndFlush(any());
         }
-        }
+    }
 }
