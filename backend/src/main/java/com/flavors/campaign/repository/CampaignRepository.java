@@ -71,8 +71,8 @@ public interface CampaignRepository extends JpaRepository<Campaign, Long> {
     Optional<CreatorPaymentCampaign> findCreatorPaymentCampaign(@Param("creatorId") long creatorId,
                                                                  @Param("campaignId") long campaignId);
 
-/** The creator's received campaigns, excluding private brand drafts, most recently updated first. */
-        List<Campaign> findByCreatorIdAndStatusNotOrderByUpdatedAtDescIdDesc(Long creatorId, CampaignStatus status);
+    /** The creator's received campaigns, excluding private brand drafts, most recently updated first. */
+    List<Campaign> findByCreatorIdAndStatusNotOrderByUpdatedAtDescIdDesc(Long creatorId, CampaignStatus status);
     /** The brand's own campaigns, most recently changed first. */
     List<Campaign> findByBrandIdOrderByUpdatedAtDescIdDesc(Long brandId);
 
