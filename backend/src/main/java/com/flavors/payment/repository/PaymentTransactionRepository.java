@@ -37,6 +37,9 @@ public interface PaymentTransactionRepository extends JpaRepository<PaymentTrans
         Optional<Long> findChargeCampaignIdByProviderRef(
                 @Param("reference") String reference);
 
+    @Query("select t.escrowId from PaymentTransaction t where t.id = :id and t.type = 'CHARGE'")
+    Optional<Long> findChargeEscrowId(@Param("id") long id);
+
     /**
      * Charges the provider may have settled that payment has not applied yet: still PENDING, with a reference, created
      * before {@code before}. Payment-local since EEC-95 P2b (it used to join campaign): a campaign that closed its payment

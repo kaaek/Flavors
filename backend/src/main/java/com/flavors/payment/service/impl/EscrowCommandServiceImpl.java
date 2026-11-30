@@ -10,12 +10,14 @@ import com.flavors.contracts.events.v1.PaymentReleaseAuthorizedV1;
 import com.flavors.payment.api.EscrowStatus;
 import com.flavors.payment.config.ConditionalOnPaymentExecution;
 import com.flavors.payment.entity.EscrowPayment;
+import com.flavors.payment.entity.EscrowRefundOperation;
 import com.flavors.payment.entity.EscrowReleaseOperation;
 import com.flavors.payment.entity.PaymentTransaction;
 import com.flavors.payment.enums.PaymentTransactionStatus;
 import com.flavors.payment.enums.PaymentTransactionType;
 import com.flavors.payment.enums.ReleaseAuthorizationSource;
 import com.flavors.payment.repository.EscrowPaymentRepository;
+import com.flavors.payment.repository.EscrowRefundOperationRepository;
 import com.flavors.payment.repository.EscrowReleaseOperationRepository;
 import com.flavors.payment.repository.PaymentTransactionRepository;
 import com.flavors.payment.service.EscrowCommandService;
@@ -50,6 +52,7 @@ public class EscrowCommandServiceImpl implements EscrowCommandService {
 
     private final EscrowPaymentRepository escrows;
     private final EscrowReleaseOperationRepository operations;
+    private final EscrowRefundOperationRepository refundOperations;
     private final PaymentTransactionRepository transactions;
     private final AuditLogger audit;
     private final OutboxWriter outbox;
@@ -59,19 +62,20 @@ public class EscrowCommandServiceImpl implements EscrowCommandService {
     @Autowired
     public EscrowCommandServiceImpl(EscrowPaymentRepository escrows, EscrowReleaseOperationRepository operations,
                                     PaymentTransactionRepository transactions, AuditLogger audit, OutboxWriter outbox,
-                                    EscrowRefundService refunds) {
-        this(escrows, operations, transactions, audit, outbox, refunds, Clock.systemUTC());
+                                    EscrowRefundService refunds, EscrowRefundOperationRepository refundOperations) {
+        this(escrows, operations, transactions, audit, outbox, refunds, refundOperations, Clock.systemUTC());
     }
 
     EscrowCommandServiceImpl(EscrowPaymentRepository escrows, EscrowReleaseOperationRepository operations,
                              PaymentTransactionRepository transactions, AuditLogger audit, OutboxWriter outbox,
-                             EscrowRefundService refunds, Clock clock) {
+                             EscrowRefundService refunds, EscrowRefundOperationRepository refundOperations, Clock clock) {
         this.escrows = escrows;
         this.operations = operations;
         this.transactions = transactions;
         this.audit = audit;
         this.outbox = outbox;
         this.refunds = refunds;
+        this.refundOperations = refundOperations;
         this.clock = clock;
     }
 
@@ -84,6 +88,10 @@ public class EscrowCommandServiceImpl implements EscrowCommandService {
             return;
         }
         if (stale(escrow, messageId, AuthorizeReleaseV1.TYPE, command.campaignVersion())) {
+            return;
+        }
+        if (heldRefundAuthorized(escrow)) {
+            reject(escrow, messageId, AuthorizeReleaseV1.TYPE, command.campaignId(), "REFUND_ALREADY_AUTHORIZED");
             return;
         }
         Optional<EscrowReleaseOperation> existing = operations.findByEscrowId(escrow.getId());
@@ -162,6 +170,10 @@ public class EscrowCommandServiceImpl implements EscrowCommandService {
         if (stale(escrow, messageId, FreezeEscrowV1.TYPE, command.campaignVersion())) {
             return;
         }
+        if (heldRefundAuthorized(escrow)) {
+            reject(escrow, messageId, FreezeEscrowV1.TYPE, command.campaignId(), "REFUND_ALREADY_AUTHORIZED");
+            return;
+        }
         if (operations.findByEscrowId(escrow.getId()).isPresent()) {
             // Campaign's irrevocable release authorization makes this impossible; if it ever happens, nothing moves.
             escrow.acceptCampaignVersion(command.campaignVersion());
@@ -208,7 +220,8 @@ public class EscrowCommandServiceImpl implements EscrowCommandService {
             return;
         }
         escrow.acceptCampaignVersion(command.campaignVersion());
-        if (escrow.getStatus() != EscrowStatus.PENDING) {
+        boolean returnedWithoutHold = escrow.getStatus() == EscrowStatus.REFUNDED && escrow.getHeldAt() == null;
+        if (escrow.getStatus() != EscrowStatus.PENDING && !returnedWithoutHold) {
             return; // money is held or on its way out: closing the window is not payment's business then
         }
         // Unfinished attempts are closed, so a late answer for them is recorded as not held (campaign refuses at activation).
@@ -218,6 +231,11 @@ public class EscrowCommandServiceImpl implements EscrowCommandService {
                 open.fail();
             }
         }
+    }
+
+    private boolean heldRefundAuthorized(EscrowPayment escrow) {
+        return escrow.getStatus() == EscrowStatus.HELD
+                && refundOperations.existsByEscrowIdAndReasonNot(escrow.getId(), EscrowRefundOperation.NOT_HELD_RETURN);
     }
 
     private boolean stale(EscrowPayment escrow, UUID messageId, String type, long campaignVersion) {

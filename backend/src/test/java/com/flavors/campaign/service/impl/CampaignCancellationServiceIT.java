@@ -202,6 +202,7 @@ class CampaignCancellationServiceIT {
         Fixture f = fixture(Status.ACTIVE, 3, 10, true);
         cancellations.cancel(Side.BRAND, f.brand(), f.campaign(), key());
         bus.drain();
+        executeRefund(f);
         long version = version(f);
 
         bus.redeliver(jdbc.queryForObject("SELECT message_id::text FROM outbox WHERE type = 'payment.escrow-refunded' "
@@ -487,6 +488,7 @@ class CampaignCancellationServiceIT {
         assertThat(after.cancellation().stage()).isEqualTo("BEFORE_WORK");
         assertThat(after.cancellation().refunded()).isFalse();
         bus.drain();
+        executeRefund(paid);
         assertThat(cancellations.options(Side.BRAND, paid.brand(), paid.campaign()).cancellation().refunded()).isTrue();
     }
 
@@ -580,8 +582,22 @@ class CampaignCancellationServiceIT {
         return jdbc.queryForObject("SELECT money_outcome FROM campaign WHERE id = ?", String.class, f.campaign());
     }
 
+    @Autowired com.flavors.payment.service.EscrowSettlementService refundExecutor;
+
+    private void executeRefund(Fixture f) {
+        long operation = jdbc.queryForObject("SELECT id FROM escrow_refund_operation WHERE escrow_id = ?",
+                Long.class, f.escrow());
+        assertThat(refundExecutor.processRefund(operation)).isTrue();
+        bus.drain();
+    }
+
     private void assertRefundAndReplay(Fixture f, String reason) {
         bus.drain();
+        assertThat(jdbc.queryForMap("SELECT reason, status, amount_cents FROM escrow_refund_operation WHERE escrow_id = ?",
+                f.escrow())).containsEntry("reason", reason).containsEntry("status", "AUTHORIZED")
+                .containsEntry("amount_cents", 65_000L);
+        assertThat(moneyOutcome(f)).isNull();
+        executeRefund(f);
         assertRefund(f, reason);
 
         String commandId = jdbc.queryForObject("SELECT message_id::text FROM outbox WHERE type = ? "

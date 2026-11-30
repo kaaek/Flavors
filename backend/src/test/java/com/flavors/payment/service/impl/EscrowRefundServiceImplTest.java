@@ -1,7 +1,6 @@
 package com.flavors.payment.service.impl;
 
 import com.flavors.contracts.commands.v1.RefundEscrowV1;
-import com.flavors.contracts.events.v1.PaymentEscrowRefundedV1;
 import com.flavors.payment.api.EscrowStatus;
 import com.flavors.payment.entity.EscrowDisputeSettlement;
 import com.flavors.payment.entity.EscrowPayment;
@@ -10,7 +9,6 @@ import com.flavors.payment.entity.EscrowReleaseOperation;
 import com.flavors.payment.entity.PaymentTransaction;
 import com.flavors.payment.enums.PaymentTransactionStatus;
 import com.flavors.payment.enums.PaymentTransactionType;
-import com.flavors.payment.provider.DemoPaymentProvider;
 import com.flavors.payment.repository.EscrowDisputeSettlementRepository;
 import com.flavors.payment.repository.EscrowPaymentRepository;
 import com.flavors.payment.repository.EscrowRefundOperationRepository;
@@ -18,7 +16,6 @@ import com.flavors.payment.repository.EscrowReleaseOperationRepository;
 import com.flavors.payment.repository.PaymentTransactionRepository;
 import com.flavors.payment.service.RefundRejectedException;
 import com.flavors.platform.messaging.RetryLaterException;
-import com.flavors.platform.outbox.OutboxWriter;
 import com.flavors.service.AuditLogger;
 
 import java.time.Clock;
@@ -51,17 +48,11 @@ class EscrowRefundServiceImplTest {
     private final EscrowDisputeSettlementRepository settlements = mock(EscrowDisputeSettlementRepository.class);
     private final EscrowRefundOperationRepository refunds = mock(EscrowRefundOperationRepository.class);
 
-    private final DemoPaymentProvider provider =
-            mock(DemoPaymentProvider.class);
-
-    private final OutboxWriter outbox =
-            mock(OutboxWriter.class);
-
     private final AuditLogger audit =
             mock(AuditLogger.class);
 
     private final EscrowRefundServiceImpl service = new EscrowRefundServiceImpl(escrows, releases, settlements,
-            refunds, transactions, provider, audit, outbox, Clock.fixed(NOW, ZoneOffset.UTC));
+            refunds, transactions, audit, Clock.fixed(NOW, ZoneOffset.UTC));
 
     private EscrowPayment escrow;
 
@@ -112,97 +103,44 @@ class EscrowRefundServiceImplTest {
                         PaymentTransactionStatus.SUCCEEDED))
                 .thenReturn(List.of(charge));
 
-        when(provider.refundConfirmedCharge(
-                "demo-charge-42", 20000L, "USD"))
-                .thenReturn("demo-refund:demo-charge-42");
-
-        when(transactions.saveAndFlush(
-                any(PaymentTransaction.class)))
-                .thenAnswer(invocation -> {
-
-                    PaymentTransaction refund =
-                            invocation.getArgument(0);
-
-                    ReflectionTestUtils.setField(
-                            refund, "id", 8L);
-
-                    return refund;
-                });
+        when(refunds.save(any(EscrowRefundOperation.class))).thenAnswer(invocation -> {
+            EscrowRefundOperation operation = invocation.getArgument(0);
+            ReflectionTestUtils.setField(operation, "id", 8L);
+            when(refunds.findByChargeTransactionId(7L)).thenReturn(Optional.of(operation));
+            return operation;
+        });
     }
 
     @Test
-    void heldEscrowIsFullyRefunded() {
-
+    void heldEscrowIsReservedWhileTheRefundIsAuthorized() {
         prepareConfirmedCharge();
 
-        service.refundEscrow(command(20000L, 3L));
+        service.refundEscrow(command(20_000, 3));
 
-        assertThat(escrow.getStatus())
-                .isEqualTo(EscrowStatus.REFUNDED);
-
-        assertThat(ReflectionTestUtils.getField(
-                escrow, "refundedCents"))
-                .isEqualTo(20000L);
-
-        verify(provider).refundConfirmedCharge(
-                "demo-charge-42", 20000L, "USD");
-
-        verify(transactions).saveAndFlush(
-                argThat(transaction ->
-                        transaction.getType()
-                                == PaymentTransactionType.REFUND
-                        && transaction.getStatus()
-                                == PaymentTransactionStatus.SUCCEEDED
-                        && transaction.getAmountCents() == 20000L));
-
-        verify(audit).record(
-                eq("ESCROW_REFUNDED"),
-                eq("escrow_payment"),
-                eq(5L),
-                anyMap());
-
-        verify(outbox).write(
-                eq(PaymentEscrowRefundedV1.TYPE),
-                eq(PaymentEscrowRefundedV1.VERSION),
-                eq("escrow_payment"),
-                eq("5"),
-                isNull(),
-                argThat((PaymentEscrowRefundedV1 event) ->
-                        event.campaignId() == 42L
-                        && event.escrowId() == 5L
-                        && event.refundedCents() == 20000L
-                        && event.reason().equals("REMOVED_BY_ADMIN")
-                        && event.refundedAt().equals(NOW)));
+        assertThat(escrow.getStatus()).isEqualTo(EscrowStatus.HELD);
+        assertThat(escrow.getRefundedCents()).isZero();
+        assertThat(escrow.getLastCampaignVersion()).isEqualTo(3);
+        assertThat(refunds.findByChargeTransactionId(7L)).hasValueSatisfying(operation -> {
+            assertThat(operation.getStatus()).isEqualTo("AUTHORIZED");
+            assertThat(operation.getAmountCents()).isEqualTo(20_000);
+            assertThat(operation.getOperationKey()).isEqualTo("escrow-refund:7");
+            assertThat(operation.getReason()).isEqualTo("REMOVED_BY_ADMIN");
+        });
+        verify(transactions, never()).saveAndFlush(any());
+        verify(audit).record(eq("ESCROW_REFUND_AUTHORIZED"), eq("escrow_payment"), eq(5L), anyMap());
     }
 
     @Test
-    void duplicateRefundDoesNotMoveMoneyTwice() {
-
+    void duplicateAndStaleCommandsAuthorizeOnce() {
         prepareConfirmedCharge();
 
-        service.refundEscrow(command(20000L, 3L));
-        service.refundEscrow(command(20000L, 3L));
-        service.refundEscrow(command(20000L, 4L));
+        service.refundEscrow(command(20_000, 3));
+        service.refundEscrow(command(20_000, 2));
+        service.refundEscrow(command(20_000, 3));
+        service.refundEscrow(command(20_000, 4));
 
-        verify(provider, times(1))
-                .refundConfirmedCharge(
-                        "demo-charge-42", 20000L, "USD");
-
-        verify(transactions, times(1))
-                .saveAndFlush(any(PaymentTransaction.class));
-
-        verify(audit, times(1)).record(
-                eq("ESCROW_REFUNDED"),
-                eq("escrow_payment"),
-                eq(5L),
-                anyMap());
-        verify(outbox, times(1)).write(
-                eq(PaymentEscrowRefundedV1.TYPE),
-                eq(PaymentEscrowRefundedV1.VERSION),
-                eq("escrow_payment"),
-                eq("5"),
-                isNull(),
-                any(PaymentEscrowRefundedV1.class));
+        verify(refunds).save(any(EscrowRefundOperation.class));
+        verify(audit).record(eq("ESCROW_REFUND_AUTHORIZED"), eq("escrow_payment"), eq(5L), anyMap());
     }
 
     @Test
@@ -215,7 +153,7 @@ class EscrowRefundServiceImplTest {
         assertThat(escrow.getStatus())
                 .isEqualTo(EscrowStatus.HELD);
 
-        verifyNoInteractions(provider, transactions, audit);
+        verifyNoInteractions(transactions, audit);
     }
 
     @Test
@@ -232,7 +170,7 @@ class EscrowRefundServiceImplTest {
         assertThat(escrow.getStatus())
                 .isEqualTo(EscrowStatus.HELD);
 
-        verifyNoInteractions(provider, transactions, audit);
+        verifyNoInteractions(transactions, audit);
     }
 
     @Test
@@ -248,14 +186,14 @@ class EscrowRefundServiceImplTest {
         assertThat(escrow.getLastCampaignVersion())
                 .isZero();
 
-        verifyNoInteractions(provider, transactions, audit);
+        verifyNoInteractions(transactions, audit);
     }
 
     @Test
     void unknownReasonIsRejectedWithoutLockingTheEscrow() {
         assertThatThrownBy(() -> service.refundEscrow(new RefundEscrowV1(42L, "UNKNOWN", 20_000, null, 3)))
                 .isInstanceOf(RefundRejectedException.class).hasMessage("UNSUPPORTED_REFUND_REASON");
-        verifyNoInteractions(escrows, provider, transactions, audit, outbox);
+        verifyNoInteractions(escrows, transactions, audit);
     }
 
     @Test
@@ -284,6 +222,6 @@ class EscrowRefundServiceImplTest {
 
         assertThat(escrow.getStatus()).isEqualTo(expectedStatus);
         assertThat(escrow.getLastCampaignVersion()).isEqualTo(2L);
-        verifyNoInteractions(provider, transactions, audit, outbox);
+        verifyNoInteractions(transactions, audit);
     }
 }

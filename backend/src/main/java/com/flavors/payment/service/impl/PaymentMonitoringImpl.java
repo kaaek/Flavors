@@ -33,7 +33,7 @@ public class PaymentMonitoringImpl implements PaymentMonitoring {
                    p.creator_net_cents as payout_amount,
                    case when p.status = 'CONFIRMED' then p.creator_net_cents else e.creator_net_cents end as paid_out,
                    r.authorized_count, r.confirmed_count, r.authorized_cents, r.confirmed_cents, r.retry_pending,
-                   greatest(e.refunded_cents, r.confirmed_cents) as refunded_cents,
+                   greatest(e.refunded_cents, r.confirmed_cents, ledger.refunded_cents) as refunded_cents,
                    s.creator_share_percent, s.creator_net_cents as settlement_net,
                    s.refunded_cents as settlement_refund, s.decided_at, s.settled_at
             from escrow_payment e
@@ -52,6 +52,11 @@ public class PaymentMonitoringImpl implements PaymentMonitoring {
                            as retry_pending
                 from escrow_refund_operation where escrow_id = e.id
             ) r
+            cross join lateral (
+                select coalesce(sum(t.amount_cents), 0) as refunded_cents
+                from payment_transaction t
+                where t.escrow_id = e.id and t.type = 'REFUND' and t.status = 'SUCCEEDED'
+            ) ledger
             where e.campaign_id in (:ids)
             """;
 

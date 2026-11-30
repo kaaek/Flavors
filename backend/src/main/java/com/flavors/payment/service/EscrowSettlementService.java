@@ -18,7 +18,7 @@ public interface EscrowSettlementService {
      */
     void settleDispute(UUID messageId, SettleDisputeV1 command);
 
-    /** Executes the refunds that are due. Provider calls happen outside any database transaction. */
+    /** Executes due refunds using the local demo simulation. Providers that cannot refund stay pending. */
     int processPendingRefunds();
 
     /** @return true when the provider returned the money and it was recorded */

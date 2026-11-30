@@ -16,6 +16,12 @@ public interface EscrowRefundOperationRepository extends JpaRepository<EscrowRef
     List<EscrowRefundOperation> findByEscrowId(Long escrowId);
 
     boolean existsByEscrowIdAndReason(Long escrowId, String reason);
+    boolean existsByEscrowIdAndReasonNot(Long escrowId, String reason);
+    Optional<EscrowRefundOperation> findByEscrowIdAndReasonAndStatus(Long escrowId, String reason, String status);
+    boolean existsByEscrowIdAndReasonAndStatus(Long escrowId, String reason, String status);
+
+    @Query("select o.escrowId from EscrowRefundOperation o where o.id = :id")
+    Optional<Long> findEscrowId(@Param("id") long id);
 
     Optional<EscrowRefundOperation> findByChargeTransactionId(Long chargeTransactionId);
 

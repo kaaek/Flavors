@@ -2,7 +2,7 @@
 
 `services/payment` is the owner of everything that moves or records money. Since the cutover it executes, from its own
 process, what the monolith (`backend`) used to execute: the Pay, demo checkout, provider callback and return routes, the
-payout review route, the escrow reads on the public URLs, the payout job, the reconciliation job and the dispute refund job
+payout review route, the escrow reads on the public URLs, the payout job, the reconciliation job and the refund job
 (`EscrowRefundJob`), the payment queue consumers (`payment.commands`: `AuthorizeRelease`, `FreezeEscrow`,
 `ClosePaymentWindow`, `RefundEscrow`, `SettleDispute`; `payment.events-in`: `campaign.activated`) and the outbox relay for
 what payment writes. **Campaign decides, payment executes**: campaign keeps its lifecycle, Timers B and C, its commands and
@@ -18,7 +18,7 @@ cutover checklist and the result of the stack run.
 |---|---|---|
 | Public URLs: pay (`/api/brand/campaigns/{id}/payment`), escrow reads (`/api/{brand,creator,admin}/campaigns/{id}/escrow`), provider callback, return and demo checkout (`/api/public/payments/**`), payout review (`/api/admin/payouts/**`) | serves them (the gateway and the Ingress route here) | none: 404 |
 | Provider adapters (Whish, demo, mock, disabled) and the payout provider | yes | none (only the `PayoutProvider` object that the read side asks whether payouts are available, see the creator payment tracking below) |
-| Jobs: payout, dispute refund, reconciliation | yes | none |
+| Jobs: payout, refund, reconciliation | yes | none |
 | Queue consumers `payment.commands`, `payment.events-in` | yes (one consumer per queue) | none |
 | Outbox relay | yes, for what payment writes | yes, for campaign's own commands and events (the table is shared until P3; one Postgres advisory lock lets one relay publish at a time, oldest row first) |
 | Campaign lifecycle, Timer B (`PaymentDeadlineExpirationJob`), Timer C, its commands and the consumers of payment's events | no | yes |
@@ -84,13 +84,19 @@ runbook's order when you cut a live cluster over.
   `PaymentCutoverBackendIT` runs the monolith as it is deployed in the stacks (switch off).
 * `deploy/compose/e2e`: both processes on one broker (`race_contract_e2e.py`, `money_flow_e2e.py`).
 
-The refund of a dispute's remainder (EEC-54, `escrow_refund_operation`) and the refunds of a cancellation, a missed proof
-deadline and an admin removal (`RefundEscrow`) are executed by this service and, for now, with the demo provider only (Whish
-is collection-only, design decision Q2). Late demo payments use the existing automatic return.
+EEC-108 uses `escrow_refund_operation` for cancellation, missed proof deadlines, admin removal, dispute remainders
+and returns of paid charges that campaign refused. Payment writes one authorization per charge and `EscrowRefundJob`
+executes it. Confirmed held refunds update the ledger and publish the existing confirmation for campaign. A refused
+charge uses its own transaction and preserves the accepted escrow allocation and campaign money outcome.
+
+Only demo can execute a refund. Its receipt is derived from `escrow-refund:<chargeTransactionId>` and can be recovered
+after a restart from the persisted charge and operation. It simulates the outcome without transferring funds. Whish
+is collection-only, so its operations stay `AUTHORIZED` with `REFUND_PROVIDER_UNSUPPORTED` for operational review. See
+the [drain runbook](EEC-95-payment-cutover-runbook.md) before stopping or moving the payment owner.
 
 ## Follow-ups (not in the cutover)
 
 Per-service databases and a limited database role for payment, the replacement of campaign's `PaymentFacade` read by a call
-to payment's API, and the hold notification moving to the notification service (all P3); moving the cancellation and removal
-refunds onto `escrow_refund_operation`; the "alert after 10 tries" of the pre-dispatch check; a per-job advisory lock for
-Timers B and C; deleting the payment executors' sources from `backend`.
+to payment's API, and the hold notification moving to the notification service (all P3). Other follow-ups are the
+"alert after 10 tries" of the pre-dispatch check, a per-job advisory lock for Timers B and C, and deleting the payment
+executors' sources from `backend`.

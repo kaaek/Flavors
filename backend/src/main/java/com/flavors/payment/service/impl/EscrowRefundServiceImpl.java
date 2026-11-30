@@ -1,7 +1,6 @@
 package com.flavors.payment.service.impl;
 
 import com.flavors.contracts.commands.v1.RefundEscrowV1;
-import com.flavors.contracts.events.v1.PaymentEscrowRefundedV1;
 import com.flavors.payment.api.EscrowStatus;
 import com.flavors.payment.config.ConditionalOnPaymentExecution;
 import com.flavors.payment.entity.EscrowPayment;
@@ -9,8 +8,6 @@ import com.flavors.payment.entity.EscrowRefundOperation;
 import com.flavors.payment.entity.PaymentTransaction;
 import com.flavors.payment.enums.PaymentTransactionStatus;
 import com.flavors.payment.enums.PaymentTransactionType;
-import com.flavors.payment.provider.DemoPaymentProvider;
-import com.flavors.payment.provider.PaymentProvider;
 import com.flavors.payment.repository.EscrowDisputeSettlementRepository;
 import com.flavors.payment.repository.EscrowPaymentRepository;
 import com.flavors.payment.repository.EscrowRefundOperationRepository;
@@ -19,7 +16,7 @@ import com.flavors.payment.repository.PaymentTransactionRepository;
 import com.flavors.payment.service.EscrowRefundService;
 import com.flavors.payment.service.RefundRejectedException;
 import com.flavors.platform.messaging.RetryLaterException;
-import com.flavors.platform.outbox.OutboxWriter;
+import com.flavors.platform.web.CorrelationContext;
 import com.flavors.service.AuditLogger;
 import java.time.Clock;
 import java.time.Instant;
@@ -42,31 +39,25 @@ public class EscrowRefundServiceImpl implements EscrowRefundService {
     private final EscrowDisputeSettlementRepository settlements;
     private final EscrowRefundOperationRepository refunds;
     private final PaymentTransactionRepository transactions;
-    private final PaymentProvider provider;
     private final AuditLogger audit;
-    private final OutboxWriter outbox;
     private final Clock clock;
 
     @Autowired
     public EscrowRefundServiceImpl(EscrowPaymentRepository escrows, EscrowReleaseOperationRepository releases,
                                    EscrowDisputeSettlementRepository settlements, EscrowRefundOperationRepository refunds,
-                                   PaymentTransactionRepository transactions, PaymentProvider provider, AuditLogger audit,
-                                   OutboxWriter outbox) {
-        this(escrows, releases, settlements, refunds, transactions, provider, audit, outbox, Clock.systemUTC());
+                                   PaymentTransactionRepository transactions, AuditLogger audit) {
+        this(escrows, releases, settlements, refunds, transactions, audit, Clock.systemUTC());
     }
 
     EscrowRefundServiceImpl(EscrowPaymentRepository escrows, EscrowReleaseOperationRepository releases,
                            EscrowDisputeSettlementRepository settlements, EscrowRefundOperationRepository refunds,
-                           PaymentTransactionRepository transactions, PaymentProvider provider, AuditLogger audit,
-                           OutboxWriter outbox, Clock clock) {
+                           PaymentTransactionRepository transactions, AuditLogger audit, Clock clock) {
         this.escrows = escrows;
         this.releases = releases;
         this.settlements = settlements;
         this.refunds = refunds;
         this.transactions = transactions;
-        this.provider = provider;
         this.audit = audit;
-        this.outbox = outbox;
         this.clock = clock;
     }
 
@@ -109,11 +100,6 @@ public class EscrowRefundServiceImpl implements EscrowRefundService {
             throw new RefundRejectedException("AMOUNT_MISMATCH");
         }
 
-        // Demo refunds do not perform a network request under the escrow lock.
-        if (!(provider instanceof DemoPaymentProvider demo) || !DemoPaymentProvider.NAME.equals(escrow.getProvider())) {
-            throw new RefundRejectedException("REFUND_PROVIDER_UNSUPPORTED");
-        }
-
         PaymentTransaction charge = transactions.findByEscrowIdAndTypeAndStatusOrderByIdDesc(escrow.getId(),
                         PaymentTransactionType.CHARGE, PaymentTransactionStatus.SUCCEEDED).stream()
                 .filter(transaction -> "ACTIVATED".equals(transaction.getActivationOutcome()))
@@ -121,21 +107,22 @@ public class EscrowRefundServiceImpl implements EscrowRefundService {
                 .findFirst()
                 .orElseThrow(() -> new RefundRejectedException("NO_CONFIRMED_CHARGE"));
 
-        String refundReference = demo.refundConfirmedCharge(charge.getProviderRef(), amount, "USD");
-        PaymentTransaction refund = new PaymentTransaction(escrow.getId(), PaymentTransactionType.REFUND, amount,
-                refundReference, "escrow-refund:" + charge.getId());
-        refund.succeed();
-        transactions.saveAndFlush(refund);
+        var existing = refunds.findByChargeTransactionId(charge.getId()).orElse(null);
+        if (existing != null) {
+            if (!existing.getReason().equals(command.reason())) {
+                throw new RefundRejectedException("DIFFERENT_REFUND_EXISTS");
+            }
+            escrow.acceptCampaignVersion(command.campaignVersion());
+            return;
+        }
 
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
-        escrow.refundHeldEscrow(now);
+        var operation = refunds.save(EscrowRefundOperation.returnCharge(escrow.getId(), charge.getId(),
+                command.reason(), amount, now, CorrelationContext.current()));
         escrow.acceptCampaignVersion(command.campaignVersion());
 
-        audit.record("ESCROW_REFUNDED", "escrow_payment", escrow.getId(), Map.of(
+        audit.record("ESCROW_REFUND_AUTHORIZED", "escrow_payment", escrow.getId(), Map.of(
                 "campaignId", command.campaignId(), "reason", command.reason(), "amountCents", amount,
-                "chargeTransactionId", charge.getId(), "refundTransactionId", refund.getId()));
-        outbox.write(PaymentEscrowRefundedV1.TYPE, PaymentEscrowRefundedV1.VERSION, "escrow_payment",
-                String.valueOf(escrow.getId()), null,
-                new PaymentEscrowRefundedV1(command.campaignId(), escrow.getId(), amount, command.reason(), now));
+                "chargeTransactionId", charge.getId(), "operationId", operation.getId()));
     }
 }

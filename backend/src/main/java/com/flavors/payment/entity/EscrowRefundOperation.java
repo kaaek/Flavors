@@ -10,10 +10,7 @@ import java.util.Objects;
 import org.hibernate.annotations.CreationTimestamp;
 
 /**
- * Money going back to the brand (table {@code escrow_refund_operation}, V16; money-flow design section 1.3). One operation
- * returns one charge, so the charge id is unique. The first slice has two states: {@code AUTHORIZED} (decided, not yet
- * executed at the provider) and {@code CONFIRMED}. EEC-54 uses it for the part of a decided dispute that is not the
- * creator's ({@code DISPUTE_REMAINDER}); the cancellation and removal refunds are other stories' executors.
+ * Money going back to the brand (money-flow design section 1.3). Each charge has at most one refund operation.
  */
 @Entity
 public class EscrowRefundOperation {
@@ -21,6 +18,7 @@ public class EscrowRefundOperation {
     public static final String AUTHORIZED = "AUTHORIZED";
     public static final String CONFIRMED = "CONFIRMED";
     public static final String DISPUTE_REMAINDER = "DISPUTE_REMAINDER";
+    public static final String NOT_HELD_RETURN = "NOT_HELD_RETURN";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -46,6 +44,9 @@ public class EscrowRefundOperation {
 
     @Column(nullable = false, updatable = false, unique = true, length = 100)
     private String operationKey;
+
+    @Column(updatable = false, length = 100)
+    private String correlationId;
 
     @Column(nullable = false, length = 20)
     private String status = AUTHORIZED;
@@ -81,17 +82,28 @@ public class EscrowRefundOperation {
 
     /** The part of a decided dispute that goes back to the brand: {@code amountCents} of the activated charge. */
     public static EscrowRefundOperation disputeRemainder(long escrowId, long chargeTransactionId, long disputeId,
-                                                         long amountCents, Instant now) {
-        if (escrowId <= 0 || chargeTransactionId <= 0 || disputeId <= 0 || amountCents <= 0) {
+                                                         long amountCents, Instant now, String correlationId) {
+        return authorize(escrowId, chargeTransactionId, DISPUTE_REMAINDER, disputeId, amountCents, now, correlationId);
+    }
+
+    public static EscrowRefundOperation returnCharge(long escrowId, long chargeTransactionId, String reason,
+                                                      long amountCents, Instant now, String correlationId) {
+        return authorize(escrowId, chargeTransactionId, reason, null, amountCents, now, correlationId);
+    }
+
+    private static EscrowRefundOperation authorize(long escrowId, long chargeTransactionId, String reason,
+                                                    Long disputeId, long amountCents, Instant now, String correlationId) {
+        if (escrowId <= 0 || chargeTransactionId <= 0 || (disputeId != null && disputeId <= 0) || amountCents <= 0) {
             throw new IllegalArgumentException("Refund identifiers and amount must be positive.");
         }
         EscrowRefundOperation operation = new EscrowRefundOperation();
         operation.escrowId = escrowId;
         operation.chargeTransactionId = chargeTransactionId;
-        operation.reason = DISPUTE_REMAINDER;
+        operation.reason = Objects.requireNonNull(reason);
         operation.disputeId = disputeId;
         operation.amountCents = amountCents;
         operation.operationKey = "escrow-refund:" + chargeTransactionId;
+        operation.correlationId = correlationId;
         operation.authorizedAt = Objects.requireNonNull(now, "now");
         operation.updatedAt = now;
         return operation;
@@ -158,6 +170,10 @@ public class EscrowRefundOperation {
 
     public String getOperationKey() {
         return operationKey;
+    }
+
+    public String getCorrelationId() {
+        return correlationId;
     }
 
     public String getStatus() {

@@ -20,6 +20,7 @@ import com.flavors.payment.enums.ReleaseAuthorizationSource;
 import com.flavors.payment.repository.EscrowReleaseOperationRepository;
 import com.flavors.platform.messaging.testing.InProcessBus;
 import com.flavors.platform.outbox.OutboxWriter;
+import com.flavors.support.LockChoreography;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -28,6 +29,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -276,85 +279,65 @@ class ReleaseSagaIT {
         assertThat(countOperations(f)).isEqualTo(1);
         assertHeld(f);
     }
-    @Test
-    void concurrentRemovalAndApprovalCannotBothSucceed()
-        throws Exception {
-
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void concurrentRemovalAndApprovalReserveExactlyOneOperation(boolean removalFirst) throws Exception {
         Fixture f = fixture();
+        long admin = user("ADMIN");
+        jdbc.update("""
+                INSERT INTO payment_transaction
+                    (escrow_id, type, status, amount_cents, provider_ref, activation_outcome)
+                VALUES (?, 'CHARGE', 'SUCCEEDED', 20000, ?, 'ACTIVATED')
+                """, f.escrow(), "release-race-" + UUID.randomUUID());
+        java.util.concurrent.Callable<Boolean> removal = () -> {
+            try {
+                adminCampaigns.remove(f.campaign(), admin, "Rules violation");
+                return true;
+            } catch (ResponseStatusException e) {
+                assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+                return false;
+            }
+        };
+        java.util.concurrent.Callable<Boolean> approval = () -> {
+            try {
+                approve(f);
+                return true;
+            } catch (DeliveryProofConflictException e) {
+                return false;
+            }
+        };
 
-        long adminId = user("ADMIN");
+        try (LockChoreography race = new LockChoreography(jdbc, tx, "campaign", f.campaign())) {
+            var first = race.queue(removalFirst ? removal : approval);
+            var second = race.queue(removalFirst ? approval : removal);
+            race.open();
+            assertThat(first.get(20, TimeUnit.SECONDS)).isTrue();
+            assertThat(second.get(20, TimeUnit.SECONDS)).isFalse();
+        }
+        bus.drain();
 
-        CountDownLatch start = new CountDownLatch(1);
-
-        var removal = CompletableFuture.supplyAsync(
-                () -> after(start, () -> {
-                        try {
-                        adminCampaigns.remove(
-                                f.campaign(),
-                                adminId,
-                                "Rules violation");
-
-                        return true;
-
-                        } catch (ResponseStatusException e) {
-                        assertThat(e.getStatusCode())
-                                .isEqualTo(HttpStatus.CONFLICT);
-
-                        return false;
-                        }
-                }));
-
-        var approval = CompletableFuture.supplyAsync(
-                () -> after(start, () -> {
-                        try {
-                        approve(f);
-                        return true;
-                        } catch (DeliveryProofConflictException e) {
-                        return false;
-                        }
-                }));
-
-        start.countDown();
-
-        boolean removed = removal.get(20, TimeUnit.SECONDS);
-        boolean approved = approval.get(20, TimeUnit.SECONDS);
-
-        assertThat(removed).isNotEqualTo(approved);
-
-        int refunds = jdbc.queryForObject(
-                """
+        int refundCommands = jdbc.queryForObject("""
                 SELECT count(*) FROM outbox
-                WHERE type = ?
-                AND payload->>'campaignId' = ?
-                """,
-                Integer.class,
-                RefundEscrowV1.TYPE,
-                Long.toString(f.campaign()));
-
-        if (removed) {
-                assertThat(refunds).isEqualTo(1);
-                assertThat(commands(f)).isZero();
-
-                assertThat(jdbc.queryForObject(
-                        "SELECT status FROM campaign WHERE id = ?",
-                        String.class,
-                        f.campaign()))
-                        .isEqualTo("REMOVED");
-
+                WHERE type = ? AND payload->>'campaignId' = ?
+                """, Integer.class, RefundEscrowV1.TYPE, Long.toString(f.campaign()));
+        var refundOperations = jdbc.queryForList(
+                "SELECT reason FROM escrow_refund_operation WHERE escrow_id = ?", String.class, f.escrow());
+        if (removalFirst) {
+            assertThat(refundCommands).isEqualTo(1);
+            assertThat(refundOperations).containsExactly("REMOVED_BY_ADMIN");
+            assertThat(commands(f)).isZero();
+            assertThat(countOperations(f)).isZero();
+            assertThat(jdbc.queryForObject("SELECT status FROM campaign WHERE id = ?", String.class, f.campaign()))
+                    .isEqualTo("REMOVED");
         } else {
-                assertThat(refunds).isZero();
-                assertThat(commands(f)).isEqualTo(1);
-
-                assertThat(jdbc.queryForObject(
-                        """
-                        SELECT release_authorized_at IS NOT NULL
-                        FROM campaign WHERE id = ?
-                        """,
-                        Boolean.class,
-                        f.campaign()))
-                        .isTrue();
+            assertThat(refundCommands).isZero();
+            assertThat(refundOperations).isEmpty();
+            assertThat(commands(f)).isEqualTo(1);
+            assertThat(countOperations(f)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT release_authorized_at IS NOT NULL FROM campaign WHERE id = ?",
+                    Boolean.class, f.campaign())).isTrue();
         }
-        }
+    }
 
     private ProofReviewResponse approve(Fixture f) {
         return reviews.review(f.brand(), f.campaign(), f.submission(), new ProofReviewRequest(ProofReviewDecision.APPROVED, null));

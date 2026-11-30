@@ -15,6 +15,7 @@ import com.flavors.payment.dto.EscrowResponse.MoneyOutcome;
 import com.flavors.payment.service.CreatorPaymentReadService;
 import com.flavors.platform.messaging.testing.InProcessBus;
 import com.flavors.platform.outbox.OutboxWriter;
+import com.flavors.platform.web.CorrelationContext;
 import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,7 +31,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 @Import(TestcontainersConfiguration.class)
-@SpringBootTest(properties = "flavors.whish.mode=demo")
+@SpringBootTest(properties = {"flavors.whish.mode=demo", "flavors.payout.processing-cron=-"})
 @AutoConfigureMockMvc
 class AdminRemovalRefundSagaIT {
 
@@ -42,6 +43,9 @@ class AdminRemovalRefundSagaIT {
 
     @Autowired
     JdbcTemplate jdbc;
+
+    @Autowired
+    com.flavors.payment.service.EscrowSettlementService refundExecutor;
 
     @Autowired
     InProcessBus bus;
@@ -119,10 +123,12 @@ class AdminRemovalRefundSagaIT {
         assertThat(eventCount(campaign, CampaignStatusChangedV1.TYPE)).isZero();
 
         // Admin removal commits a lifecycle event and the refund command.
-        adminCampaigns.remove(
-                campaign,
-                admin,
-                "Rules violation");
+        CorrelationContext.set("eec108-removal");
+        try {
+            adminCampaigns.remove(campaign, admin, "Rules violation");
+        } finally {
+            CorrelationContext.clear();
+        }
 
         assertThat(campaignStatus(campaign))
                 .isEqualTo("REMOVED");
@@ -171,8 +177,21 @@ class AdminRemovalRefundSagaIT {
         assertThat(eventCount(campaign, CampaignStatusChangedV1.TYPE)).isEqualTo(1);
         assertThat(eventCount(campaign, RefundEscrowV1.TYPE)).isEqualTo(1);
 
-        // Deliver the command to payment and its
-        // confirmation event back to campaign.
+        bus.drain();
+        long operation = jdbc.queryForObject("SELECT id FROM escrow_refund_operation WHERE charge_transaction_id = ?",
+                Long.class, charge);
+        assertThat(jdbc.queryForMap("SELECT status, reason, amount_cents, correlation_id FROM escrow_refund_operation WHERE id = ?",
+                operation)).containsEntry("status", "AUTHORIZED").containsEntry("reason", "REMOVED_BY_ADMIN")
+                .containsEntry("amount_cents", 20_000L).containsEntry("correlation_id", "eec108-removal");
+        assertThat(creatorPayments.get(creator, campaign).escrow().refundStatus()).isEqualTo("AUTHORIZED");
+        assertThat(escrowStatus(escrow)).isEqualTo("HELD");
+        assertThat(refundCount(escrow)).isZero();
+        assertThat(eventCount(campaign, PaymentEscrowRefundedV1.TYPE)).isZero();
+        assertThat(refundExecutor.processRefund(operation)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT status FROM escrow_refund_operation WHERE id = ?", String.class,
+                operation)).isEqualTo("CONFIRMED");
+        assertThat(jdbc.queryForObject("SELECT money_outcome FROM campaign WHERE id = ?", String.class, campaign))
+                .isNull();
         bus.drain();
 
         assertThat(escrowStatus(escrow))
@@ -217,6 +236,8 @@ class AdminRemovalRefundSagaIT {
         assertThat(eventCount(
                 campaign, PaymentEscrowRefundedV1.TYPE))
                 .isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT correlation_id FROM outbox WHERE type = ? AND aggregate_id = ?",
+                String.class, PaymentEscrowRefundedV1.TYPE, Long.toString(escrow))).isEqualTo("eec108-removal");
 
         assertThat(jdbc.queryForObject("""
                 SELECT count(*)
