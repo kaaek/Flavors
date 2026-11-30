@@ -162,8 +162,50 @@ class RedemptionIT {
         assertThat(jdbc.queryForObject("SELECT branch_id FROM scan_failure WHERE brand_id = ? ORDER BY id DESC LIMIT 1",
                 Long.class, f.brand())).isNull();
         var other = new Fixture(otherBrand, otherBranch, f.creator(), f.campaign(), f.offer());
-        reject(other, otherBranch, token, 10000L, Reason.WRONG_BRANCH, 0);
+        reject(other, otherBranch, token, 10000L, Reason.INVALID_TOKEN, 0);
         assertThat(redemptions.scan(f.brand(), f.branch(), token, 10000L).discountCents()).isEqualTo(2500);
+    }
+
+    @Test
+    void anotherBrandsValidTokenIsRejectedExactlyLikeAnUnknownToken() throws Exception {
+        var owner = offer();
+        String token = claim(owner, "+12025550123");
+        long otherBrand = brand();
+        long otherBranch = branch(otherBrand);
+        String unknown = "z".repeat(43);
+
+        String unknownBody = scanBody(otherBrand, otherBranch, unknown);
+        String foreignBody = scanBody(otherBrand, otherBranch, token);
+        assertThat(foreignBody).isEqualTo(unknownBody);
+
+        var failures = jdbc.queryForList("""
+                SELECT branch_id, bill_cents, qr_token, reason FROM scan_failure WHERE brand_id = ? ORDER BY id
+                """, otherBrand);
+        assertThat(failures).hasSize(2);
+        var unknownRow = failures.get(0);
+        var foreignRow = failures.get(1);
+        assertThat(foreignRow).containsEntry("reason", "INVALID_TOKEN")
+                .containsEntry("branch_id", unknownRow.get("branch_id"))
+                .containsEntry("bill_cents", unknownRow.get("bill_cents"))
+                .doesNotContainEntry("qr_token", token);
+        assertThat(foreignRow.get("qr_token")).isNotEqualTo(unknownRow.get("qr_token")); // fingerprints differ per token
+        assertThat(String.valueOf(foreignRow.get("qr_token"))).hasSameSizeAs(String.valueOf(unknownRow.get("qr_token")));
+        assertThat(count(owner)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM redemption WHERE brand_id = ?", Long.class, otherBrand))
+                .isZero();
+        assertThat(jdbc.queryForObject("SELECT status FROM offer_claim WHERE qr_token = ?", String.class, token))
+                .isEqualTo("UNUSED");
+    }
+
+    private String scanBody(long brand, long branch, String token) throws Exception {
+        return mvc.perform(post(URL).with(csrf()).with(user(brandUser(brand)))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"qrToken":"%s","branchId":%d,"billCents":10000}
+                                """.formatted(token, branch)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.reason").value("INVALID_TOKEN"))
+                .andReturn().getResponse().getContentAsString();
     }
 
     @Test

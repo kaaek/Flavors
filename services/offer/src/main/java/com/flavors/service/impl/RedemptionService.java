@@ -92,7 +92,8 @@ public class RedemptionService {
                 .orElseThrow(() -> new ScanRejectedException(Reason.INVALID_TOKEN));
         var campaign = campaigns.findByIdForUpdate(campaignId)
                 .orElseThrow(() -> new ScanRejectedException(Reason.OFFER_NOT_LIVE));
-        require(campaign.getBrandId() == brandId, Reason.WRONG_BRANCH);
+        // Another brand's token must look exactly like an unknown one, so a brand cannot probe for valid tokens.
+        require(campaign.getBrandId() == brandId, Reason.INVALID_TOKEN);
 
         var claim = claims.findByQrToken(token)
                 .orElseThrow(() -> new ScanRejectedException(Reason.INVALID_TOKEN));
