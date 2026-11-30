@@ -96,8 +96,8 @@ operations for the page in one query against payment entities. The campaign boun
 dispute decisions as campaign facts, and reads the brand display name from the shared `brand` table. The admin and
 creator campaign queries share the same joins for disputes and the latest cancellation. Payment supplies operation
 status, authorized and confirmed cents, and the final money outcome. The monolith wraps the reads in a repeatable-read
-snapshot. The staged payment service
-continues to serve private escrow detail reads. Public list cutover needs an equivalent campaign metadata boundary
+snapshot. The payment service
+serves private escrow detail reads. Public list cutover needs an equivalent campaign metadata boundary
 or populated `campaign_ref`.
 
 ## 2. The published interfaces
