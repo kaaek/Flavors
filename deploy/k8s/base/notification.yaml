@@ -8,10 +8,8 @@ metadata:
     app.kubernetes.io/name: notification
     app.kubernetes.io/part-of: flavors
     flavors.io/tier: service
-  annotations:
-    flavors.io/placeholder: "true"   # image not built yet (Phase 1); replicas stay 0 until it is
 spec:
-  replicas: 0
+  replicas: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: notification
@@ -24,7 +22,7 @@ spec:
     spec:
       containers:
         - name: notification
-          image: flavors/notification:placeholder-not-built
+          image: flavors/notification:dev
           ports:
             - name: http
               containerPort: 8080
@@ -32,13 +30,18 @@ spec:
             - configMapRef:
                 name: flavors-config
           env:
-            - name: SPRING_DATASOURCE_URL
-              value: jdbc:postgresql://notification-db:5432/notification
-            - name: SPRING_DATASOURCE_USERNAME
-              value: notification
-            - name: SPRING_DATASOURCE_PASSWORD
+            # Backend applies the migrations for the shared database.
+            - name: PGHOST
+              value: monolith-db
+            - name: PGPORT
+              value: "5432"
+            - name: PGDATABASE
+              value: monolith
+            - name: PGUSER
+              value: monolith
+            - name: PGPASSWORD
               valueFrom:
-                secretKeyRef: { name: flavors-secrets, key: notification-db-password }
+                secretKeyRef: { name: flavors-secrets, key: monolith-db-password }
             - name: SPRING_RABBITMQ_USERNAME
               valueFrom:
                 secretKeyRef: { name: flavors-secrets, key: rabbitmq-username }
@@ -71,7 +74,8 @@ metadata:
     app.kubernetes.io/part-of: flavors
     flavors.io/tier: service
 spec:
-  # STRANGLER: points at the monolith until notification ships. At cutover change this selector to `notification` and set replicas on the Deployment.
+  # STRANGLER: /api/notifications still goes to the monolith. EEC-59 adds the read endpoints to the notification
+  # service and changes this selector to `notification` (EEC-103 is the write side only: it has no endpoints).
   selector:
     app.kubernetes.io/name: backend
   ports:

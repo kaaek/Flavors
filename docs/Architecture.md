@@ -1060,7 +1060,7 @@ This extraction adds neither a migration nor a foreign key.
 | Temporary cross-domain access | Purpose |
 |---|---|
 | Offer service reads `campaign.id`, `brand_id`, `creator_id`, `status` | Scope brand requests, link offers to creators and preserve pre-activation offer editing. The brand save locks the campaign row to serialize with activation and concurrent saves. |
-| Offer service reads `branch.id`, `brand_id`, `name`, `location` | Validate selected branches and show public locations in the storefront. |
+| Offer service reads `branch.id`, `brand_id`, `name`, `location` | Validate selected branches and show public locations in the storefront. Name the branches in the brand's redemption details (EEC-51). |
 | Offer service reads `brand.user_id`, `business_name` | Display the restaurant name in the storefront. |
 | Offer service reads `creator_profile.user_id`, `verification_status`, `storefront_slug` and `app_user.id`, `status` (EEC-42) | Issue and show diner claims only while the creator's storefront is public: approved, active and with a slug. |
 | Offer service appends to the shared `audit_log` | Keep the existing offer audit events in the offer transaction. Audit identifies the caller from the JWT. |
@@ -1636,3 +1636,85 @@ The shared internal key guards both service reads. Campaign uses `FLAVORS_OFFER_
 `FLAVORS_CREATOR_URL` (defaulting to the Compose and Kubernetes service names).
 The creator response exposes the status and aggregate figures. Rejected, declined and cancelled campaigns
 expose engagement only. With zero redemptions, attributed revenue is zero, ROI is `null`, and the page shows a dash.
+
+## 27. Notification service (EEC-103)
+
+`services/notification` owns the write side of the shared `notification` table (same database, Flyway off:
+backend still applies the shared schema): the table, the entity, the repository with its "newest first" query,
+the write port and an event consumer. It has no endpoints: reading notifications, marking them as read, the
+unread count, the `/api/notifications/**` route (still the monolith in the gateway and Kubernetes) and the
+screen are EEC-59.
+
+The service consumes the committed `CampaignStatusChangedV1` transition to `PROOF_SUBMITTED` and writes a
+notification for the brand. RabbitMQ redeliveries are deduplicated in the shared `inbox` table. Its queue,
+`notification.events-in`, is defined once in `MessagingTopology` and declared by campaign as well as by notification
+(like offer's), so an event published before notification first starts, or while it is down, waits in the queue
+instead of being dropped (`MoneyFlowRabbitIT.aProofSubmittedWhileNotificationIsOfflineWaitsInTheNotificationQueue`).
+
+Campaign and payment keep writing their existing notifications in their own transactions, through
+`NotificationWritePort` (the same repository implements it, so nothing they write changes). Moving each
+writer to an event is later work: "payment held" first (EEC-107), then the rest of the campaign
+notifications (EEC-59).
+
+## 28. Brand campaign performance and ROI (UC-F13.1, EEC-51)
+
+The brand portal reads `GET /api/brand/campaigns/analytics` and `GET /api/brand/campaigns/{id}/analytics` from
+campaign (`BrandCampaignAnalyticsController`, `BrandCampaignAnalyticsService`). Both are under `/api/brand/**`
+(BRAND only). They filter by the logged-in brand in the query, so another brand's campaign answers 404, and drafts
+are neither listed nor readable. Campaign reads the figures on each request and caches nothing, so a redemption shows
+at the page's next refresh (FR-F13.5).
+
+- **List:** every campaign of the brand except drafts, most recently changed first, as
+  `{id, name, status, creatorName, past, updatedAt}`. `past` is true once the payment was released (`COMPLETED`)
+  or refunded, the dispute was decided, or the campaign is `CANCELLED`, `EXPIRED`, `REJECTED`, `DECLINED` or
+  `REMOVED`. A campaign with an open dispute is never past. The query reuses the `PAYMENT_CONTEXT` joins of EEC-53
+  and EEC-58 (dispute and latest cancellation) and joins `CreatorProfile` for the name.
+- **Results:** `InternalOffersV1.REDEMPTION_TOTALS_PATH` (the EEC-52 read) gives the count, the bills before
+  discount (attributed revenue, FR-F13.1) and the discounts. All the cost arithmetic is in the shared
+  `libs/platform` `Roi`, the same as the creator's view (EEC-52), so both sides always show the same numbers:
+  cost = `Roi.cost` = (agreed price - refunded) + discounts (FR-F13.2, adjusted as decided on 2026-11-30); the refund
+  comes from `Roi.refundedCents` (money outcome `REFUNDED` = the whole price, `SPLIT` = the price minus the dispute's
+  creator share, otherwise 0). A frozen campaign has no money outcome yet, so it keeps its normal cost until the
+  dispute is settled. A price not agreed yet counts as 0. ROI is `Roi.campaignPercent`; cost per redemption is
+  `Roi.costPerRedemptionCents` (rounded half up to the cent). With no redemption, the count and revenue are 0 and cost
+  per redemption and ROI are `null` (EX-F13.1.1). A fully refunded campaign has `refunded: true` and no ROI, and the
+  page says so.
+- **Per branch:** each branch with at least one redemption gets its redemptions, revenue, discounts, cost, cost per
+  redemption and ROI (`Roi.percent`). The creator's price is paid once for the whole campaign, so the price paid
+  (agreed - refunded) is **split across the branches in proportion to their redemptions**: branch cost = branch
+  discounts + price paid x branch redemptions / all redemptions, rounded half up (`Roi.branchCostCents`). The shares
+  can add up to a few cents more or less than the price. A branch has no ROI without a redemption or when the
+  campaign was fully refunded. Branches without a redemption are not listed.
+- **Engagement:** campaign-level only (posts are not tied to a branch). `InternalCreatorsV1.ENGAGEMENT_PATH` gives the
+  sums (FR-F13.6); the new `ENGAGEMENT_FRESHNESS_PATH` gives `lastUpdatedAt` (the latest pull of the campaign's
+  posts, `null` while none is linked) and `accountConnected` (every account behind the posts is still connected; with
+  no linked post, the creator has a connected account). A disconnected creator keeps the last figures with their time
+  (EX-F13.1.3).
+- **Redemption details:** the new `InternalOffersV1.REDEMPTION_DETAILS_PATH` returns `RedemptionDetails`: the QR codes
+  issued for the campaign's offer (claims, used or not), one `BranchTotal` per branch with redemptions, and the latest
+  50 redemptions (`RedemptionRow`), newest first. Offer names the branches through `OfferBrandReader` (the temporary
+  `branch` read in the EEC-102 table) and reads the totals, the list and the claim count in one repeatable-read
+  transaction. The two offer reads (totals, details) are separate requests, so a redemption that lands between them can
+  show in the totals one refresh before it shows in the branch rows.
+- **Phone privacy (FR-F13.8, NF-14):** `ClaimPhonePrivacy.masked` decrypts the claim's phone inside offer and returns
+  only the country code and the last two digits (`+961 *****56`). A number that cannot be read (no key, wrong key)
+  comes back fully hidden (`********`). The full number never leaves the offer service; campaign passes the masked
+  string through as `phone`.
+- **Rejected attempts (EX-F13.1.2):** only accepted redemptions are in `redemption`; refused scans go to
+  `scan_failure`, which no figure reads.
+- **Errors:** if the offer or creator service cannot be reached, the detail answers 503, like EEC-52, never zeros.
+
+The shared internal key guards the two new reads, as it does the EEC-52 ones. Campaign keeps the EEC-52 contracts
+(`RedemptionTotals`, `Engagement`) unchanged.
+
+- **Tests:** `BrandCampaignAnalyticsIT` (fakes offer and creator over HTTP like `CreatorCampaignAnalyticsIT`:
+  TC-F13.1.1 exactly, the next refresh, the uneven branch split, a full refund, a dispute split, a frozen campaign,
+  zero redemptions, a price not agreed yet, a
+  disconnected creator, the list with drafts and other brands left out and the past rules including an open versus a
+  decided dispute, cancelled and expired campaigns, 404, 401/403, 503, masked phones passed through unchanged);
+  `BrandCampaignAnalyticsServiceTest` (TC-F13.1.1 and the past rules); `RoiTest` (cost per redemption and the branch
+  cost, including after a refund); offer `OfferClaimServiceIT` (branch totals,
+  newest first, the limit of 50, masked phones only, a refused scan not counted) and `InternalOfferControllerTest`
+  (key guard, JSON); `OfferClaimServiceTest` (the mask, an unreadable number); creator `InternalCreatorAnalyticsIT`
+  (freshness with and without a disconnected account); and the frozen contract samples for `RedemptionDetails`,
+  `BranchTotal`, `RedemptionRow` and `EngagementFreshness`.

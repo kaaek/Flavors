@@ -97,3 +97,8 @@
   margin: 0;
   min-width: 0;
 }
+
+/* Campaign performance (EEC-51): a masked phone number stays on one line; its table scrolls sideways on a phone. */
+.fl-table td.mask {
+  white-space: nowrap;
+}

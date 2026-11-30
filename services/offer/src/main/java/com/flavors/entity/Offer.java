@@ -17,6 +17,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 /**
  * The follower offer of a campaign (table {@code offer}, V4), with the branches it is limited to ({@code offer_branch}).
@@ -49,9 +51,11 @@ public class Offer {
     @Column(nullable = false)
     private short validDays = EVERY_DAY;
 
-    /** Both empty: all day. Restaurant local time; hours past midnight are not supported in the MVP (V4). */
+    /** Both empty means all day. Keep wall-clock times independent of the JDBC and JVM time zones. */
+    @JdbcTypeCode(SqlTypes.LOCAL_TIME)
     private LocalTime validFrom;
 
+    @JdbcTypeCode(SqlTypes.LOCAL_TIME)
     private LocalTime validTo;
 
     /** True: any of the brand's branches. False: only {@link #branchIds}. */

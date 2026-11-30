@@ -16,6 +16,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 
 @SpringBootTest(classes = CreatorApplication.class, properties = "flavors.internal.key=test-internal-key")
 @AutoConfigureMockMvc
@@ -54,6 +55,52 @@ class InternalCreatorAnalyticsIT {
                         JsonCompareMode.STRICT));
     }
 
+    @Test
+    void freshnessGivesTheLastPullAndWhetherTheAccountsBehindThePostsStillPull() throws Exception {
+        long creator = createCreator();
+        long account = socialAccount(creator);
+        long secondAccount = socialAccount(creator);
+        long campaign = campaign(creator);
+        long anotherCampaign = campaign(creator);
+        metrics(account, campaign, 100, "2030-01-02T09:00:00Z");
+        metrics(secondAccount, campaign, 200, "2030-01-01T09:00:00Z");
+        metrics(account, anotherCampaign, 600, "2030-01-03T09:00:00Z");
+
+        mvc.perform(get(InternalCreatorsV1.ENGAGEMENT_FRESHNESS_PATH, creator, campaign)
+                        .header(InternalCreatorsV1.KEY_HEADER, "wrong-key"))
+                .andExpect(status().isUnauthorized());
+        freshness(creator, campaign).andExpect(content().json("""
+                {"lastUpdatedAt":"2030-01-02T09:00:00Z","accountConnected":true}
+                """, JsonCompareMode.STRICT));
+
+        // EX-F13.1.3: an account behind the posts is disconnected; the last figures keep their time.
+        jdbc.update("UPDATE social_account SET status = 'NEEDS_RECONNECTION' WHERE id = ?", secondAccount);
+        freshness(creator, campaign).andExpect(content().json("""
+                {"lastUpdatedAt":"2030-01-02T09:00:00Z","accountConnected":false}
+                """, JsonCompareMode.STRICT));
+        mvc.perform(get(InternalCreatorsV1.ENGAGEMENT_PATH, creator, campaign)
+                        .header(InternalCreatorsV1.KEY_HEADER, "test-internal-key"))
+                .andExpect(status().isOk())
+                .andExpect(content().json("{\"views\":300,\"likes\":30,\"comments\":4,\"shares\":2}",
+                        JsonCompareMode.STRICT));
+
+        // No post linked yet: connected while she has at least one connected account.
+        long noPostYet = campaign(creator);
+        freshness(creator, noPostYet).andExpect(content().json("""
+                {"lastUpdatedAt":null,"accountConnected":true}
+                """, JsonCompareMode.STRICT));
+        jdbc.update("UPDATE social_account SET status = 'NEEDS_RECONNECTION' WHERE creator_id = ?", creator);
+        freshness(creator, noPostYet).andExpect(content().json("""
+                {"lastUpdatedAt":null,"accountConnected":false}
+                """, JsonCompareMode.STRICT));
+    }
+
+    private ResultActions freshness(long creator, long campaign) throws Exception {
+        return mvc.perform(get(InternalCreatorsV1.ENGAGEMENT_FRESHNESS_PATH, creator, campaign)
+                        .header(InternalCreatorsV1.KEY_HEADER, "test-internal-key"))
+                .andExpect(status().isOk());
+    }
+
     private long createCreator() {
         long id = CreatorFixtures.newUser(jdbc, "CREATOR");
         jdbc.update("""
@@ -79,6 +126,14 @@ class InternalCreatorAnalyticsIT {
         return jdbc.queryForObject("""
                 INSERT INTO campaign (brand_id, creator_id, name) VALUES (?, ?, 'Campaign') RETURNING id
                 """, Long.class, brand, creator);
+    }
+
+    private void metrics(long account, Long campaign, long views, String pulledAt) {
+        jdbc.update("""
+                INSERT INTO social_post_metric (social_account_id, campaign_id, external_post_id, views, likes,
+                    comments, shares, pulled_at)
+                VALUES (?, ?, gen_random_uuid()::text, ?, ?, 2, 1, CAST(? AS timestamptz))
+                """, account, campaign, views, views / 10, pulledAt);
     }
 
     private void metrics(long account, Long campaign, long views) {

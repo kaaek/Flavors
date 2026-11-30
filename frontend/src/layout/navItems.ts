@@ -30,6 +30,8 @@ export const navItems: Record<Role, NavItem[]> = {
     { label: 'Home', to: homeByRole.BRAND, end: true },
     { label: 'Find creators', to: '/brand/creators' },
     { label: 'Campaigns', to: '/brand/campaigns' },
+    { label: 'Scan QR', to: '/brand/redemptions/scan' },
+    { label: 'Performance', to: '/brand/analytics' },
     { label: 'Account', to: '/brand/account' },
   ],
   ADMIN: [

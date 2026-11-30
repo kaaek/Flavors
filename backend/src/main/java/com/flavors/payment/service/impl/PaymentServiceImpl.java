@@ -29,7 +29,7 @@ import com.flavors.exception.PaymentAlreadyPaidException;
 import com.flavors.exception.PaymentNotFoundException;
 import com.flavors.exception.ValidationFailedException;
 import com.flavors.payment.repository.EscrowPaymentRepository;
-import com.flavors.repository.NotificationRepository;
+import com.flavors.notification.api.NotificationWritePort;
 import com.flavors.payment.repository.PaymentTransactionRepository;
 import com.flavors.service.AuditLogger;
 import com.flavors.service.IdempotencyService;
@@ -84,7 +84,7 @@ public class PaymentServiceImpl implements PaymentService {
     private final CampaignFacade campaigns;
     private final EscrowPaymentRepository escrows;
     private final PaymentTransactionRepository transactions;
-    private final NotificationRepository notifications;
+    private final NotificationWritePort notifications;
     private final AuditLogger auditLogger;
     private final IdempotencyService idempotency;
     private final PaymentProvider provider;
@@ -97,7 +97,7 @@ public class PaymentServiceImpl implements PaymentService {
 
     @Autowired
     public PaymentServiceImpl(CampaignFacade campaigns, EscrowPaymentRepository escrows,
-                              PaymentTransactionRepository transactions, NotificationRepository notifications,
+                              PaymentTransactionRepository transactions, NotificationWritePort notifications,
                               AuditLogger auditLogger, IdempotencyService idempotency, PaymentProvider provider,
                               TransactionOperations tx, @Value("${flavors.app.base-url}") String appBaseUrl,
                               EscrowMapper escrowMapper, PayoutProvider payouts,
@@ -107,7 +107,7 @@ public class PaymentServiceImpl implements PaymentService {
     }
 
     PaymentServiceImpl(CampaignFacade campaigns, EscrowPaymentRepository escrows,
-                       PaymentTransactionRepository transactions, NotificationRepository notifications,
+                       PaymentTransactionRepository transactions, NotificationWritePort notifications,
                        AuditLogger auditLogger, IdempotencyService idempotency, PaymentProvider provider,
                        TransactionOperations tx, String appBaseUrl, Clock clock,
                        EscrowMapper escrowMapper, PayoutProvider payouts,

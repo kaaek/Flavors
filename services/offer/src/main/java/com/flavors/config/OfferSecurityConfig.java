@@ -21,9 +21,10 @@ public class OfferSecurityConfig {
             throws Exception {
         PlatformSecurityConfiguration.configure(http, properties, errors, jwtDecoder,
                 new PlatformSecurityConfiguration.Options(PlatformJwt.converter(),
-                        // This read checks the internal key in the controller instead of using a user token.
+                        // These reads check the internal key in the controller instead of using a user token.
                         auth -> auth.requestMatchers(HttpMethod.GET, InternalOffersV1.STOREFRONT_PATH,
-                                InternalOffersV1.REDEMPTION_TOTALS_PATH).permitAll(),
+                                InternalOffersV1.REDEMPTION_TOTALS_PATH,
+                                InternalOffersV1.REDEMPTION_DETAILS_PATH).permitAll(),
                         false));
         return http.build();
     }

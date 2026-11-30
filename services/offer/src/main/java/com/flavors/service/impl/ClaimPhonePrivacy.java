@@ -22,6 +22,12 @@ import org.springframework.stereotype.Component;
 class ClaimPhonePrivacy {
     private static final PhoneNumberUtil PHONE = PhoneNumberUtil.getInstance();
     private static final SecureRandom RANDOM = new SecureRandom();
+    /** The stored value is the 12-byte GCM nonce followed by the ciphertext and its tag (V4). */
+    private static final int NONCE_LENGTH = 12;
+    /** How many of the last digits the brand sees. */
+    private static final int VISIBLE_DIGITS = 2;
+    /** What the brand sees when the number cannot be read: nothing of it. */
+    static final String HIDDEN_PHONE = "********";
     private final SecretKeySpec encryption;
     private final SecretKeySpec lookup;
 
@@ -67,7 +73,7 @@ class ClaimPhonePrivacy {
 
     byte[] encrypt(String phone) {
         try {
-            byte[] nonce = new byte[12];
+            byte[] nonce = new byte[NONCE_LENGTH];
             RANDOM.nextBytes(nonce);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, encryption, new GCMParameterSpec(128, nonce));
@@ -75,6 +81,44 @@ class ClaimPhonePrivacy {
             return ByteBuffer.allocate(nonce.length + ciphertext.length).put(nonce).put(ciphertext).array();
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("Could not protect the phone number.", e);
+        }
+    }
+
+    /**
+     * The diner's number as the brand may see it (NF-14): the country code and the last two digits, every other digit
+     * hidden, e.g. {@code +961 *****56}. The full number is decrypted only inside this method and never leaves it.
+     * A number that cannot be read (no key configured, or a damaged value) is hidden completely.
+     */
+    String masked(byte[] phoneEnc) {
+        String phone = decrypt(phoneEnc);
+        if (phone == null) {
+            return HIDDEN_PHONE;
+        }
+        try {
+            // Stored numbers are E.164 (see normalize), so no default region is needed.
+            var number = PHONE.parse(phone, null);
+            String digits = PHONE.getNationalSignificantNumber(number);
+            if (digits.length() <= VISIBLE_DIGITS) {
+                return HIDDEN_PHONE;
+            }
+            return "+" + number.getCountryCode() + " " + "*".repeat(digits.length() - VISIBLE_DIGITS)
+                    + digits.substring(digits.length() - VISIBLE_DIGITS);
+        } catch (NumberParseException e) {
+            return HIDDEN_PHONE;
+        }
+    }
+
+    private String decrypt(byte[] phoneEnc) {
+        if (encryption == null || phoneEnc == null || phoneEnc.length <= NONCE_LENGTH) {
+            return null;
+        }
+        try {
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, encryption, new GCMParameterSpec(128, phoneEnc, 0, NONCE_LENGTH));
+            return new String(cipher.doFinal(phoneEnc, NONCE_LENGTH, phoneEnc.length - NONCE_LENGTH),
+                    StandardCharsets.UTF_8);
+        } catch (GeneralSecurityException e) {
+            return null;
         }
     }
 
