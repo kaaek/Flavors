@@ -218,7 +218,10 @@ Still open (not part of the cutover):
   database. EEC-107 moved it to a `payment.escrow-held` consumer in the notification service: payment only publishes the
   event (`CutoverHazardsIT.theHoldIsPublishedOnceWhateverRepairsAndRedeliveriesFollow`), and the consumer writes the two
   notifications once per escrow, whatever repairs and redeliveries follow
-  (`NotificationIT.theHoldNotificationIsWrittenOnceWhateverRepairsAndRedeliveriesFollow`).
+  (`NotificationIT.theHoldNotificationIsWrittenOnceWhateverRepairsAndRedeliveriesFollow`). Holds payment notified itself
+  get no more: those before V21 through the migration on a populated database (`NotificationMigrationIT`), those of an
+  older payment still running during the rollout through their existing notifications
+  (`NotificationIT.aHoldAPaymentFromBeforeEec107AlreadyNotifiedGetsNoMore`).
 - [ ] **Campaign's `PaymentFacade` read** works because campaign and payment share a database. It is replaced by a call to
   payment's escrow API in P3; `campaignsReadOfTheEscrow...` becomes the contract test of that call.
 - [ ] **Behaviour that does not exist yet**: everything marked "not built" above, plus the pre-dispatch "alert after 10

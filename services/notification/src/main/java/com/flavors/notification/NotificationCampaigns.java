@@ -44,11 +44,19 @@ class NotificationCampaigns {
     /**
      * Claims the "payment held" notifications of this escrow. True the first time only, whatever repairs and
      * redeliveries follow; a concurrent second claim waits for the first to commit and then gets false.
+     *
+     * <p>Also false when a payment from before EEC-107 already wrote them, which it still does while it runs during a
+     * rollout (escrows held before V21 are claimed by V21 itself). That payment wrote them in the transaction that
+     * recorded the event, so they are visible before the event can arrive; a campaign has one escrow, so the campaign's
+     * ESCROW_HELD notifications are this escrow's.
      */
     boolean claimHeldNotifications(long escrowId, long campaignId) {
-        return jdbc.update("""
+        boolean first = jdbc.update("""
                 INSERT INTO notification_escrow_held (escrow_id, campaign_id) VALUES (?, ?)
                 ON CONFLICT (escrow_id) DO NOTHING
                 """, escrowId, campaignId) == 1;
+        return first && Boolean.FALSE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM notification WHERE campaign_id = ? AND type = 'ESCROW_HELD')
+                """, Boolean.class, campaignId));
     }
 }

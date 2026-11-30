@@ -52,7 +52,7 @@ class NotificationMessaging {
                             .orElseThrow(() -> new RetryLaterException(
                                     "campaign " + held.campaignId() + " is not in the notification copy yet"));
                     if (!campaigns.claimHeldNotifications(held.escrowId(), held.campaignId())) {
-                        return; // a repair or a redelivery: this escrow's notifications are already written
+                        return; // a repair, a redelivery, or a payment from before EEC-107: they are already written
                     }
                     String message = "The payment for campaign " + campaign.name()
                             + " is held in escrow, and the campaign is active.";

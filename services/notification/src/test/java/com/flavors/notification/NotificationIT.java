@@ -126,17 +126,25 @@ class NotificationIT {
                 Long.class, campaign)).isEqualTo(2);
     }
 
-    /** Escrows held before EEC-107 got their notifications from payment itself (V21 records them). */
+    /**
+     * Rollout: a payment from before EEC-107 still running after V21 writes the two notifications itself, in the
+     * transaction that records the event. Its event then finds them and writes no more, now or on a replay.
+     * (Escrows held before V21: {@code NotificationMigrationIT}.)
+     */
     @Test
-    void anEscrowWhoseNotificationsWereAlreadyWrittenGetsNoMore() {
+    void aHoldAPaymentFromBeforeEec107AlreadyNotifiedGetsNoMore() {
         long escrow = campaign * 10 + 2;
-        jdbc.update("INSERT INTO notification_escrow_held (escrow_id, campaign_id) VALUES (?, ?)", escrow, campaign);
+        legacyNotification(brand, "ESCROW_HELD", "Held by the old payment.");
+        legacyNotification(creator, "ESCROW_HELD", "Held by the old payment.");
         statusChanged(UUID.randomUUID(), "AWAITING_PAYMENT", "ACTIVE", 5, "Launch");
 
+        UUID held = publishHeld(UUID.randomUUID(), escrow);
+        awaitHandled(held);
+        publishHeld(held, escrow);
         awaitHandled(publishHeld(UUID.randomUUID(), escrow));
 
-        assertThat(heldNotifications(brand)).isZero();
-        assertThat(heldNotifications(creator)).isZero();
+        assertThat(notifications(brand)).containsExactly("ESCROW_HELD|Held by the old payment.");
+        assertThat(notifications(creator)).containsExactly("ESCROW_HELD|Held by the old payment.");
     }
 
     /** Waits until the consumer has committed this message (its inbox row), so everything published before it is done. */

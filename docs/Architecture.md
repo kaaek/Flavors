@@ -1685,9 +1685,11 @@ overwrites a newer row; it was bootstrapped from `campaign` once, like `offer_ca
 `payment.escrow-held` arrives it joins it with the copy and writes `ESCROW_HELD` for the brand and the creator
 with the same text payment used. `notification_escrow_held` (V21) claims the escrow id first, so repairs that
 republish the hold and redeliveries write nothing more; escrows held before EEC-107 were recorded there by the
-migration, because payment had already notified them. If the copy has no row yet, the handler throws
-`RetryLaterException` and the message comes back through the retry queues instead of a notification without
-names. Payment declares `notification.events-in` too (like campaign), so a hold published before notification
+migration, because payment had already notified them, and a hold whose campaign already has `ESCROW_HELD`
+notifications (an older payment still running during the rollout writes them with the event) gets no more. The
+rollout order for the notification service is in `docs/EEC-95-payment-cutover-runbook.md`. If the copy has no
+row yet, the handler throws `RetryLaterException` and the message comes back through the retry queues instead
+of a notification without names. Payment declares `notification.events-in` too (like campaign), so a hold published before notification
 first starts waits in the queue. No contract changed, and no runtime call to campaign is needed. EEC-59 reuses
 the copy.
 
