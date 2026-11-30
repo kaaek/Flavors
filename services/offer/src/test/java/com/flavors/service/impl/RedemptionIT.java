@@ -3,6 +3,7 @@ package com.flavors.service.impl;
 import static com.flavors.support.TestUsers.user;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.awaitility.Awaitility.await;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -11,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.flavors.TestcontainersConfiguration;
+import com.flavors.contracts.internal.v1.InternalOffersV1.BranchTotal;
 import com.flavors.dto.ClaimRequest;
 import com.flavors.dto.ClaimResponse;
 import com.flavors.exception.ScanRejectedException;
@@ -19,6 +21,7 @@ import com.flavors.platform.security.CurrentUser;
 import com.flavors.platform.security.Role;
 import com.flavors.repository.OfferCampaignStatusRepository;
 import com.flavors.repository.RedemptionRepository;
+import com.flavors.repository.RedemptionRepository.BranchTotals;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
@@ -30,6 +33,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import org.assertj.core.groups.Tuple;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -72,6 +76,7 @@ class RedemptionIT {
     @Autowired OfferClaimService claims;
     @Autowired OfferCampaignStatusRepository campaigns;
     @Autowired RedemptionRepository redemptionRows;
+    @Autowired RedemptionDetailsService redemptionDetails;
     @Autowired RedemptionService redemptions;
     @Autowired TransactionTemplate transactions;
     @Autowired MockMvc mvc;
@@ -88,9 +93,10 @@ class RedemptionIT {
         long secondBranch = branch(f.brand());
         var other = offer(f.brand(), secondBranch);
         redemptions.scan(other.brand(), secondBranch, claim(other, "+12025550123"), 4000L);
+        assertNoRedemptionTotals(f);
         String token = claim(f, "+12025550123");
         String secondToken = claim(f, "+12025550124");
-        assertThat(redemptionRows.totalsByCampaign(List.of(f.campaign()))).isEmpty();
+        assertNoRedemptionTotals(f);
         var before = jdbc.queryForMap("SELECT id, phone_enc, phone_hash FROM offer_claim WHERE qr_token = ?", token);
 
         mvc.perform(post(URL).with(csrf()).with(user(brandUser(f.brand())))
@@ -122,6 +128,8 @@ class RedemptionIT {
                 .andExpect(jsonPath("$.status").value("REDEEMED"))
                 .andExpect(jsonPath("$.phone").doesNotExist());
         assertCampaignTotals(f, 1, 10000, 2500);
+        // An idle branch has no row in totalsByBranch, which represents zero redemptions.
+        assertBranchTotals(f, tuple(f.branch(), 1L, 10000L, 2500L));
 
         long secondId = redemptions.scan(f.brand(), secondBranch, secondToken, 6000L).redemptionId();
         assertThat(jdbc.queryForMap("""
@@ -131,7 +139,10 @@ class RedemptionIT {
                 "campaign_id", f.campaign(), "creator_id", f.creator(), "brand_id", f.brand(),
                 "offer_id", f.offer(), "branch_id", secondBranch, "qr_token", secondToken));
         assertCampaignTotals(f, 2, 16000, 4000);
+        assertBranchTotals(f, tuple(f.branch(), 1L, 10000L, 2500L),
+                tuple(secondBranch, 1L, 6000L, 1500L));
         assertCampaignTotals(other, 1, 4000, 1000);
+        assertBranchTotals(other, tuple(secondBranch, 1L, 4000L, 1000L));
     }
 
     @Test
@@ -143,7 +154,7 @@ class RedemptionIT {
             transaction.setRollbackOnly();
         });
         assertThat(count(f)).isZero();
-        assertThat(redemptionRows.totalsByCampaign(List.of(f.campaign()))).isEmpty();
+        assertNoRedemptionTotals(f);
         assertThat(claims.get(token).status()).isEqualTo(ClaimResponse.Status.UNUSED);
     }
 
@@ -155,6 +166,11 @@ class RedemptionIT {
         assertThat(result.discountCents()).isEqualTo(26);
         assertThat(result.finalCents()).isEqualTo(76);
         assertCampaignTotals(f, 1, 102, 26);
+        assertBranchTotals(f, tuple(f.branch(), 1L, 102L, 26L));
+        var originalBranchDetails = redemptionDetails.details(f.campaign()).branches();
+        assertThat(originalBranchDetails).extracting(BranchTotal::branchId, BranchTotal::redemptions,
+                BranchTotal::revenueCents, BranchTotal::discountCents)
+                .containsExactly(tuple(f.branch(), 1L, 102L, 26L));
         String unused = claim(f, "+12025550124");
         jdbc.update("UPDATE offer SET min_purchase_cents = 3000, all_branches = false WHERE id = ?", f.offer());
         jdbc.update("INSERT INTO offer_branch (offer_id, branch_id) VALUES (?, ?)", f.offer(), f.branch());
@@ -163,6 +179,8 @@ class RedemptionIT {
         reject(f, branch(f.brand()), unused, 4000L, Reason.WRONG_BRANCH, 1);
         reject(f, f.branch(), token, 999L, Reason.ALREADY_USED, 1);
         assertCampaignTotals(f, 1, 102, 26);
+        assertBranchTotals(f, tuple(f.branch(), 1L, 102L, 26L));
+        assertThat(redemptionDetails.details(f.campaign()).branches()).isEqualTo(originalBranchDetails);
         assertThat(jdbc.queryForMap("SELECT bill_cents, discount_cents FROM redemption WHERE id = ?",
                 result.redemptionId())).containsAllEntriesOf(Map.of("bill_cents", 102L, "discount_cents", 26L));
     }
@@ -171,8 +189,10 @@ class RedemptionIT {
     void rejectsAnOfferAtTheExpiryBoundary() {
         var f = offer();
         String token = claim(f, "+12025550123");
+        assertNoRedemptionTotals(f);
         jdbc.update("UPDATE offer SET expires_at = ? WHERE id = ?", Timestamp.from(NOW), f.offer());
         reject(f, f.branch(), token, 10000L, Reason.OFFER_EXPIRED, 0);
+        assertNoRedemptionTotals(f);
     }
 
     @Test
@@ -200,6 +220,7 @@ class RedemptionIT {
         long otherBrand = brand();
         long otherBranch = branch(otherBrand);
         String unknown = "z".repeat(43);
+        assertNoRedemptionTotals(owner);
 
         String unknownBody = scanBody(otherBrand, otherBranch, unknown);
         String foreignBody = scanBody(otherBrand, otherBranch, token);
@@ -218,6 +239,7 @@ class RedemptionIT {
         assertThat(foreignRow.get("qr_token")).isNotEqualTo(unknownRow.get("qr_token")); // fingerprints differ per token
         assertThat(String.valueOf(foreignRow.get("qr_token"))).hasSameSizeAs(String.valueOf(unknownRow.get("qr_token")));
         assertThat(count(owner)).isZero();
+        assertNoRedemptionTotals(owner);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM redemption WHERE brand_id = ?", Long.class, otherBrand))
                 .isZero();
         assertThat(jdbc.queryForObject("SELECT status FROM offer_claim WHERE qr_token = ?", String.class, token))
@@ -402,6 +424,7 @@ class RedemptionIT {
         }
         assertThat(count(f)).isEqualTo(expectedCount);
         assertCampaignTotals(f, expectedCount, expectedCount * 10000, expectedCount * 2500);
+        assertBranchTotals(f, tuple(f.branch(), expectedCount, expectedCount * 10000, expectedCount * 2500));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM scan_failure WHERE brand_id = ? AND reason = ?",
                 Long.class, f.brand(), rejected.name())).isEqualTo(1);
     }
@@ -436,6 +459,20 @@ class RedemptionIT {
             assertThat(totals.getRevenueCents()).isEqualTo(revenue);
             assertThat(totals.getDiscountCents()).isEqualTo(discount);
         });
+    }
+
+    private void assertNoRedemptionTotals(Fixture fixture) {
+        assertThat(redemptionRows.totalsByCampaign(List.of(fixture.campaign()))).isEmpty();
+        assertThat(redemptionRows.totalsByBranch(fixture.campaign())).isEmpty();
+    }
+
+    private void assertBranchTotals(Fixture fixture, Tuple... expected) {
+        var branches = redemptionRows.totalsByBranch(fixture.campaign());
+        assertThat(branches).extracting(BranchTotals::getBranchId, BranchTotals::getRedemptions,
+                BranchTotals::getRevenueCents, BranchTotals::getDiscountCents).containsExactlyInAnyOrder(expected);
+        long branchCount = branches.stream().mapToLong(BranchTotals::getRedemptions).sum();
+        assertThat(redemptionRows.totalsByCampaign(List.of(fixture.campaign())))
+                .singleElement().satisfies(campaign -> assertThat(campaign.getRedemptions()).isEqualTo(branchCount));
     }
 
     private String claim(Fixture f, String phone) {
