@@ -4,10 +4,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.flavors.TestcontainersConfiguration;
+import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.campaign.service.AdminCampaignService;
 import com.flavors.contracts.commands.v1.RefundEscrowV1;
 import com.flavors.contracts.events.v1.CampaignStatusChangedV1;
 import com.flavors.contracts.events.v1.PaymentEscrowRefundedV1;
+import com.flavors.payment.api.EscrowStatus;
+import com.flavors.payment.dto.EscrowResponse.MoneyOutcome;
+import com.flavors.payment.service.CreatorPaymentReadService;
 import com.flavors.platform.messaging.testing.InProcessBus;
 import com.flavors.platform.outbox.OutboxWriter;
 import java.time.Instant;
@@ -28,6 +32,9 @@ class AdminRemovalRefundSagaIT {
 
     @Autowired
     AdminCampaignService adminCampaigns;
+
+    @Autowired
+    CreatorPaymentReadService creatorPayments;
 
     @Autowired
     JdbcTemplate jdbc;
@@ -77,11 +84,11 @@ class AdminRemovalRefundSagaIT {
 
         long escrow = jdbc.queryForObject("""
                 INSERT INTO escrow_payment
-                    (campaign_id, amount_cents, provider,
+                    (campaign_id, creator_id, amount_cents, provider,
                      status, held_at)
-                VALUES (?, 20000, 'DEMO', 'HELD', now())
+                VALUES (?, ?, 20000, 'DEMO', 'HELD', now())
                 RETURNING id
-                """, Long.class, campaign);
+                """, Long.class, campaign, creator);
 
         long charge = jdbc.queryForObject("""
                 INSERT INTO payment_transaction
@@ -124,6 +131,11 @@ class AdminRemovalRefundSagaIT {
 
         assertThat(escrowStatus(escrow))
                 .isEqualTo("HELD");
+        var pending = creatorPayments.get(creator, campaign);
+        assertThat(pending.campaignStatus()).isEqualTo(CampaignStatus.REMOVED);
+        assertThat(pending.escrow().status()).isEqualTo(EscrowStatus.HELD);
+        assertThat(pending.escrow().moneyOutcome()).isNull();
+        assertThat(pending.escrow().refundedCents()).isZero();
 
         assertThat(eventCount(
                 campaign, RefundEscrowV1.TYPE))
@@ -157,6 +169,13 @@ class AdminRemovalRefundSagaIT {
 
         assertThat(escrowStatus(escrow))
                 .isEqualTo("REFUNDED");
+        var confirmed = creatorPayments.list(creator, 0, 20).content().getFirst();
+        assertThat(confirmed.campaignId()).isEqualTo(campaign);
+        assertThat(confirmed.campaignStatus()).isEqualTo(CampaignStatus.REMOVED);
+        assertThat(confirmed.escrow().status()).isEqualTo(EscrowStatus.REFUNDED);
+        assertThat(confirmed.escrow().moneyOutcome()).isEqualTo(MoneyOutcome.REFUNDED);
+        assertThat(confirmed.escrow().refundedCents()).isEqualTo(20_000);
+        assertThat(confirmed.escrow().creatorNetCents()).isNull();
 
         assertThat(jdbc.queryForObject("""
                 SELECT refunded_cents

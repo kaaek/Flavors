@@ -6,6 +6,7 @@ import com.flavors.payment.entity.EscrowPayment;
 import com.flavors.payment.entity.EscrowReleaseOperation;
 import com.flavors.payment.api.PayoutStatus;
 import com.flavors.payment.enums.ReleaseAuthorizationSource;
+import com.flavors.payment.repository.EscrowReadSnapshot;
 import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -19,7 +20,7 @@ class EscrowMapperTest {
     @ParameterizedTest
     @EnumSource(PayoutStatus.class)
     void mapsTheStoredSnapshotAndPublicProgressWithoutRecalculating(PayoutStatus status) {
-        var escrow = new EscrowPayment(42L, 20003, "collection", NOW);
+        var escrow = new EscrowPayment(42L, 2L, 20003, "collection", NOW);
         escrow.hold(NOW);
         var operation = new EscrowReleaseOperation(10, 5, 8L, ReleaseAuthorizationSource.APPROVAL, 20003, NOW);
         if (status != PayoutStatus.AUTHORIZED) {
@@ -34,7 +35,7 @@ class EscrowMapperTest {
                 default -> { }
             }
         }
-        var response = mapper.toResponse(escrow, operation, true, true);
+        var response = mapper.toResponse(new EscrowReadSnapshot(escrow, operation, null, null, null), true, true);
         assertThat(response.amountCents()).isEqualTo(20003);
         assertThat(response.feeCents()).isEqualTo(3000);
         assertThat(response.creatorNetCents()).isEqualTo(17003);
@@ -47,8 +48,8 @@ class EscrowMapperTest {
 
     @Test
     void missingOperationLeavesPayoutDetailsNullableAndUnavailableIsTruthful() {
-        var escrow = new EscrowPayment(42L, 20003, "collection", NOW);
-        var response = mapper.toResponse(escrow, null, false, false);
+        var escrow = new EscrowPayment(42L, 2L, 20003, "collection", NOW);
+        var response = mapper.toResponse(new EscrowReadSnapshot(escrow, null, null, null, null), false, false);
         assertThat(response.feeCents()).isNull();
         assertThat(response.creatorNetCents()).isNull();
         assertThat(response.payoutStatus()).isNull();

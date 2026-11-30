@@ -69,7 +69,7 @@ class EscrowRefundServiceImplTest {
     void setUp() {
 
         escrow = new EscrowPayment(
-                42L, 20000L, "DEMO", NOW.minusSeconds(60));
+                42L, 2L, 20000L, "DEMO", NOW.minusSeconds(60));
 
         ReflectionTestUtils.setField(escrow, "id", 5L);
 

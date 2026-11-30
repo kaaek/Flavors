@@ -64,13 +64,13 @@ class EscrowDisputeSettlementTest {
     void theEscrowRefusesAnythingButTheWholeFrozenBalanceSplitExactly() {
         assertThatThrownBy(() -> frozen(20_000).settle(1_800, 10_200, 7_999, NOW)).isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> frozen(20_000).settle(1_800, 10_200, 8_001, NOW)).isInstanceOf(IllegalStateException.class);
-        EscrowPayment held = new EscrowPayment(7L, 20_000, "DEMO", NOW);
+        EscrowPayment held = new EscrowPayment(7L, 2L, 20_000, "DEMO", NOW);
         held.hold(NOW);
         assertThatThrownBy(() -> held.settle(0, 0, 20_000, NOW)).isInstanceOf(IllegalStateException.class);
     }
 
     private static EscrowPayment frozen(long amount) {
-        EscrowPayment escrow = new EscrowPayment(7L, amount, "DEMO", NOW);
+        EscrowPayment escrow = new EscrowPayment(7L, 2L, amount, "DEMO", NOW);
         escrow.hold(NOW);
         escrow.freeze(NOW);
         ReflectionTestUtils.setField(escrow, "id", 1L);

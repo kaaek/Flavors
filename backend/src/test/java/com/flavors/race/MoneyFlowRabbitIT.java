@@ -161,8 +161,8 @@ class MoneyFlowRabbitIT {
     @Test // T28 on the real flow: the broker is unreachable when the brand approves; nothing is lost and it completes after
     void anApprovalMadeWhileTheBrokerIsUnreachableIsExecutedWhenItIsBack() throws Exception {
         Fixture f = fixture();
-        jdbc.update("INSERT INTO escrow_payment (campaign_id, amount_cents, provider, status, held_at) "
-                + "VALUES (?, 65000, 'test-only', 'HELD', now())", f.campaign());
+        jdbc.update("INSERT INTO escrow_payment (campaign_id, creator_id, amount_cents, provider, status, held_at) "
+                + "VALUES (?, ?, 65000, 'test-only', 'HELD', now())", f.campaign(), f.creator());
         long submission = jdbc.queryForObject("INSERT INTO proof_submission (campaign_id, round, status, submitted_at) "
                 + "VALUES (?, 1, 'SUBMITTED', now()) RETURNING id", Long.class, f.campaign());
         jdbc.update("UPDATE campaign SET status = 'PROOF_SUBMITTED', current_submission_id = ?, "

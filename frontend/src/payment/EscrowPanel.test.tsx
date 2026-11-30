@@ -25,6 +25,15 @@ const base: Escrow = {
   simulated: null,
   payoutAvailable: true,
   payoutNeedsReview: false,
+  creatorGrossCents: 20003,
+  refundedCents: 0,
+  moneyOutcome: null,
+  chargeStatus: 'SUCCEEDED',
+  refundStatus: null,
+  refundAmountCents: null,
+  refundRetrying: false,
+  settlementStatus: null,
+  collectionSimulated: false,
 }
 let tick: () => void
 beforeEach(() => {

@@ -1,8 +1,9 @@
 package com.flavors.campaign.repository;
 
+import com.flavors.campaign.api.CampaignStatus;
+import com.flavors.campaign.api.CreatorPaymentCampaign;
 import com.flavors.campaign.entity.Campaign;
 import com.flavors.campaign.entity.Campaign.MoneyOutcome;
-import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.campaign.enums.CancellationOutcome;
 import com.flavors.campaign.enums.DisputeStatus;
 import jakarta.persistence.LockModeType;
@@ -10,6 +11,7 @@ import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -17,6 +19,13 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface CampaignRepository extends JpaRepository<Campaign, Long> {
+
+    String PAYMENT_CONTEXT = """
+            from Campaign c
+            left join Dispute d on d.campaignId = c.id
+            left join Cancellation ca on ca.campaignId = c.id
+                and ca.id = (select max(existing.id) from Cancellation existing where existing.campaignId = c.id)
+            """;
 
     @Query("""
             select c.id from Campaign c
@@ -30,12 +39,7 @@ public interface CampaignRepository extends JpaRepository<Campaign, Long> {
             select c.id as id, c.name as name, c.status as status, c.moneyOutcome as moneyOutcome,
                    c.brandId as brandId, c.creatorId as creatorId, c.agreedPriceCents as agreedPriceCents,
                    d.status as disputeStatus, ca.outcome as cancellationOutcome
-            from Campaign c
-            left join Dispute d on d.campaignId = c.id
-            left join Cancellation ca on ca.campaignId = c.id
-                and ca.id = (select max(existing.id) from Cancellation existing where existing.campaignId = c.id)
-            where c.id in :ids
-            """)
+            """ + PAYMENT_CONTEXT + " where c.id in :ids")
     List<PaymentFacts> findPaymentMonitoringFacts(@Param("ids") Collection<Long> ids);
 
     interface PaymentFacts {
@@ -50,8 +54,25 @@ public interface CampaignRepository extends JpaRepository<Campaign, Long> {
         CancellationOutcome getCancellationOutcome();
     }
 
-/** The creator's received campaigns, excluding private brand drafts, most recently updated first. */
-        List<Campaign> findByCreatorIdAndStatusNotOrderByUpdatedAtDescIdDesc(Long creatorId, CampaignStatus status);
+    String CREATOR_PAYMENT_SCOPE = " where c.creatorId = :creatorId and c.status <> 'DRAFT'";
+
+    String CREATOR_PAYMENT_CONTEXT = """
+            select new com.flavors.campaign.api.CreatorPaymentCampaign(
+                c.id, c.name, coalesce(b.businessName, 'A brand'), c.status, c.agreedPriceCents,
+                case when ca.outcome = 'FULL_REFUND' then true else false end,
+                case when d.status = 'DECIDED' then true else false end)
+            """ + PAYMENT_CONTEXT + " left join Brand b on b.userId = c.brandId" + CREATOR_PAYMENT_SCOPE;
+
+    @Query(value = CREATOR_PAYMENT_CONTEXT + " order by c.id desc",
+            countQuery = "select count(c) from Campaign c" + CREATOR_PAYMENT_SCOPE)
+    Page<CreatorPaymentCampaign> findCreatorPaymentCampaigns(@Param("creatorId") long creatorId, Pageable pageable);
+
+    @Query(CREATOR_PAYMENT_CONTEXT + " and c.id = :campaignId")
+    Optional<CreatorPaymentCampaign> findCreatorPaymentCampaign(@Param("creatorId") long creatorId,
+                                                                 @Param("campaignId") long campaignId);
+
+    /** The creator's received campaigns, excluding private brand drafts, most recently updated first. */
+    List<Campaign> findByCreatorIdAndStatusNotOrderByUpdatedAtDescIdDesc(Long creatorId, CampaignStatus status);
     /** The brand's own campaigns, most recently changed first. */
     List<Campaign> findByBrandIdOrderByUpdatedAtDescIdDesc(Long brandId);
 

@@ -2,6 +2,7 @@ package com.flavors.payment.repository;
 
 import com.flavors.payment.entity.EscrowPayment;
 import jakarta.persistence.LockModeType;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Pageable;
@@ -11,6 +12,25 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface EscrowPaymentRepository extends JpaRepository<EscrowPayment, Long> {
+
+    String READ_SNAPSHOT = """
+            select new com.flavors.payment.repository.EscrowReadSnapshot(e, p, r, s, t.status)
+            from EscrowPayment e
+            left join EscrowReleaseOperation p on p.escrowId = e.id
+            left join EscrowDisputeSettlement s on s.escrowId = e.id
+            left join EscrowRefundOperation r on r.escrowId = e.id and r.id = (
+                select max(op.id) from EscrowRefundOperation op
+                where op.escrowId = e.id and op.reason <> 'NOT_HELD_RETURN')
+            left join PaymentTransaction t on t.escrowId = e.id and t.providerRef = e.providerPaymentId
+                and t.type = 'CHARGE'
+            """;
+
+    @Query(READ_SNAPSHOT + " where e.campaignId = :campaignId")
+    Optional<EscrowReadSnapshot> readByCampaignId(@Param("campaignId") long campaignId);
+
+    @Query(READ_SNAPSHOT + " where e.creatorId = :creatorId and e.campaignId in :campaignIds")
+    List<EscrowReadSnapshot> readForCreator(@Param("creatorId") long creatorId,
+                                           @Param("campaignIds") Collection<Long> campaignIds);
 
     /** The campaign has at most one escrow (campaign_id is unique, V5). */
     Optional<EscrowPayment> findByCampaignId(Long campaignId);

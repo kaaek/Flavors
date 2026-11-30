@@ -27,6 +27,9 @@ public class EscrowPayment {
     @Column(nullable = false)
     private Long campaignId;
 
+    @Column(nullable = false, updatable = false)
+    private Long creatorId;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private EscrowStatus status;
@@ -71,8 +74,9 @@ public class EscrowPayment {
     protected EscrowPayment() {
     }
 
-    public EscrowPayment(Long campaignId, long amountCents, String provider, Instant now) {
+    public EscrowPayment(Long campaignId, long creatorId, long amountCents, String provider, Instant now) {
         this.campaignId = campaignId;
+        this.creatorId = creatorId;
         this.status = EscrowStatus.PENDING;
         this.amountCents = amountCents;
         this.provider = provider;

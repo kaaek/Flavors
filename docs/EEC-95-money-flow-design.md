@@ -606,13 +606,33 @@ Routing keys: `payment.cmd.close-payment-window`, `payment.cmd.authorize-release
 | `GET /internal/campaigns/{id}/release-authorization` (campaign) | payment | → `{authorized, source, submissionId, reviewId, disputeId, creatorSharePercent, campaignVersion}` | read; payment fails closed |
 | `GET /internal/campaigns/{id}/proof-context?creatorId=` (campaign) | proof | → `{status, currentProofRound, screenshotsRequired, deliverables, startDate, lastPostingDate}` | read |
 | `GET /internal/escrows?campaignIds=` and `/internal/escrows/{campaignId}` (payment) | campaign (dispute screens, EEC-51), bff | → `EscrowResponse` (today's DTO) | read |
-| Participant payment views (payment): `GET /api/{brand,creator}/campaigns/{id}/escrow`, EEC-53 `GET /api/creator/payments` | browser | ownership checked using the campaign or escrow ownership facts available to payment | read |
-| EEC-58 `GET /api/admin/payments[/{campaignId}]` (backend today, payment read model after extraction) | browser | `ROLE_ADMIN_MFA`; campaign metadata joined with payment facts through `PaymentMonitoring`; includes `AWAITING_PAYMENT` campaigns without escrow | read |
 
-The current EEC-58 backend uses bounded campaign and payment reads to implement exact pagination and filters.
-The `campaign_ref` replica remains the target for a payment-owned list after the data split. It needs to carry the campaign
-status and confirmed money outcome, including campaigns without escrow; payment can supply escrow, operation and
-transaction facts locally. See [package boundaries](package-boundaries.md#paymentapipaymentmonitoring-eec-58).
+### 3.6 Public payment views
+
+`GET /api/{brand,creator}/campaigns/{id}/escrow` returns an ownership-checked payment snapshot. EEC-53 adds
+`GET /api/creator/payments` and `GET /api/creator/payments/{campaignId}`. The authenticated `CREATOR` role and
+`escrow_payment.creator_id` authorize access to creator escrow money data.
+
+During EEC-104 staging, the public API runs in the backend payment package. The list uses `page` (zero based),
+`size` (default 20, range 1–100), descending campaign ID and total elements/pages. `CreatorPaymentCampaigns` is
+the in-process campaign read boundary for the creator's received campaigns and supplies the title, brand name,
+agreed price, status, refund request and dispute decision. Payment joins its own operation tables for the page in
+one bounded query. A non-draft campaign with no escrow is still visible to its creator. Only `AWAITING_PAYMENT`
+with no escrow displays **Awaiting payment**. The standalone payment deployment needs a bounded campaign metadata
+contract or the planned `campaign_ref` replica before it can serve the list.
+
+Original escrow, creator gross allocation, fee, net and refund are reported in USD cents from the database.
+The payout status indicates whether its allocation is authorized, in flight, failed or confirmed. A confirmed
+refund or payout can appear while the other leg of a split is pending. `moneyOutcome` describes the final result
+only, and a finalized split satisfies `original = refund + net + fee`. A `FULL_REFUND` cancellation or removal
+with held escrow displays a pending refund while its command is outstanding. The EEC-57 handler records the
+confirmed refund transaction and escrow outcome for demo payments, including the two cancellation reasons.
+
+EEC-58 exposes `GET /api/admin/payments` and `GET /api/admin/payments/{campaignId}` to `ROLE_ADMIN_MFA`.
+The list supports status filters and exact totals, includes awaiting-payment campaigns without escrow, and
+uses bounded campaign and payment reads through `PaymentMonitoring`. The detail independently paginates
+transaction history. The planned `campaign_ref` replica must include campaign status and confirmed outcome
+for these cross-domain filters after extraction. See [package boundaries](package-boundaries.md#paymentapipaymentmonitoring-eec-58).
 
 ## 4. Race conditions, guards and tests
 
