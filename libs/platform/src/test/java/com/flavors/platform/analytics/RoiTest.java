@@ -40,4 +40,40 @@ class RoiTest {
         assertThat(Roi.percent(10_000, 0)).isNull();
         assertThat(Roi.percent(10_000, -5)).isNull();
     }
+
+    @Test
+    void refundedCentsFollowTheMoneyOutcome() {
+        assertThat(Roi.refundedCents(null, 20_000, null)).isZero();
+        assertThat(Roi.refundedCents("RELEASED", 20_000, null)).isZero();
+        assertThat(Roi.refundedCents("REFUNDED", 20_000, null)).isEqualTo(20_000);
+        // Creator share 70 % of 20 000 = 14 000, so 6 000 went back to the brand.
+        assertThat(Roi.refundedCents("SPLIT", 20_000, 70)).isEqualTo(6_000);
+        // Share rounds half up (15 % of 10 = 1.5 -> 2), the refund is the rest.
+        assertThat(Roi.refundedCents("SPLIT", 10, 15)).isEqualTo(8);
+    }
+
+    @Test
+    void noRefundKeepsTheFullCost() {
+        assertThat(Roi.cost(20_000, 0, 10_000)).isEqualTo(30_000);
+        assertThat(Roi.campaignPercent(5, 50_000, 20_000, 0, 10_000)).isEqualByComparingTo("66.7");
+    }
+
+    @Test
+    void partialRefundLowersTheCost() {
+        // Cost (20 000 - 6 000) + 10 000 = 24 000: (50 000 - 24 000) / 24 000 = 108.3 %.
+        assertThat(Roi.cost(20_000, 6_000, 10_000)).isEqualTo(24_000);
+        assertThat(Roi.campaignPercent(5, 50_000, 20_000, 6_000, 10_000)).isEqualByComparingTo("108.3");
+    }
+
+    @Test
+    void fullRefundHasNoRoiEvenWithDiscounts() {
+        assertThat(Roi.isFullyRefunded(20_000, 20_000)).isTrue();
+        assertThat(Roi.campaignPercent(5, 50_000, 20_000, 20_000, 10_000)).isNull();
+    }
+
+    @Test
+    void zeroCostHasNoRoi() {
+        assertThat(Roi.isFullyRefunded(0, 0)).isFalse();
+        assertThat(Roi.campaignPercent(5, 50_000, 0, 0, 0)).isNull();
+    }
 }

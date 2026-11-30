@@ -95,7 +95,7 @@ class CreatorCampaignAnalyticsIT {
         long campaign = campaign(creator, CampaignStatus.ACTIVE);
         analytics(campaign).andExpect(status().isOk()).andExpect(content().json("""
                 {"status":"ACTIVE","engagement":%s,
-                 "results":{"redemptions":5,"revenueCents":50000,"roiPercent":66.7}}
+                 "results":{"redemptions":5,"revenueCents":50000,"roiPercent":66.7,"refunded":false}}
                 """.formatted(ENGAGEMENT), JsonCompareMode.STRICT));
 
         REDEMPTIONS.set("{\"redemptions\":6,\"revenueCents\":60000,\"discountCents\":12000}");
@@ -128,8 +128,33 @@ class CreatorCampaignAnalyticsIT {
         analytics(campaign(creator, CampaignStatus.ACTIVE)).andExpect(status().isOk())
                 .andExpect(content().json("""
                         {"status":"ACTIVE","engagement":%s,
-                         "results":{"redemptions":0,"revenueCents":0,"roiPercent":null}}
+                         "results":{"redemptions":0,"revenueCents":0,"roiPercent":null,"refunded":false}}
                         """.formatted(ENGAGEMENT), JsonCompareMode.STRICT));
+    }
+
+    @Test
+    void refundedCampaignHasNoRoiAndIsFlaggedRefunded() throws Exception {
+        long campaign = campaign(creator, CampaignStatus.COMPLETED);
+        jdbc.update("UPDATE campaign SET money_outcome = 'REFUNDED' WHERE id = ?", campaign);
+        analytics(campaign).andExpect(status().isOk()).andExpect(content().json("""
+                {"status":"COMPLETED","engagement":%s,
+                 "results":{"redemptions":5,"revenueCents":50000,"roiPercent":null,"refunded":true}}
+                """.formatted(ENGAGEMENT), JsonCompareMode.STRICT));
+    }
+
+    @Test
+    void splitCampaignUsesTheCostAdjustedByTheDisputeRefund() throws Exception {
+        long campaign = campaign(creator, CampaignStatus.COMPLETED);
+        jdbc.update("UPDATE campaign SET money_outcome = 'SPLIT' WHERE id = ?", campaign);
+        jdbc.update("""
+                INSERT INTO dispute (campaign_id, origin, evidence_deadline, status, creator_share_percent, decided_by,
+                    decided_at) VALUES (?, 'REJECTION', now(), 'DECIDED', 70, ?, now())
+                """, campaign, brand);
+        // Agreed 20 000, creator share 70 % so 6 000 refunded: cost (20 000 - 6 000) + 10 000 = 24 000,
+        // ROI (50 000 - 24 000) / 24 000 = 108.3 %.
+        analytics(campaign).andExpect(status().isOk())
+                .andExpect(jsonPath("$.results.roiPercent").value(108.3))
+                .andExpect(jsonPath("$.results.refunded").value(false));
     }
 
     @Test

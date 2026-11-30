@@ -6,7 +6,9 @@ import com.flavors.campaign.dto.CreatorCampaignAnalyticsResponse.Engagement;
 import com.flavors.campaign.dto.CreatorCampaignAnalyticsResponse.Results;
 import com.flavors.campaign.dto.CreatorCampaignAnalyticsResponse.Summary;
 import com.flavors.campaign.entity.Campaign;
+import com.flavors.campaign.entity.Dispute;
 import com.flavors.campaign.repository.CampaignRepository;
+import com.flavors.campaign.repository.DisputeRepository;
 import com.flavors.contracts.internal.v1.InternalCreatorsV1;
 import com.flavors.contracts.internal.v1.InternalOffersV1;
 import com.flavors.exception.CampaignNotFoundException;
@@ -28,14 +30,17 @@ public class CreatorCampaignAnalyticsService {
     private static final String UNAVAILABLE = "Campaign analytics are temporarily unavailable.";
 
     private final CampaignRepository campaigns;
+    private final DisputeRepository disputes;
     private final RestClient creators;
     private final RestClient offers;
 
     public CreatorCampaignAnalyticsService(CampaignRepository campaigns,
+                                           DisputeRepository disputes,
                                            @Value("${flavors.creator.base-url}") String creatorUrl,
                                            @Value("${flavors.offer.base-url}") String offerUrl,
                                            @Value("${flavors.internal.key:}") String key) {
         this.campaigns = campaigns;
+        this.disputes = disputes;
         var factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(3)).build());
         factory.setReadTimeout(Duration.ofSeconds(5));
@@ -67,8 +72,18 @@ public class CreatorCampaignAnalyticsService {
         var totals = read(offers, InternalOffersV1.RedemptionTotals.class, InternalOffersV1.REDEMPTION_TOTALS_PATH,
                 campaign.getId());
         long agreedPrice = campaign.getAgreedPriceCents() == null ? 0 : campaign.getAgreedPriceCents();
+        long refunded = refundedCents(campaign, agreedPrice);
         return new Results(totals.redemptions(), totals.revenueCents(), Roi.campaignPercent(
-                totals.redemptions(), totals.revenueCents(), agreedPrice, totals.discountCents()));
+                totals.redemptions(), totals.revenueCents(), agreedPrice, refunded, totals.discountCents()),
+                Roi.isFullyRefunded(agreedPrice, refunded));
+    }
+
+    /** What went back to the brand, from the money outcome and, for a split, the dispute's decided share. */
+    private long refundedCents(Campaign campaign, long agreedPrice) {
+        var outcome = campaign.getMoneyOutcome();
+        Integer share = outcome != Campaign.MoneyOutcome.SPLIT ? null
+                : disputes.findByCampaignId(campaign.getId()).map(Dispute::getCreatorSharePercent).orElse(null);
+        return Roi.refundedCents(outcome == null ? null : outcome.name(), agreedPrice, share);
     }
 
     private static <T> T read(RestClient client, Class<T> type, String path, Object... variables) {

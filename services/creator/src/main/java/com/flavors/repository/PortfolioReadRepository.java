@@ -14,7 +14,8 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class PortfolioReadRepository {
 
-    public record CompletedCampaign(long id, String name, Long agreedPriceCents) {}
+    public record CompletedCampaign(long id, String name, Long agreedPriceCents, String moneyOutcome,
+                                    Integer creatorSharePercent) {}
     public record CampaignTotals(long campaignId, long redemptions, long revenueCents, long discountCents) {}
     public record CampaignReview(short rating, String text, Instant createdAt) {}
 
@@ -26,25 +27,28 @@ public class PortfolioReadRepository {
 
     public Optional<CompletedCampaign> findCompletedCampaign(long creatorId, long campaignId) {
         return jdbc.query("""
-                SELECT id, name, agreed_price_cents FROM campaign
-                WHERE id = :campaignId AND creator_id = :creatorId AND status = 'COMPLETED'
+                SELECT c.id, c.name, c.agreed_price_cents, c.money_outcome, d.creator_share_percent
+                FROM campaign c LEFT JOIN dispute d ON d.campaign_id = c.id
+                WHERE c.id = :campaignId AND c.creator_id = :creatorId AND c.status = 'COMPLETED'
                 """, Map.of("campaignId", campaignId, "creatorId", creatorId),
                 PortfolioReadRepository::campaign).stream().findFirst();
     }
 
     public List<CompletedCampaign> completedCampaignsForCreator(long creatorId) {
         return jdbc.query("""
-                SELECT id, name, agreed_price_cents FROM campaign
-                WHERE creator_id = :creatorId AND status = 'COMPLETED'
-                ORDER BY id DESC
+                SELECT c.id, c.name, c.agreed_price_cents, c.money_outcome, d.creator_share_percent
+                FROM campaign c LEFT JOIN dispute d ON d.campaign_id = c.id
+                WHERE c.creator_id = :creatorId AND c.status = 'COMPLETED'
+                ORDER BY c.id DESC
                 """, Map.of("creatorId", creatorId), PortfolioReadRepository::campaign);
     }
 
     public List<CompletedCampaign> completedCampaignsById(List<Long> campaignIds) {
         return jdbc.query("""
-                SELECT id, name, agreed_price_cents FROM campaign
-                WHERE id IN (:campaignIds) AND status = 'COMPLETED'
-                ORDER BY id DESC
+                SELECT c.id, c.name, c.agreed_price_cents, c.money_outcome, d.creator_share_percent
+                FROM campaign c LEFT JOIN dispute d ON d.campaign_id = c.id
+                WHERE c.id IN (:campaignIds) AND c.status = 'COMPLETED'
+                ORDER BY c.id DESC
                 """, Map.of("campaignIds", campaignIds), PortfolioReadRepository::campaign);
     }
 
@@ -72,6 +76,7 @@ public class PortfolioReadRepository {
 
     private static CompletedCampaign campaign(ResultSet row, int index) throws SQLException {
         return new CompletedCampaign(row.getLong("id"), row.getString("name"),
-                row.getObject("agreed_price_cents", Long.class));
+                row.getObject("agreed_price_cents", Long.class), row.getString("money_outcome"),
+                row.getObject("creator_share_percent", Integer.class));
     }
 }

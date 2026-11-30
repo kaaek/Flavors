@@ -94,6 +94,21 @@ it('shows zero redemptions and revenue with a dash for ROI', async () => {
   expect(panel.getByText('—')).toBeInTheDocument()
 })
 
+it('shows a dash and a refunded note when the campaign was refunded', async () => {
+  fetchMock.mockResolvedValueOnce(campaigns).mockResolvedValueOnce({
+    status: 'COMPLETED',
+    engagement,
+    results: { redemptions: 5, revenueCents: 50000, roiPercent: null, refunded: true },
+  })
+  showPage(1)
+  const panel = within(await screen.findByRole('region', { name: 'Campaign results' }))
+  expect(await panel.findByText('$500.00')).toBeInTheDocument()
+  expect(panel.getByText('—')).toBeInTheDocument()
+  expect(
+    panel.getByText('This campaign was refunded, so no ROI is calculated.'),
+  ).toBeInTheDocument()
+})
+
 it('refreshes a selected campaign within one minute and stops polling after unmount', async () => {
   const callbacks: Array<() => void> = []
   const interval = vi.spyOn(window, 'setInterval').mockImplementation(((

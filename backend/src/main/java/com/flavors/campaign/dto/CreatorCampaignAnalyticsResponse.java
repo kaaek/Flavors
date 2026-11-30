@@ -15,6 +15,7 @@ public record CreatorCampaignAnalyticsResponse(
     public record Engagement(long views, long likes, long comments, long shares) {
     }
 
-    public record Results(long redemptions, long revenueCents, BigDecimal roiPercent) {
+    public record Results(long redemptions, long revenueCents, BigDecimal roiPercent,
+                           boolean refunded) {
     }
 }

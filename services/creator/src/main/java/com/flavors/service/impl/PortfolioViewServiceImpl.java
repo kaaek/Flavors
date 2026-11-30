@@ -86,7 +86,8 @@ class PortfolioViewServiceImpl implements PortfolioViewService {
             BigDecimal roi = null;
             if (verified) {
                 long agreedPrice = campaign.agreedPriceCents() == null ? 0 : campaign.agreedPriceCents();
-                roi = Roi.campaignPercent(count, t.revenueCents(), agreedPrice, t.discountCents());
+                long refunded = Roi.refundedCents(campaign.moneyOutcome(), agreedPrice, campaign.creatorSharePercent());
+                roi = Roi.campaignPercent(count, t.revenueCents(), agreedPrice, refunded, t.discountCents());
             }
             return mapper.toFeatured(campaign, count, verified, roi);
         }).toList();

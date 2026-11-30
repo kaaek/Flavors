@@ -1608,6 +1608,12 @@ Campaign reads the latest totals on each request:
 - `InternalOffersV1.REDEMPTION_TOTALS_PATH` returns the count of recorded redemptions, the pre-discount
   bill total and the total discounts. Campaign uses the shared `Roi.campaignPercent` helper. EEC-51
   can reuse this offer contract and the same calculation.
+- ROI uses an adjusted cost: `(agreed price - cents refunded to the brand) + discounts`. Refunded cents
+  come from `money_outcome`: `REFUNDED` is the full agreed price, `SPLIT` is the agreed price minus the
+  creator's decided dispute share (`dispute.creator_share_percent`, rounded half up), and `RELEASED` or no
+  outcome is zero. When the whole price was refunded the ROI is `null` (a dash) and `results.refunded`
+  is `true`, because discounts alone are not a cost to measure against. A campaign that is only frozen
+  keeps its normal cost. The creator portfolio uses the same `Roi` methods.
 - `InternalCreatorsV1.ENGAGEMENT_PATH` sums views, likes, comments and shares separately from the latest
   stored metrics linked to that campaign and to the creator's social accounts. Unlinked posts do not count.
 

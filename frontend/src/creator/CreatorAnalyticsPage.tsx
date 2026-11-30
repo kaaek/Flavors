@@ -15,7 +15,12 @@ interface CampaignSummary {
 interface CampaignAnalytics {
   status: Campaign['status']
   engagement: { views: number; likes: number; comments: number; shares: number }
-  results?: { redemptions: number; revenueCents: number; roiPercent: number | null }
+  results?: {
+    redemptions: number
+    revenueCents: number
+    roiPercent: number | null
+    refunded?: boolean
+  }
 }
 
 type AnalyticsState<T> = { status: 'loading' } | { status: 'error' } | { status: 'ready'; data: T }
@@ -103,6 +108,9 @@ function CampaignResults({ campaign }: { campaign: CampaignSummary }) {
                 }
               />
             </div>
+          )}
+          {analytics.data.results?.refunded && (
+            <p>This campaign was refunded, so no ROI is calculated.</p>
           )}
           <h3>Engagement</h3>
           <div className="fl-stats">
