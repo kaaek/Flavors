@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """End-to-end run of the money flow on the docker compose stack (EEC-95 P2b).
 
-Two real flows through the gateway, across the monolith (campaign and payment), the proof service, identity and RabbitMQ:
+Two real flows through the gateway, across the monolith (campaign), the payment service (since the EEC-95 payment cutover it
+executes every money action; the monolith runs with it switched off), the proof service, identity and RabbitMQ:
 
   1. pay -> proof submitted -> approve -> release -> payout confirmed -> campaign COMPLETED
-  2. pay -> proof submitted -> reject -> escrow FROZEN (and the campaign stays PROOF_SUBMITTED, no dispute yet)
+  2. pay -> proof submitted -> reject -> escrow FROZEN, and the rejection opens the dispute (campaign DISPUTED, EEC-54)
 
 Needs the stack up with the demo payment gateway and the simulated payout adapter:
 
-    WHISH_MODE=demo FLAVORS_PAYOUT_MODE=simulated docker compose -f deploy/compose/docker-compose.yml up -d --build
+    WHISH_MODE=demo FLAVORS_PAYOUT_MODE=simulated FLAVORS_APP_BASE_URL=http://localhost:8088 \
+        docker compose -f deploy/compose/docker-compose.yml up -d --build
 
 Usage:  deploy/compose/e2e/money_flow_e2e.py [--gateway http://localhost:8088] [--payout-wait 150]
 
@@ -216,8 +218,12 @@ def main():
                {"decision": "REJECTED", "reason": "The post does not show the dish."})
     wait_for("escrow FROZEN (campaign decided, payment executed FreezeEscrow)",
              lambda: escrow_status(campaign2) == "FROZEN", 30)
-    if campaign_status(campaign2) != "PROOF_SUBMITTED":
-        fail("a rejection must leave the campaign PROOF_SUBMITTED (no dispute yet, EEC-54)")
+    # EEC-54: a rejection opens a dispute (the campaign is DISPUTED, one OPEN dispute of origin REJECTION) and the freeze
+    # names it. This used to assert "stays PROOF_SUBMITTED, no dispute yet", which predates EEC-54 and was not updated.
+    if campaign_status(campaign2) != "DISPUTED":
+        fail("a rejection must open a dispute and leave the campaign DISPUTED (EEC-54)")
+    if psql(f"SELECT status || '/' || origin FROM dispute WHERE campaign_id = {campaign2}") != "OPEN/REJECTION":
+        fail("a rejection must leave exactly one OPEN dispute of origin REJECTION")
     if psql(f"SELECT count(*) FROM escrow_release_operation o JOIN escrow_payment e ON e.id = o.escrow_id "
             f"WHERE e.campaign_id = {campaign2}") != "0":
         fail("a rejected campaign must have no release operation")

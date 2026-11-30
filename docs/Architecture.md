@@ -1419,15 +1419,19 @@ the dispute's id.
 A charge that campaign refuses is recorded as received and not held, exactly as before; its automatic return exists for the demo
 gateway only (no refund capability exists for the others, design decision Q2).
 
-### Payment service staging (EEC-104)
+### Payment service (EEC-104, EEC-95 payment cutover)
 
-`services/payment` builds the live payment domain sources as a standalone image and can serve authenticated escrow reads
-on a private service address. It uses the monolith's PostgreSQL schema with Flyway off and campaign's existing internal
-HTTP contract for the ownership check. Public payment, checkout and admin routes, payout and reconciliation jobs, and
-the P2b payment consumers continue to run in `backend` pending the coordinated cutover.
-Creator payment tracking uses the in-process campaign metadata read above. Moving it to the payment deployable
-requires the bounded metadata contract or `campaign_ref` replica, including campaigns awaiting their first payment.
-[Payment service setup and cutover](Microservices-Payment.md)
+`services/payment` executes every money action from its own process: the Pay, demo checkout, callback and return routes, the
+payout review route, the escrow reads on the public URLs, the payout, dispute refund and reconciliation jobs, the
+`payment.commands` and `payment.events-in` consumers and the outbox relay for what it writes. It builds the payment domain
+sources of the monolith (one tree, no second copy), uses the monolith's PostgreSQL schema with Flyway off, and reads campaign
+through campaign's internal HTTP contract. The monolith in the compose and Kubernetes stacks runs with
+`FLAVORS_PAYMENT_EXECUTION_ENABLED=false`, registers none of those beans, and keeps campaign's decisions, timers, commands and
+its read of the escrow (`PaymentFacade`). The gateway and the Ingress route the unchanged public payment URLs to the service.
+The creator's payment tracking (EEC-53, `/api/creator/payments`) reads campaign data in-process and stays in the monolith: the
+gateway and the Ingress route it to campaign, and moving it to the payment service needs the bounded campaign metadata contract
+or a `campaign_ref` replica (including campaigns awaiting their first payment), which belongs to P3.
+[Payment service, configuration and tests](Microservices-Payment.md); [the cutover runbook](EEC-95-payment-cutover-runbook.md)
 
 ## Creator service (EEC-101)
 

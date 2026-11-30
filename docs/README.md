@@ -428,6 +428,7 @@ is never committed. Without it the default is the **mock**, which runs the whole
 | `WHISH_SECRET` | Merchant secret, sent as the `secret` header. Never log or commit it | (none) |
 | `WHISH_WEBSITE_URL` | Merchant website, sent as the `websiteurl` header | (none) |
 | `FLAVORS_APP_BASE_URL` | The public address of this app. Whish calls the callback and redirects the payer here, so it must be a **public HTTPS** address (local development needs a tunnel) | `http://localhost:5173` |
+| `FLAVORS_PAYMENT_EXECUTION_ENABLED` | Whether this process executes money (the payment routes, jobs, command consumers and provider adapters). `true` for the single-process monolith (Railway, `./mvnw spring-boot:run`) and for `services/payment`; **`false` on the monolith in the compose and Kubernetes stacks**, where the payment service executes. `WHISH_MODE`, `FLAVORS_PAYOUT_MODE` and `FLAVORS_APP_BASE_URL` must be the same on both. See [the cutover runbook](EEC-95-payment-cutover-runbook.md) | `true` |
 
 The paths of the Whish API (`/payment/whish` to create a payment, `/payment/collect/status` to check it) are set in the
 `flavors.whish.create-path` and `flavors.whish.status-path` properties.

@@ -97,6 +97,13 @@ flavors:
     # The proof service (services/proof) owns proof submissions and screenshots; campaign reads them through its
     # internal API (never routed by the gateway).
     base-url: ${FLAVORS_PROOF_URL:http://proof:8080}
+  payment:
+    execution:
+      # EEC-95 payment cutover: does this process execute money (the payment routes, jobs, command consumers and
+      # provider adapters)? true here means the single-process monolith (Railway, local development, the saga tests).
+      # The compose and Kubernetes stacks set it to false: services/payment executes, and this process keeps campaign's
+      # side and its read of the escrow. docs/EEC-95-payment-cutover-runbook.md
+      enabled: ${FLAVORS_PAYMENT_EXECUTION_ENABLED:true}
   payout:
     # Independent of collection. Simulation requires explicit opt-in AND an active dev/test profile.
     mode: ${FLAVORS_PAYOUT_MODE:disabled}

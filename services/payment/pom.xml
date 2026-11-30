@@ -15,7 +15,7 @@
     <artifactId>flavors-payment</artifactId>
     <version>0.0.1-SNAPSHOT</version>
     <name>flavors-payment</name>
-    <description>Payment service staging (EEC-104)</description>
+    <description>Payment service: executes every money action (EEC-104, EEC-95 payment cutover)</description>
 
     <properties>
         <java.version>25</java.version>
@@ -91,13 +91,19 @@
             <artifactId>testcontainers-postgresql</artifactId>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-rabbitmq</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
         <finalName>service</finalName>
         <plugins>
-            <!-- The live payment routes still belong to backend. Compile the exact same domain sources
-                 for the staged service until the corresponding controllers and workers can move. -->
+            <!-- Compile the exact same payment domain sources the monolith has (one tree, no second copy). The monolith
+                 runs them only when flavors.payment.execution.enabled is true; this service always does. Moving the
+                 sources here and out of backend waits for the split databases (P3): the monolith's saga tests need them. -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-resources-plugin</artifactId>

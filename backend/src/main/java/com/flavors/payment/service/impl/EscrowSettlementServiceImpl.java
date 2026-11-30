@@ -5,6 +5,7 @@ import com.flavors.contracts.events.v1.PaymentCommandRejectedV1;
 import com.flavors.contracts.events.v1.PaymentDisputeSettledV1;
 import com.flavors.contracts.events.v1.PaymentEscrowReleasedV1;
 import com.flavors.payment.api.EscrowStatus;
+import com.flavors.payment.config.ConditionalOnPaymentExecution;
 import com.flavors.payment.entity.EscrowDisputeSettlement;
 import com.flavors.payment.entity.EscrowPayment;
 import com.flavors.payment.entity.EscrowRefundOperation;
@@ -50,6 +51,7 @@ import org.springframework.transaction.support.TransactionOperations;
  * that confirm at the same moment settle the escrow once (design race R17).
  */
 @Service
+@ConditionalOnPaymentExecution
 public class EscrowSettlementServiceImpl implements EscrowSettlementService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(EscrowSettlementServiceImpl.class);

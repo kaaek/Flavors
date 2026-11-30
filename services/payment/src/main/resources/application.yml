@@ -1,6 +1,11 @@
 spring:
   application:
     name: payment-service
+  task:
+    scheduling:
+      # The payout, refund and reconciliation jobs call the provider; the outbox relay must not wait behind them.
+      pool:
+        size: 4
   datasource:
     url: jdbc:postgresql://${PGHOST}:${PGPORT}/${PGDATABASE}
     username: ${PGUSER}
@@ -18,6 +23,9 @@ spring:
     port: ${RABBITMQ_PORT:5672}
     username: ${RABBITMQ_USER:guest}
     password: ${RABBITMQ_PASSWORD:guest}
+    virtual-host: ${RABBITMQ_VHOST:/}
+    # The outbox relay marks a row published only after the broker confirmed it.
+    publisher-confirm-type: correlated
 
 server:
   port: ${PORT:8080}
@@ -45,8 +53,10 @@ management:
 flavors:
   platform:
     outbox:
-      # Backend already relays the shared outbox while it owns payment execution.
-      relay-enabled: false
+      # Payment relays what it writes (payment.escrow-held, payment.release-authorized, ...). Until the databases are
+      # split (P3) the outbox table is shared with the monolith, which keeps relaying campaign's own rows. Both relays
+      # are safe: one Postgres advisory lock lets one of them publish at a time, oldest row first.
+      relay-enabled: ${FLAVORS_OUTBOX_RELAY_ENABLED:true}
     revocation:
       enabled: ${FLAVORS_REVOCATION_ENABLED:false}
     security:
@@ -59,9 +69,16 @@ flavors:
     key: ${FLAVORS_INTERNAL_KEY:}
   app:
     base-url: ${FLAVORS_APP_BASE_URL:http://localhost:8088}
+  payment:
+    # This service owns payment execution (routes, jobs, queue consumers). The monolith runs the same switch off.
+    execution:
+      enabled: ${FLAVORS_PAYMENT_EXECUTION_ENABLED:true}
   payout:
+    # Must equal the monolith's during the cutover: an owner with another provider refuses to continue a payment the
+    # other one started (docs/EEC-95-payment-cutover-runbook.md).
     mode: ${FLAVORS_PAYOUT_MODE:disabled}
   whish:
+    # Fails closed here (the monolith's own default is mock): set WHISH_MODE explicitly, the same as the monolith's.
     mode: ${WHISH_MODE:disabled}
     base-url: ${WHISH_BASE_URL:}
     channel: ${WHISH_CHANNEL:}

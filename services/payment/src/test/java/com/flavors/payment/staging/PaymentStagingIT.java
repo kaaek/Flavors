@@ -1,27 +1,17 @@
 package com.flavors.payment.staging;
 
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.flavors.contracts.internal.v1.InternalCampaignsV1;
-import com.flavors.payment.controller.AdminPayoutController;
-import com.flavors.payment.controller.BrandPaymentController;
-import com.flavors.payment.controller.DemoCheckoutController;
-import com.flavors.payment.controller.PaymentCallbackController;
-import com.flavors.payment.messaging.PaymentMessaging;
-import com.flavors.payment.service.impl.EscrowPayoutJob;
-import com.flavors.payment.service.impl.PaymentReconciliationJob;
-import com.flavors.platform.outbox.OutboxRelay;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -30,12 +20,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -56,9 +45,7 @@ class PaymentStagingIT {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
-    @Autowired ApplicationContext application;
     @MockitoBean JwtDecoder decoder;
-    @LocalServerPort int port;
 
     @DynamicPropertySource
     static void configureCampaign(DynamicPropertyRegistry registry) throws IOException {
@@ -115,23 +102,47 @@ class PaymentStagingIT {
     }
 
     @Test
-    void deploymentIsReadyWithoutRegisteringMoneyRoutesWorkersOrConsumers() throws Exception {
+    void theMoneyRoutesAreServedHereBehindTheRoleRulesTheMonolithHad() throws Exception {
         mvc.perform(get("/actuator/health/liveness")).andExpect(status().isOk());
         mvc.perform(get("/actuator/health/readiness")).andExpect(status().isOk());
-        mvc.perform(get("/api/public/payments/demo").param("externalId", "demo:staged"))
+        long brand = user("BRAND");
+        long admin = user("ADMIN");
+        allowToken("brand", brand, "BRAND");
+        allowToken("creator", user("CREATOR"), "CREATOR");
+        allowToken("admin-password-only", admin, "ADMIN");
+        when(decoder.decode("admin-mfa")).thenReturn(Jwt.withTokenValue("admin-mfa").header("alg", "RS256")
+                .subject(Long.toString(admin)).claim("email", "admin@example.test").claim("role", "ADMIN")
+                .claim("mfa", true).build());
+
+        // Pay: a brand's login and an Idempotency-Key are required.
+        String pay = "/api/brand/campaigns/1/payment";
+        // Without a login the request is refused (the CSRF check answers first for a browser-style POST, the token-less
+        // login check for the rest); with a valid CSRF token the answer is the 401 the SPA acts on.
+        mvc.perform(post(pay)).andExpect(status().isForbidden());
+        mvc.perform(post(pay).with(csrf())).andExpect(status().isUnauthorized());
+        mvc.perform(post(pay).header("Authorization", "Bearer creator")).andExpect(status().isForbidden());
+        mvc.perform(post(pay).header("Authorization", "Bearer brand")).andExpect(status().isBadRequest());
+
+        // Payout review evidence: an admin with the second factor only.
+        String review = "/api/admin/payouts/1/review-evidence";
+        String evidence = "{\"evidenceReference\":\"ticket-1\",\"finding\":\"checked with the provider\"}";
+        mvc.perform(post(review).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(evidence))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post(review).header("Authorization", "Bearer brand").contentType(MediaType.APPLICATION_JSON)
+                .content(evidence)).andExpect(status().isForbidden());
+        mvc.perform(post(review).header("Authorization", "Bearer admin-password-only")
+                .contentType(MediaType.APPLICATION_JSON).content(evidence)).andExpect(status().isForbidden());
+        mvc.perform(post(review).header("Authorization", "Bearer admin-mfa").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"evidenceReference\":\"\",\"finding\":\"\"}")).andExpect(status().isBadRequest());
+
+        // The provider's callback and the payer's return are public, and an unknown reference changes and reveals nothing.
+        mvc.perform(get("/api/public/payments/callback").param("externalId", "demo:unknown"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/public/payments/return").param("externalId", "demo:unknown"))
+                .andExpect(status().isFound())
+                .andExpect(header().string("Location", "/brand/campaigns?payment=pending"));
+        mvc.perform(get("/api/public/payments/demo").param("externalId", "demo:unknown"))
                 .andExpect(status().isNotFound());
-        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
-                + "/api/public/payments/demo?externalId=demo:staged")).build();
-        try (var client = HttpClient.newHttpClient()) {
-            assertThat(client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(404);
-        }
-        for (Class<?> component : new Class<?>[]{
-                BrandPaymentController.class, DemoCheckoutController.class, PaymentCallbackController.class,
-                AdminPayoutController.class, PaymentReconciliationJob.class, EscrowPayoutJob.class,
-                PaymentMessaging.class, OutboxRelay.class
-        }) {
-            assertThat(application.getBeansOfType(component)).isEmpty();
-        }
     }
 
     private long user(String role) {

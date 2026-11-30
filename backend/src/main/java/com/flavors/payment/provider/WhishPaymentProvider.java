@@ -1,5 +1,6 @@
 package com.flavors.payment.provider;
 
+import com.flavors.payment.config.ConditionalOnPaymentExecution;
 import com.flavors.payment.config.WhishProperties;
 import com.flavors.exception.PaymentProviderException;
 import java.math.BigDecimal;
@@ -23,6 +24,7 @@ import tools.jackson.databind.json.JsonMapper;
  * Credentials are sent as headers and never logged.
  */
 @Component
+@ConditionalOnPaymentExecution
 @ConditionalOnExpression("'${flavors.whish.mode:mock}' != 'mock' and '${flavors.whish.mode:mock}' != 'disabled' and '${flavors.whish.mode:mock}' != 'demo'")
 public class WhishPaymentProvider implements PaymentProvider {
 

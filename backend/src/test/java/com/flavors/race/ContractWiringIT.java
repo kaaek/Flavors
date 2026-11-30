@@ -27,8 +27,11 @@ import org.springframework.context.annotation.Import;
  * the broker just does not route it. These tests read the same {@code Declarables} the application declares on RabbitMQ
  * and the same {@code EventConsumer}s that handle the messages, for every contract in {@code libs/contracts}.
  *
- * <p>The payment consumers run in the monolith until the payment cutover; when they move to {@code services/payment}, the
- * "every command has exactly one executor" check moves with them.
+ * <p>Since the payment cutover the payment consumers run in {@code services/payment}, and the check "every command has
+ * exactly one executor" moved with them ({@code PaymentCutoverWiringIT} there). The monolith configured as in the compose
+ * and Kubernetes stacks has none ({@code PaymentCutoverBackendIT}); this class runs the monolith with its payment
+ * execution switched on (the default: the single-process monolith, which is also the rollback), so the three wiring checks
+ * below still cover payment's consumers in that mode.
  */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest
@@ -83,17 +86,6 @@ class ContractWiringIT {
                     }
                 }
             }
-        }
-    }
-
-    @Test
-    void everyCommandHasExactlyOneExecutor() {
-        for (Entry entry : ContractCatalog.messages()) {
-            if (!entry.isCommand()) {
-                continue;
-            }
-            long executors = consumers.stream().filter(c -> c.accepts(entry.messageType())).count();
-            assertThat(executors).as("executors of command " + entry.messageType()).isEqualTo(1);
         }
     }
 

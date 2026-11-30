@@ -54,6 +54,16 @@ spec:
             - name: SPRING_RABBITMQ_PASSWORD
               valueFrom:
                 secretKeyRef: { name: flavors-secrets, key: rabbitmq-password }
+            # EEC-95 payment cutover: the payment service executes every money action (its Deployment sets this to
+            # true). Off here, the monolith registers no payment route, job, queue listener or provider; campaign keeps
+            # its reads of the escrow. Rollback = true here, scale `payment` to 0 and point the `payment` Service back at
+            # `backend` (docs/EEC-95-payment-cutover-runbook.md).
+            - name: FLAVORS_PAYMENT_EXECUTION_ENABLED
+              value: "false"
+            # The payer is sent back to the app at this address (the demo checkout builds its URL from it). Same value on
+            # both deployments; the monolith reads it only while payment execution is on.
+            - name: FLAVORS_APP_BASE_URL
+              value: http://flavors.local
           resources:
             requests: { cpu: 200m, memory: 512Mi }
             limits: { memory: 1Gi }

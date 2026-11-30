@@ -1,6 +1,7 @@
 package com.flavors.payment.service.impl;
 
 import com.flavors.dto.CurrentUser;
+import com.flavors.payment.config.ConditionalOnPaymentExecution;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import com.flavors.payment.provider.PayoutRequest;
@@ -44,6 +45,7 @@ import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
+@ConditionalOnPaymentExecution
 public class EscrowPayoutServiceImpl implements EscrowPayoutService {
     private static final Logger LOGGER = LoggerFactory.getLogger(EscrowPayoutServiceImpl.class);
     private static final Duration LEASE = Duration.ofMinutes(2);

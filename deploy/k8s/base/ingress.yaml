@@ -42,10 +42,12 @@ spec:
             pathType: ImplementationSpecific
             backend:
               service: { name: payment, port: { number: 8080 } }
+          # EEC-53 creator payment tracking reads campaign data in-process (CreatorPaymentCampaigns), so it is served by the
+          # monolith, not by the payment service, until the bounded campaign metadata contract exists (P3).
           - path: /api/creator/payments(/|$)
             pathType: ImplementationSpecific
             backend:
-              service: { name: payment, port: { number: 8080 } }
+              service: { name: campaign, port: { number: 8080 } }
           - path: /api/public/payments(/|$)
             pathType: ImplementationSpecific
             backend:

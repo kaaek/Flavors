@@ -1,5 +1,6 @@
 package com.flavors.payment.provider;
 
+import com.flavors.payment.config.ConditionalOnPaymentExecution;
 import java.net.URI;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -10,6 +11,7 @@ import org.springframework.stereotype.Component;
 
 /** Local checkout with fixed test cards and immutable outcomes for each attempt. */
 @Component
+@ConditionalOnPaymentExecution
 @ConditionalOnProperty(name = "flavors.whish.mode", havingValue = "demo")
 public class DemoPaymentProvider implements PaymentProvider {
 

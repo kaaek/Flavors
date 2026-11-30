@@ -3,6 +3,7 @@ package com.flavors.payment.service.impl;
 import com.flavors.contracts.commands.v1.RefundEscrowV1;
 import com.flavors.contracts.events.v1.PaymentEscrowRefundedV1;
 import com.flavors.payment.api.EscrowStatus;
+import com.flavors.payment.config.ConditionalOnPaymentExecution;
 import com.flavors.payment.entity.EscrowPayment;
 import com.flavors.payment.entity.EscrowRefundOperation;
 import com.flavors.payment.entity.PaymentTransaction;
@@ -30,6 +31,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
+@ConditionalOnPaymentExecution
 public class EscrowRefundServiceImpl implements EscrowRefundService {
 
     private static final Set<String> REFUND_REASONS = Set.of(

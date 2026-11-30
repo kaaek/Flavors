@@ -1,10 +1,12 @@
 package com.flavors.payment.service.impl;
 
+import com.flavors.payment.config.ConditionalOnPaymentExecution;
 import com.flavors.payment.service.EscrowPayoutService;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 @Component
+@ConditionalOnPaymentExecution
 public class EscrowPayoutJob {
     private final EscrowPayoutService payouts;
     public EscrowPayoutJob(EscrowPayoutService payouts) { this.payouts = payouts; }
