@@ -1640,8 +1640,10 @@ expose engagement only. With zero redemptions, attributed revenue is zero, ROI i
 ## 27. Notification service (EEC-103)
 
 `services/notification` owns the write side of the shared `notification` table (same database, Flyway off:
-backend still applies the shared schema). It has no endpoints yet: reading notifications and marking them
-as read are EEC-59. The gateway and Kubernetes already route `/api/notifications` to it for that.
+backend still applies the shared schema): the table, the entity, the repository with its "newest first" query,
+the write port and an event consumer. It has no endpoints: reading notifications, marking them as read, the
+unread count, the `/api/notifications/**` route (still the monolith in the gateway and Kubernetes) and the
+screen are EEC-59.
 
 The service consumes the committed `CampaignStatusChangedV1` transition to `PROOF_SUBMITTED` and writes a
 notification for the brand. RabbitMQ redeliveries are deduplicated in the shared `inbox` table.

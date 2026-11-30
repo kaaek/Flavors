@@ -7,6 +7,7 @@ import com.flavors.contracts.EventEnvelope;
 import com.flavors.contracts.Exchanges;
 import com.flavors.contracts.events.v1.CampaignStatusChangedV1;
 import com.flavors.platform.outbox.EventCodec;
+import com.flavors.repository.NotificationRepository;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -50,6 +51,7 @@ class NotificationIT {
     @Autowired JdbcTemplate jdbc;
     @Autowired RabbitTemplate rabbit;
     @Autowired EventCodec codec;
+    @Autowired NotificationRepository notifications;
 
     private long brand;
     private long creator;
@@ -90,17 +92,18 @@ class NotificationIT {
                         """, Long.class, NotificationMessaging.QUEUE, marker)).isOne());
 
         assertThat(notifications(brand)).containsExactly(
-                "ESCROW_HELD|Payment held.",
-                "PROOF_SUBMITTED|The delivery proof for campaign Launch is ready to review.");
+                "PROOF_SUBMITTED|The delivery proof for campaign Launch is ready to review.",
+                "ESCROW_HELD|Payment held.");
         assertThat(notifications(creator)).isEmpty();
         assertThat(jdbc.queryForObject("SELECT campaign_id FROM notification WHERE type = 'PROOF_SUBMITTED'",
                 Long.class)).isEqualTo(campaign);
     }
 
+    /** Through the moved "newest first" query, which EEC-59 will serve. */
     private List<String> notifications(long userId) {
-        return jdbc.queryForList("""
-                SELECT type || '|' || message FROM notification WHERE user_id = ? ORDER BY id
-                """, String.class, userId);
+        return notifications.findByUserIdOrderByCreatedAtDesc(userId).stream()
+                .map(n -> n.getType() + "|" + n.getMessage())
+                .toList();
     }
 
     private long user(String role) {
@@ -109,9 +112,11 @@ class NotificationIT {
                 """, Long.class, UUID.randomUUID() + "@example.com", role);
     }
 
+    /** An hour old, so "newest first" never depends on the database and test clocks agreeing. */
     private void legacyNotification(long userId, String type, String message) {
         jdbc.update("""
-                INSERT INTO notification (user_id, campaign_id, type, message) VALUES (?, ?, ?, ?)
+                INSERT INTO notification (user_id, campaign_id, type, message, created_at)
+                VALUES (?, ?, ?, ?, now() - interval '1 hour')
                 """, userId, campaign, type, message);
     }
 

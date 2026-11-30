@@ -74,8 +74,10 @@ metadata:
     app.kubernetes.io/part-of: flavors
     flavors.io/tier: service
 spec:
+  # STRANGLER: /api/notifications still goes to the monolith. EEC-59 adds the read endpoints to the notification
+  # service and changes this selector to `notification` (EEC-103 is the write side only: it has no endpoints).
   selector:
-    app.kubernetes.io/name: notification
+    app.kubernetes.io/name: backend
   ports:
     - name: http
       port: 8080

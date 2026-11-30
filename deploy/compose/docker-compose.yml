@@ -7,7 +7,8 @@
 # Always on: one Postgres per service (+ one for the monolith), RabbitMQ, the monolith (`backend`), `identity`
 # (since EEC-95 P1a: logins are JWTs it issues), `brand`, `proof`, `payment` (since the EEC-95 payment cutover: it
 # executes every money action and the gateway routes the public payment URLs to it), `offer`, `creator`,
-# `notification` (EEC-103: the gateway routes /api/notifications to it), `web`, `gateway`.
+# `notification` (EEC-103: it consumes events and writes notifications; /api/notifications still goes to the
+# monolith until EEC-59 adds the read endpoints), `web`, `gateway`.
 # `campaign` is still a placeholder behind the `services` profile: the campaign core runs in `backend` until it is
 # extracted (EEC-112).
 # Money-flow end-to-end run (EEC-95 P2b): bring the stack up with the demo gateway and simulated payouts, then

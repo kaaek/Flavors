@@ -19,7 +19,8 @@ Every Java workload has startup, liveness (`/actuator/health/liveness`) and read
 uses the image tag `placeholder-not-built` and has `replicas: 0`, so the base applies cleanly, and its Service points at
 the monolith (`selector: app.kubernetes.io/name: backend`), so every route keeps working. **Strangler cutover for one
 service:** build its image, set its Deployment's `replicas: 1`, and change its Service selector from `backend` to the
-service name. Notification (EEC-103) runs with one replica on the shared `monolith-db`; payment is real since the EEC-95
+service name. Notification (EEC-103) runs with one replica on the shared `monolith-db` and only consumes events; its
+Service still points at the monolith until EEC-59 adds the read endpoints. Payment is real since the EEC-95
 payment cutover (see [the runbook](../../docs/EEC-95-payment-cutover-runbook.md) for the order of a live cutover).
 `web` and `backend` need images too (step 3) but are real today.
 
