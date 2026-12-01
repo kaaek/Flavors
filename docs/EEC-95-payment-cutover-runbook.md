@@ -27,6 +27,9 @@ split databases (P3).
 Never run two processes with the switch `true` against one broker unless a rollback is in progress. The command queues are
 single-active-consumer, so only one of them would consume; both would still run the jobs.
 
+For EEC-110, apply the backend Flyway migration V22 before starting the updated payment service. It adds the payout
+authorization failure counter (zero for existing operations) and its last-alert time.
+
 ## Same provider settings on both deployments
 
 `WHISH_MODE` and `FLAVORS_PAYOUT_MODE` must be **identical** on `backend` and `payment`, and `FLAVORS_APP_BASE_URL` too. An
@@ -203,5 +206,4 @@ the replay only writes the missing notifications. Inspect `notification.events-i
   calls to payment's API in P3 (`campaignsReadOfTheEscrow...` is the test to turn into the contract test).
 * Per-service databases and a limited database role for payment (P3). Until then the payment service connects to the
   monolith's database as the monolith's user.
-* The pre-dispatch "alert after 10 tries" and the per-job advisory lock for Timers B and C remain follow-ups.
 * Deleting the payment executors' sources from `backend` (they are gated off, not deleted; the in-process saga suite needs them).

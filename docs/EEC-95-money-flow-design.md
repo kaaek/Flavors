@@ -376,6 +376,10 @@ null, older than 2 minutes. It replaces the join at `PaymentTransactionRepositor
   It must answer `authorized=true` with the same `source`, `submissionId`, `reviewId` or `disputeId`. If campaign
   disagrees, times out or is unreachable, **do not dispatch**: release the lease, retry next minute, and alert after 10
   tries. Queries (`UNKNOWN`/`SUBMITTED`) skip this check, because a query moves no money.
+  EEC-110 records the failure streak on the payout operation under payment's existing locks. From the tenth failure the
+  shared `StuckOperationAlert` (EEC-108) logs one ERROR line and an audit event, repeated at most once a day, and the
+  admin payment-monitoring view flags the payout for manual review. A dispatch prepared with a valid check resets the
+  streak. The implementation checks before acquiring a lease.
 - **Own claim, then the provider call outside any transaction** (unchanged, `:115-125`).
 - **Apply:** a local transaction locks escrow, then the operation. If the claim matches (lease token and identity),
   **always record the provider result**. Do not re-run eligibility (this fixes `:185`).
@@ -694,7 +698,7 @@ for these cross-domain filters after extraction. See [package boundaries](packag
 | T24 | Given an active campaign removed, then `REMOVED`, a refund operation, offer not live, storefront entry gone, audit with the admin and reason (TC-F22.1.1); a second removal gives 409 (TC-F22.1.3) | S7 |
 | T25 | Given cancel `BEFORE_WORK` from `ACTIVE`, then `CANCELLED`, `FULL_REFUND`, a warning to the canceller, escrow `REFUNDED` after confirmation (TC-F9.1.2) | S6 |
 | T26 | Given dispute settled or refunded, then campaign `money_outcome` is set, so EEC-96 can evaluate TC-F1.4.4-6 | S6, S8 |
-| T27 | Nightly cross-check: given injected divergence (escrow `HELD`, campaign `EXPIRED`), then it is reported (audit + admin alert) and never auto-fixed | R3 safety net |
+| T27 ✅ | Nightly cross-check: given injected divergence (escrow `HELD`, campaign `EXPIRED`), then it is reported (audit + admin alert) and never auto-fixed | R3 safety net |
 | T28 | Given the RabbitMQ broker is down for 5 minutes, then the outbox backlog drains in order after recovery, with no loss | relay |
 
 ## 5. Which monolith lock behaviour each guard replaces

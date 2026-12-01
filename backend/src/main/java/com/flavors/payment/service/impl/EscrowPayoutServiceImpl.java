@@ -23,6 +23,7 @@ import com.flavors.payment.repository.EscrowPaymentRepository;
 import com.flavors.payment.repository.EscrowReleaseOperationRepository;
 import com.flavors.payment.repository.PaymentTransactionRepository;
 import com.flavors.service.AuditLogger;
+import com.flavors.service.StuckOperationAlert;
 import com.flavors.payment.service.EscrowPayoutService;
 import com.flavors.payment.service.EscrowSettlementService;
 import com.flavors.util.Money;
@@ -31,6 +32,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -66,28 +68,16 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
     @Autowired
     public EscrowPayoutServiceImpl(CampaignFacade campaigns, EscrowPaymentRepository escrows,
             EscrowReleaseOperationRepository operations, PaymentTransactionRepository transactions,
-            AuditLogger audit, OutboxWriter outbox, PayoutProvider provider, TransactionOperations tx,
-            EscrowSettlementService settlements) {
-        this(campaigns, escrows, operations, transactions, audit, outbox, provider, tx, Clock.systemUTC(), settlements);
-    }
-
-    /** Without the settlement service: a payout of a dispute's share cannot finish (it fails loudly). */
-    public EscrowPayoutServiceImpl(CampaignFacade campaigns, EscrowPaymentRepository escrows,
-            EscrowReleaseOperationRepository operations, PaymentTransactionRepository transactions,
-            AuditLogger audit, OutboxWriter outbox, PayoutProvider provider, TransactionOperations tx) {
-        this(campaigns, escrows, operations, transactions, audit, outbox, provider, tx, Clock.systemUTC(), null);
+            AuditLogger audit, OutboxWriter outbox, PayoutProvider provider,
+            TransactionOperations tx, EscrowSettlementService settlements) {
+        this(campaigns, escrows, operations, transactions, audit, outbox, provider, tx,
+                Clock.systemUTC(), settlements);
     }
 
     EscrowPayoutServiceImpl(CampaignFacade campaigns, EscrowPaymentRepository escrows,
             EscrowReleaseOperationRepository operations, PaymentTransactionRepository transactions,
-            AuditLogger audit, OutboxWriter outbox, PayoutProvider provider, TransactionOperations tx, Clock clock) {
-        this(campaigns, escrows, operations, transactions, audit, outbox, provider, tx, clock, null);
-    }
-
-    EscrowPayoutServiceImpl(CampaignFacade campaigns, EscrowPaymentRepository escrows,
-            EscrowReleaseOperationRepository operations, PaymentTransactionRepository transactions,
-            AuditLogger audit, OutboxWriter outbox, PayoutProvider provider, TransactionOperations tx, Clock clock,
-            EscrowSettlementService settlements) {
+            AuditLogger audit, OutboxWriter outbox, PayoutProvider provider,
+            TransactionOperations tx, Clock clock, EscrowSettlementService settlements) {
         this.campaigns = campaigns; this.escrows = escrows; this.operations = operations;
         this.transactions = transactions; this.audit = audit; this.outbox = outbox;
         this.provider = provider; this.tx = tx; this.clock = clock; this.settlements = settlements;
@@ -123,14 +113,15 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
         var escrow = escrows.findById(snapshot.getEscrowId()).orElseThrow();
         // Pre-dispatch check (saga S4, fail closed): before money can leave, campaign must still say this release is
         // authorized, and for the same submission and review. Only a dispatch needs it: a query moves no money. Nothing is
-        // leased yet, so a "no" leaves the operation exactly as it was and the next run asks again. Authorization is
+        // leased yet, so a "no" records only the failed check and the next run asks again. Authorization is
         // irrevocable on campaign (nothing can revoke it after this answer), so the answer cannot go stale.
-        boolean dispatching = snapshot.getStatus() == PayoutStatus.AUTHORIZED
-                || (snapshot.getStatus() == PayoutStatus.FAILED && snapshot.isRetryable());
         Long creatorId = null;
-        if (dispatching) {
+        if (requiresDispatch(snapshot)) {
             creatorId = authorizedCreator(escrow.getCampaignId(), snapshot);
-            if (creatorId == null) return false;
+            if (creatorId == null) {
+                tx.executeWithoutResult(s -> recordFailedAuthorizationCheck(escrow.getId(), snapshot));
+                return false;
+            }
         }
         Long payee = creatorId;
         UUID token = UUID.randomUUID();
@@ -168,7 +159,7 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
                     operation.getId(), campaignId, e.getClass().getSimpleName());
             return null;
         }
-        boolean same = state.authorized() && state.creatorId() != null
+        boolean same = state != null && state.authorized() && state.creatorId() != null
                 && operation.getAuthorizationSource().name().equals(state.source())
                 && Objects.equals(operation.getSubmissionId(), state.submissionId())
                 && Objects.equals(operation.getReviewId(), state.reviewId())
@@ -180,10 +171,40 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
                         : operation.getOriginalAmountCents() == state.agreedPriceCents());
         if (!same) {
             LOGGER.warn("Payout {} not dispatched: campaign {} does not confirm this release (authorized={}); "
-                    + "retried later.", operation.getId(), campaignId, state.authorized());
+                    + "retried later.", operation.getId(), campaignId, state != null && state.authorized());
             return null;
         }
         return state.creatorId();
+    }
+
+    private void recordFailedAuthorizationCheck(long escrowId, EscrowReleaseOperation snapshot) {
+        var escrow = escrows.findByIdForUpdate(escrowId).orElseThrow();
+        var operation = operations.findByEscrowIdForUpdate(escrowId).orElseThrow();
+        // A response from before a concurrent dispatch belongs to the previous failure streak.
+        if (!Objects.equals(operation.getId(), snapshot.getId())
+                || operation.getDispatchAttempts() != snapshot.getDispatchAttempts()
+                || !requiresDispatch(operation)) {
+            return;
+        }
+        operation.recordAuthorizationCheckFailure();
+        // EEC-110 T15: the same stuck-operation rule and alert as a stuck refund (EEC-108). The monitoring view shows it.
+        Instant now = now();
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("campaignId", escrow.getCampaignId());
+        details.put("escrowId", escrow.getId());
+        details.put("operationId", operation.getId());
+        details.put("failedChecks", operation.getAuthorizationCheckFailures());
+        if (StuckOperationAlert.raiseIfDue("payout pre-dispatch check", operation.getAuthorizationCheckFailures(), false,
+                operation.getAuthorizationCheckAlertedAt(), now, details)) {
+            operation.markAuthorizationCheckAlerted(now);
+            audit.record("PAYOUT_AUTHORIZATION_CHECK_FAILED", "escrow_release_operation", operation.getId(),
+                    details);
+        }
+    }
+
+    private static boolean requiresDispatch(EscrowReleaseOperation operation) {
+        return operation.getStatus() == PayoutStatus.AUTHORIZED
+                || (operation.getStatus() == PayoutStatus.FAILED && operation.isRetryable());
     }
 
     private Preparation prepare(long campaignId, long escrowId, long operationId, UUID token, Long creatorId) {
@@ -198,8 +219,7 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
                 || (operation.getPayoutProvider() != null && !operation.getPayoutProvider().equals(provider.name()))) {
             return null;
         }
-        boolean dispatch = operation.getStatus() == PayoutStatus.AUTHORIZED
-                || (operation.getStatus() == PayoutStatus.FAILED && operation.isRetryable());
+        boolean dispatch = requiresDispatch(operation);
         if (!dispatch && operation.getStatus() != PayoutStatus.UNKNOWN && operation.getStatus() != PayoutStatus.SUBMITTED) {
             return null;
         }

@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.flavors.TestcontainersConfiguration;
 import com.flavors.campaign.api.CampaignFacade;
 import com.flavors.campaign.api.CampaignUnavailableException;
+import com.flavors.campaign.api.ReleaseAuthorizationState;
 import com.flavors.campaign.dto.ProofReviewRequest;
 import com.flavors.campaign.enums.ProofReviewDecision;
 import com.flavors.campaign.service.CampaignCancellationService;
@@ -14,6 +15,7 @@ import com.flavors.exception.CampaignCancellationException;
 import com.flavors.contracts.commands.v1.FreezeEscrowV1;
 import com.flavors.exception.DeliveryProofConflictException;
 import com.flavors.payment.provider.PayoutRequest;
+import com.flavors.payment.api.PaymentMonitoring;
 import com.flavors.payment.provider.PayoutResult;
 import com.flavors.payment.provider.SimulatedPayoutProvider;
 import com.flavors.payment.service.EscrowCommandService;
@@ -21,6 +23,7 @@ import com.flavors.payment.service.EscrowPayoutService;
 import com.flavors.platform.messaging.testing.InProcessBus;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -53,6 +56,7 @@ import org.springframework.test.context.ActiveProfiles;
 class PayoutDispatchRecheckIT {
 
     static final AtomicBoolean CAMPAIGN_DOWN = new AtomicBoolean();
+    static final AtomicBoolean CAMPAIGN_DENIES_RELEASE = new AtomicBoolean();
     static final AtomicInteger CHECKS = new AtomicInteger();
 
     @TestConfiguration(proxyBeanMethods = false)
@@ -67,6 +71,9 @@ class PayoutDispatchRecheckIT {
                             CHECKS.incrementAndGet();
                             if (CAMPAIGN_DOWN.get()) {
                                 throw new CampaignUnavailableException("campaign did not answer in time (test)", null);
+                            }
+                            if (CAMPAIGN_DENIES_RELEASE.get()) {
+                                return new ReleaseAuthorizationState(false, null, null, null, null, 0, 0);
                             }
                         }
                         try {
@@ -87,6 +94,7 @@ class PayoutDispatchRecheckIT {
     static class SpyProvider extends SimulatedPayoutProvider {
         final AtomicInteger submits = new AtomicInteger();
         volatile Runnable whileTheTransferIsInFlight;
+        boolean rejectDispatch;
 
         @Override
         public PayoutResult submit(PayoutRequest request) {
@@ -95,7 +103,8 @@ class PayoutDispatchRecheckIT {
             if (hook != null) {
                 hook.run();
             }
-            return super.submit(request);
+            return rejectDispatch ? new PayoutResult(PayoutResult.Outcome.FAILED, request, null, true)
+                    : super.submit(request);
         }
     }
 
@@ -106,13 +115,16 @@ class PayoutDispatchRecheckIT {
     @Autowired SpyProvider provider;
     @Autowired InProcessBus bus;
     @Autowired JdbcTemplate jdbc;
+    @Autowired PaymentMonitoring monitoring;
 
     @BeforeEach
     void settle() {
         CAMPAIGN_DOWN.set(false);
+        CAMPAIGN_DENIES_RELEASE.set(false);
         CHECKS.set(0);
         provider.submits.set(0);
         provider.whileTheTransferIsInFlight = null;
+        provider.rejectDispatch = false;
         bus.reset();
         bus.drain();
     }
@@ -122,9 +134,20 @@ class PayoutDispatchRecheckIT {
         Fixture f = approvedRelease();
         CAMPAIGN_DOWN.set(true);
 
-        for (int attempt = 0; attempt < 12; attempt++) { // more than the ten tries after which operations is alerted
-            assertThat(payouts.processOperation(f.operation())).isFalse();
-        }
+        // EEC-110 T15: the stuck-operation alert of EEC-108 (an ERROR log line, at most once a day) after ten failed
+        // checks, and the admin payment-monitoring view flags the payout.
+        failChecks(f, 9);
+        assertThat(operation(f, "authorization_check_alerted_at")).isNull();
+        assertThat(alertAudits(f)).isZero();
+        assertThat(flaggedInMonitoring(f)).isFalse();
+        failChecks(f, 1);
+        Object alertedAt = operation(f, "authorization_check_alerted_at");
+        assertThat(alertedAt).isNotNull();
+        assertThat(alertAudits(f)).isOne();
+        assertThat(flaggedInMonitoring(f)).isTrue();
+        failChecks(f, 2);
+        assertThat(operation(f, "authorization_check_alerted_at")).isEqualTo(alertedAt);
+        assertThat(alertAudits(f)).isOne();
 
         assertThat(CHECKS.get()).isEqualTo(12);
         assertThat(provider.submits.get()).isZero();
@@ -132,6 +155,7 @@ class PayoutDispatchRecheckIT {
         assertThat(operation(f, "lease_token")).isNull();
         assertThat(operation(f, "payment_transaction_id")).isNull();
         assertThat(operation(f, "dispatch_attempts")).isEqualTo(0);
+        assertThat(operation(f, "authorization_check_failures")).isEqualTo(12);
         assertThat(escrow(f)).isEqualTo("HELD");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM payment_transaction WHERE escrow_id = ? AND type = 'RELEASE'",
                 Integer.class, f.escrow())).isZero();
@@ -143,8 +167,35 @@ class PayoutDispatchRecheckIT {
 
         assertThat(provider.submits.get()).isEqualTo(1);
         assertThat(operation(f, "status")).isEqualTo("CONFIRMED");
+        assertThat(operation(f, "authorization_check_failures")).isEqualTo(0);
+        assertThat(operation(f, "authorization_check_alerted_at")).isNull();
+        assertThat(flaggedInMonitoring(f)).isFalse();
         assertThat(escrow(f)).isEqualTo("RELEASED");
         assertThat(campaign(f)).isEqualTo("COMPLETED");
+    }
+
+    @Test
+    void aValidCheckResetsTheStreakBeforeANewDispatchRetry() {
+        Fixture f = approvedRelease();
+        CAMPAIGN_DENIES_RELEASE.set(true);
+        failChecks(f, 10);
+        assertThat(alertAudits(f)).isOne();
+
+        provider.rejectDispatch = true;
+        CAMPAIGN_DENIES_RELEASE.set(false);
+        assertThat(payouts.processOperation(f.operation())).isTrue();
+        assertThat(operation(f, "status")).isEqualTo("FAILED");
+        assertThat(operation(f, "authorization_check_failures")).isEqualTo(0);
+        assertThat(operation(f, "authorization_check_alerted_at")).isNull();
+        jdbc.update("UPDATE escrow_release_operation SET next_attempt_at = now() - interval '1 minute' WHERE id = ?",
+                f.operation());
+
+        CAMPAIGN_DENIES_RELEASE.set(true);
+        failChecks(f, 9);
+        assertThat(alertAudits(f)).isOne();
+        failChecks(f, 1);
+        assertThat(alertAudits(f)).isEqualTo(2);
+        assertThat(provider.submits.get()).isEqualTo(1);
     }
 
     @Test // R12: once the check said yes, no rejection and no freeze command can stop or undo the transfer
@@ -211,6 +262,21 @@ class PayoutDispatchRecheckIT {
     }
 
     // ---- helpers ---------------------------------------------------------------------------------------------------
+
+    private void failChecks(Fixture f, int attempts) {
+        for (int attempt = 0; attempt < attempts; attempt++) {
+            assertThat(payouts.processOperation(f.operation())).isFalse();
+        }
+    }
+
+    private int alertAudits(Fixture f) {
+        return jdbc.queryForObject("SELECT count(*) FROM audit_log WHERE action = ? AND entity_type = ? AND entity_id = ?",
+                Integer.class, "PAYOUT_AUTHORIZATION_CHECK_FAILED", "escrow_release_operation", f.operation());
+    }
+
+    private boolean flaggedInMonitoring(Fixture f) {
+        return monitoring.snapshots(List.of(f.campaign())).get(f.campaign()).needsReview();
+    }
 
     private Fixture approvedRelease() {
         long brand = user("BRAND");
