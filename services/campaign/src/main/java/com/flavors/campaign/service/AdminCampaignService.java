@@ -134,7 +134,7 @@ public class AdminCampaignService {
                     outbox.refundRemovedCampaign(campaign);
 
             default -> {
-                // Completed campaigns require no money operation.
+                // Re-confirmation has no payment window, and completed campaigns need no money operation.
             }
         }
 
@@ -144,7 +144,7 @@ public class AdminCampaignService {
     private CampaignView view(Campaign campaign) {
         boolean removable = switch (campaign.getStatus()) {
             case COMPLETED -> true;
-            case AWAITING_PAYMENT, ACTIVE,
+            case AWAITING_CREATOR_RECONFIRMATION, AWAITING_PAYMENT, ACTIVE,
                  PROOF_SUBMITTED, CORRECTIONS_REQUESTED ->
                     !campaign.isReleaseAuthorized();
             default -> false;

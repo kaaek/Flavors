@@ -622,19 +622,28 @@ brand is "not found" (404), never "forbidden".
   The campaign responses carry `agreedPriceCents`, `paymentDeadline` and `acceptedAt`.
 - **Visibility:** someone else's campaign, an unknown id, and a draft that names the creator all answer `404` (NF-1), so nobody can tell them apart.
   A campaign that exists but can't take this answer (already answered, expired, past the deadline) answers `409`.
-- **Rules** (`CampaignResponseServiceImpl`): the creator's answers need status `AWAITING_CREATOR_RESPONSE`; approve and decline need `COUNTERED`.
-  Both need an open `response_deadline`. A counter-offer must change the price (above 0), the deliverables, or both. It holds the full proposed
-  terms. The unique `counter_offer.campaign_id` is the final guard for one counter-offer per campaign.
+- **Rules** (`CampaignResponseServiceImpl`): initial creator responses need `AWAITING_CREATOR_RESPONSE`, brand decisions need `COUNTERED`,
+  and final creator decisions need `AWAITING_CREATOR_RECONFIRMATION`. Each action uses its phase deadline and is refused at that instant or later.
+  A counter-offer must change the price (above 0), the deliverables, or both. It holds the full proposed terms.
+  The unique `counter_offer.campaign_id` is the final guard for one counter-offer per campaign.
 - **Locking:** every answer loads the campaign row with `findByIdForUpdate` (`PESSIMISTIC_WRITE`) and checks the status and deadline only after
   that, so two calls on the same campaign never both succeed. The two counter-offer reads run in read-only transactions, where PostgreSQL
   refuses `FOR UPDATE`, so they use a plain `findById` with the same visibility filter and no lock.
-- **Outcomes:** accept → `AWAITING_PAYMENT` and Timer B starts. Reject → `REJECTED`. Approve → `AWAITING_PAYMENT` at the counter price with the new
-  deliverables (`Campaign.replaceDeliverables`). Decline → `DECLINED`, nothing is charged.
+- **Outcomes:** direct acceptance starts Timer B and moves to `AWAITING_PAYMENT`. Rejection moves to `REJECTED`.
+  Brand approval applies the proposed terms and waits for creator re-confirmation. The creator confirms those terms through
+  `POST /api/creator/campaigns/{id}/counter-offer/confirm`, which requires a connected account and starts Timer B.
+  Brand decline or creator refusal (`POST /api/creator/campaigns/{id}/counter-offer/refuse`) closes the request as `DECLINED` with no charge.
 - **Connected account (FT-68):** a creator with no social account in status `CONNECTED` can't accept a campaign request. `CampaignResponseServiceImpl.acceptCampaign` answers **409** "Account disconnected" (`SocialAccountDisconnectedException`) until she reconnects, after the status and deadline checks. Reject and counter-offer are not blocked, and the campaign stays `AWAITING_CREATOR_RESPONSE` on a refused accept. Tests: `CampaignResponseServiceImplTest` and `CampaignResponseServiceImplIT`.
-- **Timer A covers the whole negotiation:** the creator and the brand together have 3 days from the send to agree. `CampaignResponseExpirationJob`
-  runs every minute (`flavors.campaign.response-expiration-cron`, zone `Asia/Beirut`) and expires `AWAITING_CREATOR_RESPONSE` and `COUNTERED`
-  requests past `response_deadline`, one campaign per transaction, so one bad row cannot undo the others and two overlapping runs do not
-  notify twice.
+- **Timer A covers three phases:** the initial response gets 3 days from send, the brand gets 3 days from counter-offer submission,
+  and the creator gets 3 days from brand approval to re-confirm. `CampaignResponseExpirationJob` runs every minute
+  (`flavors.campaign.response-expiration-cron`, zone `Asia/Beirut`) and rechecks each candidate under the campaign row lock.
+  The campaign expires in one transaction per row. Timer B continues to run for 3 days from final acceptance.
+- **EEC-73 migration and rollout:** V25 copies the original cutoff into the brand deadline of existing `COUNTERED` campaigns
+  and leaves existing phases and payment timestamps intact. Apply the reserved V23 and V24 migrations first.
+  Roll out compatible Offer, Proof, Payment, and web builds first. Drain requests and stop all old Campaign instances and their Timer A jobs
+  before applying V25. Run the migration and start the new Campaign build before restoring Campaign traffic.
+  Old instances can create counters without the new deadline, apply the old cutoff, or open payment at brand approval.
+  The follower offer and advisory suggestion remain read-only during creator re-confirmation.
 - **Notifications** (constants in `Notification`): the brand is told of an accept, a reject, a counter-offer and an expiry; the creator is told
   when her counter is approved or declined, and when a countered request expires.
 - **Audit:** every answer and every expiry is audited (`CAMPAIGN_ACCEPTED`, `CAMPAIGN_REJECTED`, `COUNTER_OFFER_SUBMITTED`,

@@ -66,7 +66,7 @@ public class Campaign {
     private String name;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 30)
+    @Column(nullable = false, length = 40)
     private CampaignStatus status;
 
     /** The brand's budget: what it offers the creator, in cents. Empty in a draft that has none yet. */
@@ -95,7 +95,10 @@ public class Campaign {
     /** Timer A: {@link #sentAt} + {@link #RESPONSE_WINDOW}. */
     private Instant responseDeadline;
 
-    /** When the campaign was agreed (the creator accepted, or the brand approved her counter-offer). */
+    private Instant brandResponseDeadline;
+    private Instant reconfirmationDeadline;
+
+    /** When the creator accepted directly or re-confirmed the approved terms. */
     private Instant acceptedAt;
 
     /** Timer B: {@link #acceptedAt} + {@link #PAYMENT_WINDOW}. */
@@ -177,7 +180,8 @@ public class Campaign {
             throw new IllegalStateException("Campaign is already removed.");
         }
 
-        if (status != CampaignStatus.AWAITING_PAYMENT
+        if (status != CampaignStatus.AWAITING_CREATOR_RECONFIRMATION
+                && status != CampaignStatus.AWAITING_PAYMENT
                 && status != CampaignStatus.ACTIVE
                 && status != CampaignStatus.PROOF_SUBMITTED
                 && status != CampaignStatus.CORRECTIONS_REQUESTED
@@ -259,18 +263,34 @@ public class Campaign {
         requireStatus(CampaignStatus.AWAITING_CREATOR_RESPONSE);
         requireBeforeDeadline(now);
         this.status = CampaignStatus.COUNTERED;
+        this.brandResponseDeadline = now.plus(RESPONSE_WINDOW);
         this.updatedAt = now;
     }
 
-    /** The brand approves the counter-offer: the agreed price is the counter price (FR-F4.6). */
+    /** Brand approval records the approved price and opens the creator's re-confirmation window. */
     public void approveCounterOffer(Long counterPriceCents, Instant now) {
         requireStatus(CampaignStatus.COUNTERED);
-        requireBeforeDeadline(now);
+        requireBeforeNegotiationDeadline(now);
         if (counterPriceCents == null || counterPriceCents < 0) {
             throw new IllegalArgumentException("Counter-offer price must be non-negative.");
         }
         this.agreedPriceCents = counterPriceCents;
+        this.reconfirmationDeadline = now.plus(RESPONSE_WINDOW);
+        this.status = CampaignStatus.AWAITING_CREATOR_RECONFIRMATION;
+        this.updatedAt = now;
+    }
+
+    public void confirmCounterOffer(Instant now) {
+        requireStatus(CampaignStatus.AWAITING_CREATOR_RECONFIRMATION);
+        requireBeforeNegotiationDeadline(now);
         startPaymentPeriod(now);
+    }
+
+    public void refuseCounterOffer(Instant now) {
+        requireStatus(CampaignStatus.AWAITING_CREATOR_RECONFIRMATION);
+        requireBeforeNegotiationDeadline(now);
+        this.status = CampaignStatus.DECLINED;
+        this.updatedAt = now;
     }
 
     /** The provider confirmed the payment in time: the offer goes live (FR-F7.4). */
@@ -299,24 +319,45 @@ public class Campaign {
     /** The brand declines the counter-offer: the request closes as Declined (FR-F4.4). */
     public void declineCounterOffer(Instant now) {
         requireStatus(CampaignStatus.COUNTERED);
-        requireBeforeDeadline(now);
+        requireBeforeNegotiationDeadline(now);
         this.status = CampaignStatus.DECLINED;
         this.updatedAt = now;
     }
 
     /**
-     * Timer A ran out (FR-F4.5): the creator never answered, or she countered and the brand never decided.
-     * Either way the request ends here and nothing is charged.
+     * The current negotiation window elapsed without a decision. The request ends without a charge.
      */
     public void expireResponse(Instant now) {
-        if (status != CampaignStatus.AWAITING_CREATOR_RESPONSE && status != CampaignStatus.COUNTERED) {
-            throw new IllegalStateException("Campaign is not in the required status.");
-        }
-        if (responseDeadline == null || responseDeadline.isAfter(now)) {
+        Instant deadline = negotiationDeadline();
+        if (deadline == null || deadline.isAfter(now)) {
             throw new IllegalStateException("The response deadline has not passed.");
         }
         this.status = CampaignStatus.EXPIRED;
         this.updatedAt = now;
+    }
+
+    public Instant negotiationDeadline() {
+        return switch (status) {
+            case AWAITING_CREATOR_RESPONSE -> responseDeadline;
+            case COUNTERED -> brandResponseDeadline;
+            case AWAITING_CREATOR_RECONFIRMATION -> reconfirmationDeadline;
+            default -> null;
+        };
+    }
+
+    public Instant getBrandResponseDeadline() {
+        return brandResponseDeadline;
+    }
+
+    public Instant getReconfirmationDeadline() {
+        return reconfirmationDeadline;
+    }
+
+    private void requireBeforeNegotiationDeadline(Instant now) {
+        Instant deadline = negotiationDeadline();
+        if (deadline == null || !deadline.isAfter(now)) {
+            throw new IllegalStateException("The negotiation deadline has passed.");
+        }
     }
 
     /** Swaps in the deliverables of an approved counter-offer. */

@@ -4,6 +4,7 @@ import static com.flavors.payment.provider.DemoPaymentProvider.APPROVED_CARD;
 import static com.flavors.payment.provider.DemoPaymentProvider.CHECKOUT_PATH;
 import static com.flavors.payment.provider.DemoPaymentProvider.DECLINED_CARD;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
@@ -17,6 +18,7 @@ import com.flavors.campaign.api.CampaignFacade;
 import com.flavors.campaign.api.CampaignPayability;
 import com.flavors.campaign.api.CampaignPaymentState;
 import com.flavors.campaign.api.CampaignStatus;
+import com.flavors.exception.CampaignResponseStateException;
 import com.flavors.payment.controller.DemoCheckoutController;
 import com.flavors.payment.enums.PaymentTransactionStatus;
 import com.flavors.payment.service.PaymentService;
@@ -25,6 +27,7 @@ import java.net.URI;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -47,6 +50,31 @@ class PaymentDemoIT {
     @Autowired PaymentService payments;
     @Autowired EscrowRefundJob refundJob;
     @MockitoBean CampaignFacade campaigns;
+
+    @Test
+    void retriesCannotOpenPaymentOrEscrowUntilTheCreatorConfirms() {
+        long brand = user("BRAND");
+        long creator = user("CREATOR");
+        long campaign = payableCampaign(brand, creator);
+        when(campaigns.payability(eq(brand), eq(campaign), any(Instant.class))).thenReturn(
+                new CampaignPayability(false, CampaignStatus.AWAITING_CREATOR_RECONFIRMATION,
+                        20003L, null, brand, creator, "Demo", 1));
+        String key = UUID.randomUUID().toString();
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+            assertThatThrownBy(() -> payments.startPayment(brand, campaign, key))
+                    .isInstanceOf(CampaignResponseStateException.class);
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM escrow_payment WHERE campaign_id = ?", Long.class, campaign))
+                .isZero();
+        assertThat(transactionCount(campaign, "CHARGE")).isZero();
+
+        when(campaigns.payability(eq(brand), eq(campaign), any(Instant.class))).thenReturn(
+                new CampaignPayability(true, CampaignStatus.AWAITING_PAYMENT,
+                        20003L, Instant.now().plusSeconds(60), brand, creator, "Demo", 1));
+        assertThat(payments.startPayment(brand, campaign, key).checkoutUrl()).isNotBlank();
+        assertThat(transactionCount(campaign, "CHARGE")).isEqualTo(1);
+    }
 
     @ParameterizedTest
     @CsvSource({

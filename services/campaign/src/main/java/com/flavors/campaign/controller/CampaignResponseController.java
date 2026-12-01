@@ -66,6 +66,18 @@ public class CampaignResponseController {
                 user.getId(), campaignId, request);
     }
 
+    @PostMapping("/api/creator/campaigns/{campaignId}/counter-offer/confirm")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void confirmCounterOffer(@AuthenticationPrincipal CurrentUser user, @PathVariable Long campaignId) {
+        campaignResponseService.confirmCounterOffer(user.getId(), campaignId);
+    }
+
+    @PostMapping("/api/creator/campaigns/{campaignId}/counter-offer/refuse")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void refuseCounterOffer(@AuthenticationPrincipal CurrentUser user, @PathVariable Long campaignId) {
+        campaignResponseService.refuseCounterOffer(user.getId(), campaignId);
+    }
+
     @PostMapping("/api/brand/campaigns/{campaignId}/counter-offer/approve")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void approveCounterOffer(

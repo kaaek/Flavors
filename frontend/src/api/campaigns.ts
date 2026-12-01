@@ -4,6 +4,7 @@ export type CampaignStatus =
   | 'DRAFT'
   | 'AWAITING_CREATOR_RESPONSE'
   | 'COUNTERED'
+  | 'AWAITING_CREATOR_RECONFIRMATION'
   | 'REJECTED'
   | 'DECLINED'
   | 'EXPIRED'
@@ -59,6 +60,8 @@ export interface Campaign {
   sentAt: string | null
   /** Timer A: when the creator's 3 days to answer run out. */
   responseDeadline: string | null
+  brandResponseDeadline?: string | null
+  reconfirmationDeadline?: string | null
   agreedPriceCents: number | null
   paymentDeadline: string | null
   acceptedAt: string | null
@@ -188,6 +191,12 @@ export const approveCounterOffer = (campaignId: number) =>
   })
 
 /** Declines a counter-offer as the brand. */
+export const confirmCreatorCounterOffer = (campaignId: number) =>
+  apiFetch<void>(`/api/creator/campaigns/${campaignId}/counter-offer/confirm`, { method: 'POST' })
+
+export const refuseCreatorCounterOffer = (campaignId: number) =>
+  apiFetch<void>(`/api/creator/campaigns/${campaignId}/counter-offer/refuse`, { method: 'POST' })
+
 export const declineCounterOffer = (campaignId: number) =>
   apiFetch<void>(`/api/brand/campaigns/${campaignId}/counter-offer/decline`, {
     method: 'POST',
@@ -198,6 +207,7 @@ export const statusLabel: Record<CampaignStatus, string> = {
   DRAFT: 'Draft',
   AWAITING_CREATOR_RESPONSE: 'Awaiting creator response',
   COUNTERED: 'Countered',
+  AWAITING_CREATOR_RECONFIRMATION: 'Awaiting creator re-confirmation',
   REJECTED: 'Rejected',
   DECLINED: 'Declined',
   EXPIRED: 'Expired',

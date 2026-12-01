@@ -49,6 +49,7 @@ const PANEL_STATUSES: Record<Viewer, ReadonlySet<CampaignStatus>> = {
   brand: new Set([
     'AWAITING_CREATOR_RESPONSE',
     'COUNTERED',
+    'AWAITING_CREATOR_RECONFIRMATION',
     'AWAITING_PAYMENT',
     'ACTIVE',
     'CORRECTIONS_REQUESTED',

@@ -4,6 +4,7 @@ const tone: Record<CampaignStatus, 'neutral' | 'warning' | 'info' | 'success' | 
   DRAFT: 'neutral',
   AWAITING_CREATOR_RESPONSE: 'warning',
   COUNTERED: 'warning',
+  AWAITING_CREATOR_RECONFIRMATION: 'warning',
   AWAITING_PAYMENT: 'warning',
   PROOF_SUBMITTED: 'info',
   CORRECTIONS_REQUESTED: 'warning',

@@ -28,6 +28,8 @@ public record CampaignResponse(
         Instant sentAt,
         /** Timer A: when the creator's time to answer runs out. */
         Instant responseDeadline,
+        Instant brandResponseDeadline,
+        Instant reconfirmationDeadline,
         Long agreedPriceCents,
         Instant paymentDeadline,
         Instant acceptedAt,

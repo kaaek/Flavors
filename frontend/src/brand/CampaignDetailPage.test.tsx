@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { Campaign } from '../api/campaigns'
@@ -53,6 +53,81 @@ function renderPage() {
 beforeEach(() => {
   apiFetchMock.mockReset()
 })
+
+it('closes brand decisions while the server still shows the expired counter-offer', async () => {
+  apiFetchMock.mockImplementation(async (path) =>
+    path.endsWith('/counter-offer')
+      ? { priceCents: 65000, deliverables: campaign.deliverables }
+      : { ...campaign, status: 'COUNTERED', brandResponseDeadline: '2000-01-01T00:00:00Z' },
+  )
+  renderPage()
+  expect(await screen.findByText('The brand response deadline has passed.')).toBeInTheDocument()
+  const approve = await screen.findByRole('button', { name: 'Approve counter-offer' })
+  expect(approve).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Decline counter-offer' })).toBeDisabled()
+  fireEvent.click(approve)
+  expect(apiFetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
+})
+
+it.each(['approve', 'decline'] as const)(
+  'lets the brand %s before the deadline and keeps payment gated on confirmation',
+  async (action) => {
+    const countered: Campaign = {
+      ...campaign,
+      status: 'COUNTERED',
+      brandResponseDeadline: '2099-01-01T10:00:00Z',
+      agreedPriceCents: null,
+      paymentDeadline: null,
+      acceptedAt: null,
+    }
+    let current: Campaign = { ...countered, status: 'AWAITING_CREATOR_RESPONSE' }
+    const addInterval = vi.spyOn(window, 'setInterval')
+    try {
+      apiFetchMock.mockImplementation(async (path, init) => {
+        if (path === '/api/brand/campaigns/42/counter-offer') {
+          return { priceCents: 65000, deliverables: campaign.deliverables }
+        }
+        if (path.endsWith('/counter-offer/' + action) && init?.method === 'POST') {
+          current = {
+            ...current,
+            status: action === 'approve' ? 'AWAITING_CREATOR_RECONFIRMATION' : 'DECLINED',
+            reconfirmationDeadline: '2099-01-03T10:00:00Z',
+          }
+          return undefined
+        }
+        return current
+      })
+      renderPage()
+      expect(await screen.findByText('Awaiting creator response')).toBeInTheDocument()
+      current = countered
+      const refreshCounter = addInterval.mock.calls.findLast(([, delay]) => delay === 30_000)?.[0]
+      expect(typeof refreshCounter).toBe('function')
+      await act(async () => {
+        if (typeof refreshCounter === 'function') refreshCounter()
+      })
+      expect(await screen.findByText(/Respond by/)).toBeInTheDocument()
+      fireEvent.click(
+        await screen.findByRole('button', { name: new RegExp(action + ' counter-offer', 'i') }),
+      )
+      if (action === 'decline') {
+        expect(await screen.findByText('Declined')).toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: /Pay \$/ })).not.toBeInTheDocument()
+        return
+      }
+      expect(await screen.findByText(/Creator re-confirmation due/)).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /Pay \$/ })).not.toBeInTheDocument()
+      current = campaign
+      const refresh = addInterval.mock.calls.findLast(([, delay]) => delay === 30_000)?.[0]
+      expect(typeof refresh).toBe('function')
+      await act(async () => {
+        if (typeof refresh === 'function') refresh()
+      })
+      expect(await screen.findByRole('button', { name: 'Pay $650.00' })).toBeEnabled()
+    } finally {
+      addInterval.mockRestore()
+    }
+  },
+)
 
 it('shows the agreed price, the payment deadline and when it was accepted next to the original price', async () => {
   apiFetchMock.mockResolvedValue(campaign)

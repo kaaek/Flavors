@@ -233,15 +233,17 @@ void anotherBrandCannotRetrieveTheCounterOffer() {
 
     // TC-F4.1.4
     @Test
-    void approve_usesTheCounterPriceAndDeliverablesAndAwaitsPayment() {
+    void approve_usesTheCounterTermsAndWaitsForCreatorReconfirmation() {
         CounterOffer counterOffer = counterOffer(65000L);
         Campaign campaign = counteredRequest(counterOffer);
 
         service.approveCounterOffer(BRAND_ID, CAMPAIGN_ID);
 
-        assertThat(campaign.getStatus()).isEqualTo(CampaignStatus.AWAITING_PAYMENT);
+        assertThat(campaign.getStatus()).isEqualTo(CampaignStatus.AWAITING_CREATOR_RECONFIRMATION);
         assertThat(campaign.getAgreedPriceCents()).isEqualTo(65000L);
-        assertThat(campaign.getPaymentDeadline()).isEqualTo(NOW.plusSeconds(3 * 86400));
+        assertThat(campaign.getPaymentDeadline()).isNull();
+        assertThat(campaign.getAcceptedAt()).isNull();
+        assertThat(campaign.getReconfirmationDeadline()).isEqualTo(NOW.plusSeconds(3 * 86400));
         assertThat(counterOffer.getStatus()).isEqualTo(CounterOfferStatus.APPROVED);
         assertThat(campaign.getDeliverables()).hasSize(1);
         assertThat(campaign.getDeliverables().get(0).getType()).isEqualTo(DeliverableType.STORY);
@@ -271,7 +273,7 @@ void anotherBrandCannotRetrieveTheCounterOffer() {
     @Test
     void expiry_alsoEndsACounteredRequestAndTellsBothSides() {
         Campaign campaign = CampaignTestFactory.countered(CAMPAIGN_ID, BRAND_ID, CREATOR_ID, "Test campaign", ORIGINAL_PRICE);
-        ReflectionTestUtils.setField(campaign, "responseDeadline", NOW.minusSeconds(1));
+        ReflectionTestUtils.setField(campaign, "brandResponseDeadline", NOW.minusSeconds(1));
         when(campaignRepository.findOverdueResponseIds(any(), eq(NOW))).thenReturn(List.of(CAMPAIGN_ID));
         when(campaignRepository.findByIdForUpdate(CAMPAIGN_ID)).thenReturn(Optional.of(campaign));
 
@@ -299,6 +301,18 @@ void anotherBrandCannotRetrieveTheCounterOffer() {
     }
 
     @Test
+    void expirySkipsABrandCandidateThatIsNowWaitingForCreatorConfirmation() {
+        Campaign campaign = reconfirmingRequest(NOW.plusSeconds(1));
+        ReflectionTestUtils.setField(campaign, "brandResponseDeadline", NOW.minusSeconds(1));
+        when(campaignRepository.findOverdueResponseIds(any(), eq(NOW))).thenReturn(List.of(CAMPAIGN_ID));
+
+        assertThat(service.expireOverdueCampaignResponses()).isZero();
+        assertThat(campaign.getStatus()).isEqualTo(CampaignStatus.AWAITING_CREATOR_RECONFIRMATION);
+        verifyNoInteractions(auditLogger);
+        verify(notificationRepository, never()).save(any());
+    }
+
+    @Test
     void expiry_goesOnWhenOneCampaignFails() {
         Campaign good = CampaignTestFactory.awaitingCreatorResponse(
                 11L, BRAND_ID, CREATOR_ID, "Good", ORIGINAL_PRICE, NOW.minusSeconds(1));
@@ -311,11 +325,11 @@ void anotherBrandCannotRetrieveTheCounterOffer() {
         assertThat(good.getStatus()).isEqualTo(CampaignStatus.EXPIRED);
     }
 
-    // The whole negotiation shares the 3 days: after the deadline the brand cannot decide any more.
-    @Test
-    void approveAndDecline_areRefusedAfterTheDeadline() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(longs = {-1, 0})
+    void approveAndDecline_areRefusedAtOrAfterTheBrandDeadline(long offset) {
         Campaign campaign = counteredRequest(counterOffer(65000L));
-        ReflectionTestUtils.setField(campaign, "responseDeadline", NOW.minusSeconds(1));
+        ReflectionTestUtils.setField(campaign, "brandResponseDeadline", NOW.plusSeconds(offset));
 
         assertThatThrownBy(() -> service.approveCounterOffer(BRAND_ID, CAMPAIGN_ID))
                 .isInstanceOf(CampaignResponseStateException.class);
@@ -323,6 +337,80 @@ void anotherBrandCannotRetrieveTheCounterOffer() {
                 .isInstanceOf(CampaignResponseStateException.class);
 
         assertThat(campaign.getStatus()).isEqualTo(CampaignStatus.COUNTERED);
+    }
+
+    @Test
+    void aLateCounterStartsAFreshBrandWindow() {
+        Campaign campaign = openRequest();
+        ReflectionTestUtils.setField(campaign, "responseDeadline", NOW.plusSeconds(1));
+
+        service.submitCounterOffer(CREATOR_ID, CAMPAIGN_ID, new CounterOfferRequest(65000L, null));
+
+        assertThat(campaign.getResponseDeadline()).isEqualTo(NOW.plusSeconds(1));
+        assertThat(campaign.getBrandResponseDeadline()).isEqualTo(NOW.plusSeconds(3 * 86400));
+    }
+
+    @Test
+    void aBrandCanApproveOneSecondBeforeItsDeadlineEvenAfterTheInitialDeadline() {
+        Campaign campaign = counteredRequest(counterOffer(65000L));
+        ReflectionTestUtils.setField(campaign, "responseDeadline", NOW.minusSeconds(1));
+        ReflectionTestUtils.setField(campaign, "brandResponseDeadline", NOW.plusSeconds(1));
+
+        service.approveCounterOffer(BRAND_ID, CAMPAIGN_ID);
+
+        assertThat(campaign.getStatus()).isEqualTo(CampaignStatus.AWAITING_CREATOR_RECONFIRMATION);
+    }
+
+    @Test
+    void confirmationStartsTimerBWithoutChangingApprovedTermsAndCannotBeRepeated() {
+        Campaign campaign = reconfirmingRequest(NOW.plusSeconds(1));
+
+        service.confirmCounterOffer(CREATOR_ID, CAMPAIGN_ID);
+        assertThatThrownBy(() -> service.confirmCounterOffer(CREATOR_ID, CAMPAIGN_ID))
+                .isInstanceOf(CampaignResponseStateException.class);
+
+        assertThat(campaign.getStatus()).isEqualTo(CampaignStatus.AWAITING_PAYMENT);
+        assertThat(campaign.getAgreedPriceCents()).isEqualTo(65000L);
+        assertThat(campaign.getAcceptedAt()).isEqualTo(NOW);
+        assertThat(campaign.getPaymentDeadline()).isEqualTo(NOW.plusSeconds(3 * 86400));
+        verify(auditLogger).record("COUNTER_OFFER_CONFIRMED", "campaign", CAMPAIGN_ID);
+        assertThat(savedNotifications(1).getFirst().getUserId()).isEqualTo(BRAND_ID);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(longs = {-1, 0})
+    void creatorCannotConfirmOrRefuseAtOrAfterTheDeadline(long offset) {
+        Campaign campaign = reconfirmingRequest(NOW.plusSeconds(offset));
+        assertThatThrownBy(() -> service.confirmCounterOffer(CREATOR_ID, CAMPAIGN_ID))
+                .isInstanceOf(CampaignResponseStateException.class);
+        assertThatThrownBy(() -> service.refuseCounterOffer(CREATOR_ID, CAMPAIGN_ID))
+                .isInstanceOf(CampaignResponseStateException.class);
+        assertThat(campaign.getPaymentDeadline()).isNull();
+        verify(notificationRepository, never()).save(any());
+    }
+
+    @Test
+    void disconnectedCreatorCannotConfirmButCanRefuse() {
+        Campaign campaign = reconfirmingRequest(NOW.plusSeconds(1));
+        when(socialAccountRepository.existsByCreatorIdAndStatus(CREATOR_ID, SocialAccountStatus.CONNECTED))
+                .thenReturn(false);
+
+        assertThatThrownBy(() -> service.confirmCounterOffer(CREATOR_ID, CAMPAIGN_ID))
+                .isInstanceOf(SocialAccountDisconnectedException.class);
+        service.refuseCounterOffer(CREATOR_ID, CAMPAIGN_ID);
+
+        assertThat(campaign.getStatus()).isEqualTo(CampaignStatus.DECLINED);
+        assertThat(campaign.getAcceptedAt()).isNull();
+        assertThat(campaign.getPaymentDeadline()).isNull();
+    }
+
+    private Campaign reconfirmingRequest(Instant deadline) {
+        Campaign campaign = CampaignTestFactory.countered(
+                CAMPAIGN_ID, BRAND_ID, CREATOR_ID, "Test campaign", ORIGINAL_PRICE);
+        campaign.approveCounterOffer(65000L, NOW.minusSeconds(60));
+        ReflectionTestUtils.setField(campaign, "reconfirmationDeadline", deadline);
+        when(campaignRepository.findByIdForUpdate(CAMPAIGN_ID)).thenReturn(Optional.of(campaign));
+        return campaign;
     }
 
     // The deadline instant itself is already too late.

@@ -45,7 +45,9 @@ class CreatorCampaignControllerTest {
                         9L,
                         "Example Brand",
                         50000L,
-                        60000L,
+                        null,
+                    null,
+                    60000L,
                         null,
                         null,
                         null)));

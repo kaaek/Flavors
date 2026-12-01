@@ -1,8 +1,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Campaign } from '../api/campaigns'
-import { apiFetch } from '../api/client'
+import { ApiError, apiFetch } from '../api/client'
 import { CreatorCampaignDetailPage } from './CreatorCampaignDetailPage'
 
 vi.mock('../api/client', async (importOriginal) => ({
@@ -61,6 +61,128 @@ const awaitingPayment: Campaign = {
   paymentDeadline: '2099-01-05T10:00:00Z',
   acceptedAt: '2099-01-02T10:00:00Z',
 }
+
+const reconfirming: Campaign = {
+  ...waiting,
+  status: 'AWAITING_CREATOR_RECONFIRMATION',
+  agreedPriceCents: 65000,
+  reconfirmationDeadline: '2099-01-02T10:00:00Z',
+  deliverables: [{ platform: 'INSTAGRAM', type: 'STORY', count: 3 }],
+}
+
+function openCampaign() {
+  render(
+    <MemoryRouter initialEntries={['/creator/campaigns/42']}>
+      <Link to="/creator/campaigns/43">Other campaign</Link>
+      <Routes>
+        <Route path="/creator/campaigns/:id" element={<CreatorCampaignDetailPage />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+it('refreshes a countered campaign, displays the approved terms and starts payment on confirmation', async () => {
+  let current: Campaign = {
+    ...waiting,
+    status: 'COUNTERED',
+    brandResponseDeadline: '2099-01-01T10:00:00Z',
+  }
+  apiFetchMock.mockImplementation(async (path, init) => {
+    if (path.endsWith('/counter-offer/confirm') && init?.method === 'POST') {
+      current = { ...awaitingPayment, deliverables: reconfirming.deliverables }
+      return undefined
+    }
+    return current
+  })
+  openCampaign()
+  expect(await screen.findByText(/Brand response due/)).toBeInTheDocument()
+  current = reconfirming
+  await act(async () => intervals[0]())
+  expect(await screen.findByText(/Re-confirm by/)).toBeInTheDocument()
+  expect(screen.getByText('$650.00')).toBeInTheDocument()
+  expect(screen.getByText('3 × Instagram story')).toBeInTheDocument()
+  expect(screen.queryByText('Payment deadline')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm approved terms' }))
+  expect(await screen.findByText('Approved terms confirmed.')).toBeInTheDocument()
+  expect(await screen.findByText('Payment deadline')).toBeInTheDocument()
+  expect(screen.getByText('3 × Instagram story')).toBeInTheDocument()
+})
+
+it('reports a refused confirmation request and lets the creator decline the terms', async () => {
+  apiFetchMock.mockImplementation(async (path) => {
+    if (path.endsWith('/confirm')) throw new ApiError(409, { detail: 'Account disconnected' })
+    if (path.endsWith('/refuse')) return undefined
+    return reconfirming
+  })
+  openCampaign()
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm approved terms' }))
+  expect(await screen.findByText('Account disconnected')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Decline approved terms' }))
+  expect(await screen.findByText('Approved terms declined.')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Confirm approved terms' })).not.toBeInTheDocument()
+})
+
+it('disables both actions while confirming and ignores a late response after navigation', async () => {
+  let finish!: () => void
+  const response = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  apiFetchMock.mockImplementation(async (path) => {
+    if (path.endsWith('/confirm')) return response
+    if (path.endsWith('/43')) return { ...waiting, id: 43, name: 'Other campaign detail' }
+    return reconfirming
+  })
+  openCampaign()
+  const confirm = await screen.findByRole('button', { name: 'Confirm approved terms' })
+  fireEvent.click(confirm)
+  expect(confirm).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Decline approved terms' })).toBeDisabled()
+  fireEvent.click(confirm)
+  expect(apiFetchMock.mock.calls.filter(([path]) => path.endsWith('/confirm'))).toHaveLength(1)
+  fireEvent.click(screen.getByRole('link', { name: 'Other campaign' }))
+  expect(await screen.findByRole('heading', { name: 'Other campaign detail' })).toBeInTheDocument()
+  await act(async () => finish())
+  expect(screen.queryByText('Approved terms confirmed.')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Accept campaign' })).toBeInTheDocument()
+})
+
+it('ignores a negotiation refresh that finishes after opening another campaign', async () => {
+  let finish!: (campaign: Campaign) => void
+  const response = new Promise<Campaign>((resolve) => {
+    finish = resolve
+  })
+  apiFetchMock.mockResolvedValueOnce({
+    ...waiting,
+    status: 'COUNTERED',
+    brandResponseDeadline: '2099-01-01T10:00:00Z',
+  })
+  apiFetchMock.mockImplementation(async (path) => {
+    if (path.endsWith('/43')) return { ...waiting, id: 43, name: 'Other campaign detail' }
+    return response
+  })
+  openCampaign()
+  expect(await screen.findByText('Counter-offer under review')).toBeInTheDocument()
+  act(() => intervals[0]())
+  fireEvent.click(screen.getByRole('link', { name: 'Other campaign' }))
+  expect(await screen.findByRole('heading', { name: 'Other campaign detail' })).toBeInTheDocument()
+  await act(async () => finish(reconfirming))
+  expect(screen.queryByRole('button', { name: 'Confirm approved terms' })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Accept campaign' })).toBeEnabled()
+})
+
+it('closes confirmation actions while the server still shows the expired phase', async () => {
+  apiFetchMock.mockResolvedValue({
+    ...reconfirming,
+    reconfirmationDeadline: '2000-01-01T00:00:00Z',
+  })
+  openCampaign()
+  expect(await screen.findByText('The re-confirmation deadline has passed.')).toBeInTheDocument()
+  const confirm = screen.getByRole('button', { name: 'Confirm approved terms' })
+  expect(confirm).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Decline approved terms' })).toBeDisabled()
+  fireEvent.click(confirm)
+  expect(apiFetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
+})
 
 it('shows the payment deadline right after the creator accepts in the same session', async () => {
   apiFetchMock

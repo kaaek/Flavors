@@ -40,9 +40,8 @@ import org.springframework.transaction.support.TransactionOperations;
 /**
  * The creator's answer to a campaign request and the brand's decision on her counter-offer (UC-F4.1).
  *
- * <p>Every method loads the campaign row with a lock ({@code findByIdForUpdate}) and checks the status and the
- * deadline only after that, so two calls on the same campaign never both succeed. Timer A covers the whole
- * negotiation: if the brand has not decided on a counter-offer by the response deadline, the request expires.
+ * <p>Mutations lock the campaign row before checking the phase and deadline. Competing decisions in the same
+ * phase cannot both succeed. Timer A expires each negotiation phase at its own deadline.
  */
 @Service
 @Transactional
@@ -50,9 +49,10 @@ public class CampaignResponseServiceImpl implements CampaignResponseService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(CampaignResponseServiceImpl.class);
 
-    /** The statuses Timer A watches: waiting for the creator, or waiting for the brand's decision. */
+    /** The negotiation phases Timer A watches. */
     private static final List<CampaignStatus> OPEN_FOR_RESPONSE =
-            List.of(CampaignStatus.AWAITING_CREATOR_RESPONSE, CampaignStatus.COUNTERED);
+            List.of(CampaignStatus.AWAITING_CREATOR_RESPONSE, CampaignStatus.COUNTERED,
+                    CampaignStatus.AWAITING_CREATOR_RECONFIRMATION);
 
     private final CampaignRepository campaignRepository;
     private final CounterOfferRepository counterOfferRepository;
@@ -191,7 +191,8 @@ public class CampaignResponseServiceImpl implements CampaignResponseService {
         counterOfferRepository.save(counterOffer);
         auditLogger.record("COUNTER_OFFER_APPROVED", "campaign", campaignId);
         notifyUser(campaign.getCreatorId(), campaign, Notification.COUNTER_OFFER_APPROVED,
-                "Your counter-offer for campaign " + campaign.getName() + " was approved.");
+                "Your counter-offer for campaign " + campaign.getName()
+                        + " was approved. Re-confirm the terms before the deadline.");
     }
 
     @Override
@@ -213,6 +214,31 @@ public class CampaignResponseServiceImpl implements CampaignResponseService {
                 "Your counter-offer for campaign " + campaign.getName() + " was declined.");
     }
 
+    @Override
+    public void confirmCounterOffer(Long creatorId, Long campaignId) {
+        Campaign campaign = lockCampaignOfCreator(creatorId, campaignId);
+        Instant now = clock.instant();
+        requireStatus(campaign, CampaignStatus.AWAITING_CREATOR_RECONFIRMATION);
+        requireResponseWindowOpen(campaign, now);
+        requireConnectedAccount(creatorId);
+        campaign.confirmCounterOffer(now);
+        auditLogger.record("COUNTER_OFFER_CONFIRMED", "campaign", campaignId);
+        notifyUser(campaign.getBrandId(), campaign, Notification.CAMPAIGN_ACCEPTED,
+                "The creator confirmed the terms for campaign " + campaign.getName() + ".");
+    }
+
+    @Override
+    public void refuseCounterOffer(Long creatorId, Long campaignId) {
+        Campaign campaign = lockCampaignOfCreator(creatorId, campaignId);
+        Instant now = clock.instant();
+        requireStatus(campaign, CampaignStatus.AWAITING_CREATOR_RECONFIRMATION);
+        requireResponseWindowOpen(campaign, now);
+        campaign.refuseCounterOffer(now);
+        auditLogger.record("COUNTER_OFFER_REFUSED", "campaign", campaignId);
+        notifyUser(campaign.getBrandId(), campaign, Notification.COUNTER_OFFER_DECLINED,
+                "The creator declined the approved terms for campaign " + campaign.getName() + ".");
+    }
+
     /**
      * Timer A. Runs outside any transaction: each overdue campaign is expired in its own short transaction, so
      * one bad row cannot undo the others, and a second run that overlaps this one waits on the row lock and then
@@ -226,7 +252,7 @@ public class CampaignResponseServiceImpl implements CampaignResponseService {
 
         for (Long campaignId : campaignRepository.findOverdueResponseIds(OPEN_FOR_RESPONSE, now)) {
             try {
-                if (Boolean.TRUE.equals(transactions.execute(status -> expireOne(campaignId, now)))) {
+                if (Boolean.TRUE.equals(transactions.execute(status -> expireOne(campaignId)))) {
                     expired++;
                 }
             } catch (RuntimeException e) {
@@ -237,28 +263,35 @@ public class CampaignResponseServiceImpl implements CampaignResponseService {
     }
 
     /** One campaign, in its own transaction. False when it is no longer overdue, e.g. it was answered meanwhile. */
-    private boolean expireOne(Long campaignId, Instant now) {
+    private boolean expireOne(Long campaignId) {
         Campaign campaign = campaignRepository.findByIdForUpdate(campaignId).orElse(null);
-        if (campaign == null
-                || !OPEN_FOR_RESPONSE.contains(campaign.getStatus())
-                || campaign.getResponseDeadline() == null
-                || campaign.getResponseDeadline().isAfter(now)) {
+        Instant now = clock.instant();
+        Instant deadline = campaign == null ? null : campaign.negotiationDeadline();
+        if (deadline == null || deadline.isAfter(now)) {
             return false;
         }
 
-        boolean countered = campaign.getStatus() == CampaignStatus.COUNTERED;
+        CampaignStatus phase = campaign.getStatus();
         campaign.expireResponse(now);
         campaignRepository.save(campaign);
         auditLogger.record("CAMPAIGN_RESPONSE_EXPIRED", "campaign", campaignId);
 
         notifyUser(campaign.getBrandId(), campaign, Notification.CAMPAIGN_RESPONSE_EXPIRED,
-                countered
-                        ? "Campaign " + campaign.getName() + " expired: you did not decide on the counter-offer in time."
-                        : "The creator did not respond to campaign " + campaign.getName()
-                                + " before the response deadline.");
-        if (countered) {
+                switch (phase) {
+                    case COUNTERED ->
+                            "Campaign " + campaign.getName() + " expired: you did not decide on the counter-offer in time.";
+                    case AWAITING_CREATOR_RECONFIRMATION ->
+                            "The creator did not re-confirm campaign " + campaign.getName() + " in time.";
+                    default ->
+                            "The creator did not respond to campaign " + campaign.getName() + " before the response deadline.";
+                });
+        if (phase == CampaignStatus.COUNTERED) {
             notifyUser(campaign.getCreatorId(), campaign, Notification.CAMPAIGN_RESPONSE_EXPIRED,
                     "Campaign " + campaign.getName() + " expired: the brand did not decide on your counter-offer in time.");
+        }
+        if (phase == CampaignStatus.AWAITING_CREATOR_RECONFIRMATION) {
+            notifyUser(campaign.getCreatorId(), campaign, Notification.CAMPAIGN_RESPONSE_EXPIRED,
+                    "Campaign " + campaign.getName() + " expired before you re-confirmed the terms.");
         }
         return true;
     }
@@ -385,7 +418,8 @@ private CounterOfferResponse toCounterOfferResponse(CounterOffer counterOffer) {
     }
 
     private void requireResponseWindowOpen(Campaign campaign, Instant now) {
-        if (campaign.getResponseDeadline() == null || !campaign.getResponseDeadline().isAfter(now)) {
+        Instant deadline = campaign.negotiationDeadline();
+        if (deadline == null || !deadline.isAfter(now)) {
             throw new CampaignResponseStateException("The response deadline for this request has passed.");
         }
     }

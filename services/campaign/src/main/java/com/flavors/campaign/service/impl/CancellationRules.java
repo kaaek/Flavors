@@ -63,7 +63,7 @@ final class CancellationRules {
                     + "cancelled.");
         }
         return switch (campaign.getStatus()) {
-            case DRAFT, AWAITING_CREATOR_RESPONSE, COUNTERED -> side == Side.BRAND
+            case DRAFT, AWAITING_CREATOR_RESPONSE, COUNTERED, AWAITING_CREATOR_RECONFIRMATION -> side == Side.BRAND
                     ? Plan.cancel(CancellationStage.BEFORE_ACCEPTANCE, CancellationOutcome.NO_CHARGE, false, null, false)
                     : Plan.blocked("You answer a request by rejecting it or making a counter-offer. "
                             + "You can cancel once you have accepted it.");

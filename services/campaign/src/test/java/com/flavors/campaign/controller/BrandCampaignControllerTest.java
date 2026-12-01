@@ -193,7 +193,7 @@ class BrandCampaignControllerTest {
                 LocalDate.parse("2030-01-20"),
                 List.of(new CampaignResponse.DeliverableView(DeliverablePlatform.INSTAGRAM, DeliverableType.REEL, 2)),
                 "Be kind", true, sent ? Instant.parse("2030-01-01T10:00:00Z") : null,
-                sent ? Instant.parse("2030-01-04T10:00:00Z") : null,
+                sent ? Instant.parse("2030-01-04T10:00:00Z") : null, null, null,
                 null, null, null,
                 Instant.parse("2030-01-01T09:00:00Z"),
                 Instant.parse("2030-01-01T10:00:00Z"),
