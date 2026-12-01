@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import type { Campaign } from '../api/campaigns'
 import { apiFetch } from '../api/client'
 import { CampaignStatusChip } from '../brand/CampaignStatusChip'
+import { Icon } from '../layout/Icon'
 import { LOCALE } from '../lib/locale'
 import { formatUSD } from '../lib/money'
 
@@ -73,13 +74,22 @@ function Stat({ label, value }: { label: string; value: string }) {
 
 function CampaignResults({ campaign }: { campaign: CampaignSummary }) {
   const analytics = useAnalytics<CampaignAnalytics>(`${ANALYTICS}/${campaign.id}/analytics`)
+  const completed = analytics.status === 'ready' && analytics.data.status === 'COMPLETED'
+  const verified = completed && (analytics.data.results?.redemptions ?? 0) > 0
   return (
     <section className="fl-card fl-section fl-stack" aria-label="Campaign results">
       <header className="fl-pagehead">
         <h2 className="fl-card__title">{campaign.name}</h2>
-        <CampaignStatusChip
-          status={analytics.status === 'ready' ? analytics.data.status : campaign.status}
-        />
+        <div className="fl-row">
+          <CampaignStatusChip
+            status={analytics.status === 'ready' ? analytics.data.status : campaign.status}
+          />
+          {verified && (
+            <span className="fl-verified">
+              <Icon name="check-circle" /> Verified
+            </span>
+          )}
+        </div>
       </header>
       {analytics.status === 'loading' && <p aria-busy="true">Loading campaign results…</p>}
       {analytics.status === 'error' && (
@@ -119,6 +129,13 @@ function CampaignResults({ campaign }: { campaign: CampaignSummary }) {
             <Stat label="Comments" value={countFormat.format(analytics.data.engagement.comments)} />
             <Stat label="Shares" value={countFormat.format(analytics.data.engagement.shares)} />
           </div>
+          {completed && (
+            <div>
+              <Link className="fl-btn fl-btn--outline" to="/creator/portfolio">
+                Manage portfolio
+              </Link>
+            </div>
+          )}
         </>
       )}
     </section>
@@ -128,17 +145,35 @@ function CampaignResults({ campaign }: { campaign: CampaignSummary }) {
 export function CreatorAnalyticsPage() {
   const [params] = useSearchParams()
   const selectedId = params.get('campaign')
+  const completedOnly = params.get('view') === 'completed'
   const campaigns = useAnalytics<CampaignSummary[]>(`${ANALYTICS}/analytics`)
-  const selected =
+  const visibleCampaigns =
     campaigns.status === 'ready'
-      ? campaigns.data.find((campaign) => String(campaign.id) === selectedId)
-      : undefined
+      ? campaigns.data.filter((campaign) => !completedOnly || campaign.status === 'COMPLETED')
+      : []
+  const selected = visibleCampaigns.find((campaign) => String(campaign.id) === selectedId)
 
   return (
     <div className="fl-stack">
       <header className="fl-pagehead">
         <h1>Campaign analytics</h1>
       </header>
+      <nav className="fl-row" aria-label="Campaign analytics views">
+        <Link
+          className={`fl-btn fl-btn--${completedOnly ? 'outline' : 'primary'}`}
+          to={{ search: '' }}
+          aria-current={completedOnly ? undefined : 'page'}
+        >
+          All campaigns
+        </Link>
+        <Link
+          className={`fl-btn fl-btn--${completedOnly ? 'primary' : 'outline'}`}
+          to="?view=completed"
+          aria-current={completedOnly ? 'page' : undefined}
+        >
+          Completed campaigns
+        </Link>
+      </nav>
       {campaigns.status === 'loading' && <p aria-busy="true">Loading campaigns…</p>}
       {campaigns.status === 'error' && (
         <p className="fl-alert fl-alert--danger" role="alert">
@@ -147,8 +182,10 @@ export function CreatorAnalyticsPage() {
       )}
       {campaigns.status === 'ready' && (
         <>
-          {campaigns.data.length === 0 ? (
-            <p className="fl-card fl-empty">No campaigns yet.</p>
+          {visibleCampaigns.length === 0 ? (
+            <p className="fl-card fl-empty">
+              {completedOnly ? 'No completed campaigns yet.' : 'No campaigns yet.'}
+            </p>
           ) : (
             <div className="fl-tablewrap">
               <table className="fl-table">
@@ -159,11 +196,11 @@ export function CreatorAnalyticsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {campaigns.data.map((campaign) => (
+                  {visibleCampaigns.map((campaign) => (
                     <tr key={campaign.id}>
                       <td>
                         <Link
-                          to={`?campaign=${campaign.id}`}
+                          to={`?${completedOnly ? 'view=completed&' : ''}campaign=${campaign.id}`}
                           aria-current={String(campaign.id) === selectedId ? 'true' : undefined}
                         >
                           {campaign.name}
