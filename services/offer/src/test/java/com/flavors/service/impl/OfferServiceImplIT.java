@@ -6,7 +6,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.is;
 import static org.mockito.Mockito.when;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -204,9 +203,12 @@ class OfferServiceImplIT {
 
         mvc.perform(get(creatorPath)).andExpect(status().isUnauthorized());
         mvc.perform(get(brandPath)).andExpect(status().isUnauthorized());
-        mvc.perform(put(creatorPath).contentType(MediaType.APPLICATION_JSON).content(body))
-                .andExpect(status().isForbidden()); // Cookie-style writes require CSRF before authorization.
-        mvc.perform(put(creatorPath).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body))
+        // Use the real SPA cookie flow. MockMvc's csrf() replaces the shared filter's token repository.
+        var csrf = mvc.perform(put(creatorPath).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden()).andReturn().getResponse().getCookie("XSRF-TOKEN");
+        assertThat(csrf).isNotNull();
+        mvc.perform(put(creatorPath).cookie(csrf).header("X-XSRF-TOKEN", csrf.getValue())
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isUnauthorized());
         mvc.perform(get(creatorPath).header("Authorization", brandToken)).andExpect(status().isForbidden());
         mvc.perform(suggestionPut(creatorPath, brandToken, body)).andExpect(status().isForbidden());
