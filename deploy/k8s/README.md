@@ -19,6 +19,43 @@ runs the shared Flyway migrations on `monolith-db`. The notification deployment 
 continues to point at campaign until EEC-59 adds the read API. See the
 [payment cutover runbook](../../docs/EEC-95-payment-cutover-runbook.md) for the order of a live payment cutover.
 
+## Upgrade an existing deployment (EEC-112)
+
+Use the existing Kubernetes context, `flavors` namespace, and environment overlay. Back up the shared Postgres
+database and keep the `monolith-db` StatefulSet, Service, and `data-monolith-db-0` PVC bound to the existing storage.
+They are defined in `campaign.yaml` after the move. Preserve the environment's existing secrets and proof storage
+settings. Back up any proof files stored in the Pod filesystem before applying the updated overlay. The
+[payment cutover](../../docs/EEC-95-payment-cutover-runbook.md) must already be in place.
+
+1. Build or publish the new images, then scale the legacy Deployment to zero. Wait until `kubectl get pods` with the
+   selector below shows no `backend` Pods before starting campaign.
+
+   ```bash
+   kubectl -n flavors get pvc data-monolith-db-0
+   kubectl -n flavors scale deployment/backend --replicas=0
+   kubectl -n flavors get pods -l app.kubernetes.io/name=backend
+   ```
+
+2. Apply the updated overlay in place. The command below is for Minikube. Check campaign readiness, the shared PVC,
+   and `/actuator/health` through the Ingress. Existing proof or payment Pods that still have
+   `FLAVORS_CAMPAIGN_URL=http://backend:8080` need to roll to pick up the ConfigMap change. Verify both services are
+   ready, the PVC shows the same `VOLUME` as before, and the existing campaign data is accessible before retiring
+   the old resources.
+
+   ```bash
+   kubectl apply -k deploy/k8s/minikube
+   kubectl -n flavors rollout status deployment/campaign --timeout=10m
+   kubectl -n flavors get statefulset monolith-db
+   kubectl -n flavors get pvc data-monolith-db-0
+   ```
+
+3. Delete just the old Deployment and Service by name. Avoid deleting from the old `backend.yaml` because it also
+   defines the shared `monolith-db` StatefulSet and Service. Keep the namespace and its PVCs.
+
+   ```bash
+   kubectl -n flavors delete deployment/backend service/backend
+   ```
+
 ## What the Minikube overlay changes
 
 `minikube/kustomization.yaml` (each patch has a comment saying why):

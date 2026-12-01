@@ -136,6 +136,48 @@ throwaway values, so claiming works locally out of the box. Every real environme
 stable: changing them makes earlier claims unreadable and unmatchable. Without the keys, new claims return 503
 while the other offer routes stay available. No new database migration is needed.
 
+### Upgrade the full Compose stack to campaign (EEC-112)
+
+This upgrade assumes [standalone payment is already in use](EEC-95-payment-cutover-runbook.md). Keep the same
+Compose project name and configuration so `monolith-db` keeps its `<project>_monolith-db` volume. `campaign-db`
+is reserved for the database split. Take a backup and schedule a maintenance window for the route change. If proof
+screenshots are stored in a container's local `/tmp/proof-files`, back them up before recreating `proof`.
+
+1. From the old checkout, stop the old `backend` service so the two workloads never run their consumers and jobs
+   together. Set `project` to the existing stack's project name (`flavors` by default).
+
+   ```bash
+   project=flavors
+   docker compose -p "$project" -f deploy/compose/docker-compose.yml stop backend
+   ```
+
+2. Switch to the EEC-112 release and bring up the stack under the same project name. Recreate the gateway so nginx
+   loads the new routing. Verify `/actuator/health` through the gateway and check that the existing data and Flyway
+   history are present in `monolith-db`.
+
+   ```bash
+   docker compose -p "$project" -f deploy/compose/docker-compose.yml up -d --build --wait
+   docker compose -p "$project" -f deploy/compose/docker-compose.yml up -d --no-deps --force-recreate gateway
+   docker compose -p "$project" -f deploy/compose/docker-compose.yml exec -T monolith-db \
+     psql -U monolith -d monolith -c 'SELECT version, success FROM flyway_schema_history ORDER BY installed_rank DESC LIMIT 1;'
+   ```
+
+3. Find the stopped container with both the project and service labels. Replace `BACKEND_CONTAINER_ID` with the
+   ID of the old `backend` container. Keep `monolith-db` and its named volume. Avoid `down --volumes` and orphan
+   pruning during the cutover, since other containers may share the project name.
+
+   ```bash
+   docker ps -a --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=backend"
+   docker rm BACKEND_CONTAINER_ID
+   ```
+
+For Kubernetes, see [upgrading an existing deployment](../deploy/k8s/README.md#upgrade-an-existing-deployment-eec-112).
+Run the [end-to-end suite](../e2e/README.md) on a disposable stack with demo payments and simulated payouts.
+
+The EEC-112 Compose upgrade test kept the same Postgres container and volume, the existing test record, and all 22
+Flyway entries after retiring `backend`. The renamed stack passed all 24 end-to-end checks, including both payment
+flows and all eight race and contract cases.
+
 ## Branch conventions
 
 ```
