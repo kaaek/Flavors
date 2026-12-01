@@ -29,7 +29,7 @@ main <-- release/sprint-N <-- develop <-- EEC-NN-short-name
 Run what CI runs, so the PR is green the first time:
 
 ```bash
-cd backend  && ./mvnw verify                      # needs Docker (Testcontainers)
+cd services/campaign && ./mvnw verify                      # needs Docker (Testcontainers)
 cd frontend && npm run lint && npm run format:check && npm test && npm run build
 ```
 

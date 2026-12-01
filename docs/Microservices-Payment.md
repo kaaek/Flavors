@@ -14,7 +14,7 @@ cutover checklist and the result of the stack run.
 
 ## Who runs what
 
-| Component | `payment` service | `backend` (monolith) in the compose and Kubernetes stacks |
+| Component | `payment` service | `campaign` in the Compose and Kubernetes stacks |
 |---|---|---|
 | Public URLs: pay (`/api/brand/campaigns/{id}/payment`), escrow reads (`/api/{brand,creator,admin}/campaigns/{id}/escrow`), provider callback, return and demo checkout (`/api/public/payments/**`), payout review (`/api/admin/payouts/**`) | serves them (the gateway and the Ingress route here) | none: 404 |
 | Provider adapters (Whish, demo, mock, disabled) and the payout provider | yes | none |
@@ -26,11 +26,11 @@ cutover checklist and the result of the stack run.
 | Creator payment tracking (EEC-53, `/api/creator/payments`, `CreatorPaymentController` and `CreatorPaymentReadService`) | **no**: it reads campaign data in-process (`CreatorPaymentCampaigns`), which the service cannot do yet | yes. The gateway and the Ingress route it to campaign. The API reports payout capability from the configured payout mode. |
 
 The execution classes are compiled only from `services/payment/src/main/java`. Its Maven build still stages the
-shared schema mappings, mapper and common types from backend. `PaymentApplication` lists the service's execution beans.
+shared schema mappings, mapper and common types from campaign. `PaymentApplication` lists the service's execution beans.
 
 ## Configuration
 
-The service validates the shared PostgreSQL schema (Flyway is off, migrations stay in `backend`; the integration tests apply
+The service validates the shared PostgreSQL schema (Flyway is off, migrations stay in `services/campaign`; the integration tests apply
 them to a disposable database). It talks to campaign through campaign's published internal REST contract
 (`RestCampaignFacade`: payability, activation, release authorization, proof context) with `FLAVORS_CAMPAIGN_URL` and
 `FLAVORS_INTERNAL_KEY`; campaign unavailability yields a retryable 503 and payment writes nothing.
@@ -38,7 +38,7 @@ them to a disposable database). It talks to campaign through campaign's publishe
 | Variable | Meaning | Consumers |
 |---|---|---|
 | `WHISH_MODE` | `mock`, `demo`, `sandbox`, `live` or `disabled`. The service defaults to `disabled` | payment |
-| `FLAVORS_PAYOUT_MODE` | `disabled` (default) or `simulated` (needs the `dev`, `test` or `staging` profile) | payment and backend (same value for the read API) |
+| `FLAVORS_PAYOUT_MODE` | `disabled` (default) or `simulated` (needs the `dev`, `test` or `staging` profile) | payment and campaign (same value for the read API) |
 | `FLAVORS_APP_BASE_URL` | where the payer is sent back; the demo checkout builds its URL from it | payment |
 | `WHISH_BASE_URL`, `WHISH_CHANNEL`, `WHISH_SECRET`, `WHISH_WEBSITE_URL` | Whish credentials, `sandbox` or `live` only | payment |
 | `FLAVORS_OUTBOX_RELAY_ENABLED` | payment's outbox relay (default `true`) | n/a |
@@ -70,14 +70,14 @@ runbook's order when you cut a live cluster over.
   `RestCampaignFacadeTest`.
 * `services/payment` also runs the migrated saga and race suite with real campaign fixtures. These fixtures are
   test-scoped and used only by the saga tests that coordinate clocks, transactions and row locks in one JVM.
-* `backend`: `PaymentCutoverBackendIT` checks execution classes and routes are absent and campaign reads still work.
+* `services/campaign`: `PaymentCutoverBackendIT` checks execution classes and routes are absent and campaign reads still work.
 * `e2e/run.py`: the full stack through Compose or Minikube, including both money flows and the race checks.
 
 Install the fixture artifacts before running payment's Maven suite from the repository root:
 
 ```sh
 libs/mvnw -f libs/pom.xml -DskipTests install
-backend/mvnw -f backend/pom.xml -DskipTests install
+services/campaign/mvnw -f services/campaign/pom.xml -DskipTests install
 services/payment/mvnw -f services/payment/pom.xml verify
 ```
 

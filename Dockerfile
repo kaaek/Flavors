@@ -11,18 +11,18 @@ COPY frontend/ ./
 RUN npm run build
 
 # --- Stage 2: package the Spring Boot jar, with the React build inside it -----------------
-FROM eclipse-temurin:25-jdk AS backend
+FROM eclipse-temurin:25-jdk AS campaign
 WORKDIR /build
-# The shared libraries (libs/) first: the backend depends on them (JWT resource server, EEC-95), and this layer
+# The shared libraries (libs/) first: campaign depends on them (JWT resource server, EEC-95), and this layer
 # is cached until libs/ changes.
 COPY libs/ libs/
 RUN libs/mvnw -B -q -f libs/pom.xml install -DskipTests
-WORKDIR /build/backend
-COPY backend/.mvn .mvn
-COPY backend/mvnw backend/pom.xml ./
+WORKDIR /build/services/campaign
+COPY services/campaign/.mvn .mvn
+COPY services/campaign/mvnw services/campaign/pom.xml ./
 # Download dependencies before copying the sources, for the same caching reason.
 RUN ./mvnw -B -q dependency:go-offline
-COPY backend/src src
+COPY services/campaign/src src
 # Files in src/main/resources/static are served by Spring Boot (SpaForwardingConfig).
 COPY --from=frontend /build/dist src/main/resources/static
 # Tests run in CI (and need Docker), so they are skipped when building the image.
@@ -34,7 +34,7 @@ FROM eclipse-temurin:25-jre
 RUN useradd --system --no-create-home flavors
 USER flavors
 WORKDIR /app
-COPY --from=backend /build/backend/target/flavors.jar app.jar
+COPY --from=campaign /build/services/campaign/target/flavors.jar app.jar
 # Railway provides PORT (application.yml reads it) and the PG* database variables. Logins come from the
 # identity service: set FLAVORS_JWKS_URI (its public keys) and FLAVORS_IDENTITY_URL (registration calls it);
 # both default to the service name `identity` on port 8080 (compose, Kubernetes).

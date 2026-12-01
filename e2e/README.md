@@ -60,7 +60,7 @@ make is skipped and says so. The run ends with a summary and one result:
 
 | # | Step | Calls (service: controller) |
 |---|---|---|
-| 1 | health: the gateway and every service answer (waits up to `--wait` seconds) | `/healthz`, `/actuator/health` (backend), `/.well-known/jwks.json` (identity: JwksController), one route per service |
+| 1 | health: the gateway and every service answer (waits up to `--wait` seconds) | `/healthz`, `/actuator/health` (campaign), `/.well-known/jwks.json` (identity: JwksController), one route per service |
 | 2 | no token -> 401, on every service | identity, brand, creator, campaign, proof, payment, offer, admin routes |
 | 3 | register a brand | brand: BrandRegistrationController |
 | 4 | register a creator (`PENDING_APPROVAL`) | creator: CreatorRegistrationController |

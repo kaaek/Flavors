@@ -1,8 +1,8 @@
 # no-mistakes repo config: tells the review pipeline how to test and how to run the app.
 
 commands:
-  # Backend installs the campaign fixtures consumed by payment's integration suite.
-  test: 'cd libs && ./mvnw -DskipTests install && cd ../backend && ./mvnw install && cd ../services/payment && ./mvnw verify && cd ../../frontend && npm ci && npm test && npm run lint && npm run build'
+  # Campaign installs the campaign fixtures consumed by payment's integration suite.
+  test: 'cd libs && ./mvnw -DskipTests install && cd ../services/campaign && ./mvnw install && cd ../payment && ./mvnw verify && cd ../../frontend && npm ci && npm test && npm run lint && npm run build'
 
 test:
   # The schema has no start-command key, so live-validation steps go in free-text instructions.
@@ -10,7 +10,7 @@ test:
     Backend tests use Testcontainers. If Docker is stopped, start the user Podman socket (`systemctl --user start podman.socket`) and export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock, TESTCONTAINERS_RYUK_DISABLED=true before `./mvnw verify`.
     For live checks of UI or REST changes, start the app and drive it for real (do not stop at unit tests):
     1. Database: `docker compose up -d db` (or the equivalent `podman compose`) gives Postgres on localhost:5432.
-    2. Backend: `cd backend && SPRING_PROFILES_ACTIVE=dev ./mvnw spring-boot:run` serves the API on http://localhost:8080.
+    2. Campaign: `cd services/campaign && SPRING_PROFILES_ACTIVE=dev ./mvnw spring-boot:run` serves the API on http://localhost:8080.
     3. Frontend: `cd frontend && npm run dev` serves the app on http://localhost:5173 (base URL for browser checks).
     For payment flows use the EEC-95 Compose stack and its demo provider. See docs/Microservices-Payment.md.
     See docs/README.md "Running locally" for details. Stop the processes and the database container when done.

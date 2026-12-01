@@ -105,7 +105,7 @@ metadata:
 spec:
   # STRANGLER: proof has shipped (EEC-95 P2a), so this Service now selects the proof pods. Campaign (the monolith)
   # also reads proof through it (FLAVORS_PROOF_URL, internal API).
-  # To roll back, change the selector to `backend` (the monolith keeps no copy of these routes, so also revert the PR).
+  # To roll back, change the selector to `campaign` (the monolith keeps no copy of these routes, so also revert the PR).
   selector:
     app.kubernetes.io/name: proof
   ports:

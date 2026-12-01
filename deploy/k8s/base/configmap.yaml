@@ -20,10 +20,9 @@ data:
   # monolith.
   FLAVORS_PROOF_URL: http://proof:8080
   FLAVORS_OFFER_URL: http://offer:8080
-  FLAVORS_CAMPAIGN_URL: http://backend:8080
+  FLAVORS_CAMPAIGN_URL: http://campaign:8080
   MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
-  # Payment (EEC-95 cutover). The payment service and the monolith read the SAME two values from here: an owner with a
-  # different provider refuses to continue a payment the other one started. Effective values until now: the monolith's
-  # defaults (mock collection, payouts off). Set real values per environment, and the Whish credentials in the Secret.
+  # Payment reads the provider and payout mode. Campaign uses the payout mode for its creator payment read API.
+  # Set provider values per environment and keep Whish credentials in the Secret.
   WHISH_MODE: mock
   FLAVORS_PAYOUT_MODE: disabled

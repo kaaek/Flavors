@@ -21,7 +21,7 @@ flowchart LR
 - **One deployable.** The Spring Boot jar serves the built React files *and* the JSON API from the
   same origin. So there is no CORS, the browser sends the login cookies on its own, and each
   environment is one service plus one database.
-- **Monorepo:** `backend/` (Maven), `frontend/` (Vite), `docs/`, with one `Dockerfile` at the root
+- **Monorepo:** `services/campaign/` (Maven), `frontend/` (Vite), `docs/`, with one `Dockerfile` at the root
   that builds both.
 
 | Layer | Choice | Why |
@@ -115,7 +115,7 @@ The package is `enums`, not `enum`, because `enum` is a reserved word in Java.
 
 | Topic | Rule | Why |
 |---|---|---|
-| Schema changes | Only through Flyway files `backend/src/main/resources/db/migration/V<n>__<name>.sql`. **Never edit a migration that is already merged**; add a new one | Flyway checksums applied files; staging/prod already ran them |
+| Schema changes | Only through Flyway files `services/campaign/src/main/resources/db/migration/V<n>__<name>.sql`. **Never edit a migration that is already merged**; add a new one | Flyway checksums applied files; staging/prod already ran them |
 | Primary keys | `bigint generated always as identity` | Simple and compact; public-facing identifiers (storefront slug, QR token) are separate random values |
 | Time | `timestamptz`, stored in UTC | No time-zone ambiguity; the UI formats for display |
 | Money | `bigint` columns named `*_cents`, USD only | No floating-point rounding errors in fees and ROI |
@@ -1278,7 +1278,7 @@ monolith, only *validates* the tokens it issues.
 
 **What it owns.** The tables `app_user`, `password_reset_token`, `admin_mfa`, `admin_mfa_recovery_code`,
 `admin_mfa_attempt` and the new `refresh_token` (migration `V14`). In Phase 1 it connects to the **same Postgres
-database as the monolith**: its own Flyway is off, and schema changes go into `backend/.../db/migration`. It writes
+database as the monolith**: its own Flyway is off, and schema changes go into `services/campaign/src/main/resources/db/migration`. It writes
 audit rows (`AuditLogger`), uses `IdempotencyService` and the outbox from `libs/platform`.
 
 **Endpoints** (same paths as before; the gateway routes them, see `deploy/gateway/nginx.conf`):
@@ -1441,9 +1441,9 @@ and provides no edit endpoint for submitted reviews.
 `services/payment` executes every money action from its own process: the Pay, demo checkout, callback and return routes, the
 payout review route, the escrow reads on the public URLs, the payout, dispute refund and reconciliation jobs, the
 `payment.commands` and `payment.events-in` consumers and the outbox relay for what it writes. Its execution sources live in `services/payment`. It validates the shared PostgreSQL schema with Flyway off and reads
-campaign through the internal HTTP contract. Backend owns the schema migrations, decisions, timers, commands and
+campaign through the internal HTTP contract. Campaign owns the schema migrations, decisions, timers, commands and
 the shared-schema escrow reads (`PaymentFacade` and `PaymentMonitoring`). The gateway and the Ingress route the unchanged public payment URLs to the service.
-The creator's payment tracking (EEC-53, `/api/creator/payments`) reads campaign data in-process and stays in the monolith: the
+The creator's payment tracking (EEC-53, `/api/creator/payments`) reads campaign data in-process and stays in campaign: the
 gateway and the Ingress route it to campaign, and moving it to the payment service needs the bounded campaign metadata contract
 or a `campaign_ref` replica (including campaigns awaiting their first payment), which belongs to P3.
 [Payment service, configuration and tests](Microservices-Payment.md); [the cutover runbook](EEC-95-payment-cutover-runbook.md)
@@ -1452,8 +1452,8 @@ or a `campaign_ref` replica (including campaigns awaiting their first payment), 
 
 `services/creator` owns creator registration and status, admin creator review, creator discovery and
 portfolios, social accounts, and both storefront endpoints. It writes `creator_profile`, `social_account`,
-`social_post_metric` and `portfolio_feature` in the shared PostgreSQL database. Backend Flyway continues to
-manage the schema and creator's runtime Flyway is disabled. Backend campaign code retains read-only profile
+`social_post_metric` and `portfolio_feature` in the shared PostgreSQL database. Campaign Flyway continues to
+manage the schema and creator's runtime Flyway is disabled. Campaign retains read-only profile
 and account mappings for creator display, approval checks, and connected-account eligibility.
 
 ### Temporary shared-database reads
@@ -1661,7 +1661,7 @@ expose engagement only. With zero redemptions, attributed revenue is zero, ROI i
 ## 27. Notification service (EEC-103)
 
 `services/notification` owns the write side of the shared `notification` table (same database, Flyway off:
-backend still applies the shared schema): the table, the entity, the repository with its "newest first" query,
+campaign still applies the shared schema): the table, the entity, the repository with its "newest first" query,
 the write port and an event consumer. It has no endpoints: reading notifications, marking them as read, the
 unread count, the `/api/notifications/**` route (still the monolith in the gateway and Kubernetes) and the
 screen are EEC-59.

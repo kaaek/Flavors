@@ -20,7 +20,7 @@ spring:
     properties:
       hibernate.jdbc.time_zone: UTC
 
-  # OFF in Phase 1: the schema lives in the monolith (backend/src/main/resources/db/migration). A schema
+  # OFF in Phase 1: the schema lives in the monolith (services/campaign/src/main/resources/db/migration). A schema
   # change this service needs is a new versioned migration there, never an edit of a merged one.
   flyway:
     enabled: false
@@ -87,7 +87,7 @@ flavors:
     key: ${FLAVORS_INTERNAL_KEY:}
   campaign:
     # Campaign (still the monolith) is called for the proof context and to accept a final submission.
-    base-url: ${FLAVORS_CAMPAIGN_URL:http://backend:8080}
+    base-url: ${FLAVORS_CAMPAIGN_URL:http://campaign:8080}
   proof:
     # How long the creator's "send proof" request waits for campaign's answer (the accepted event) before it returns the
     # state as it is. The answer is an event now; this only keeps the page from showing a stale status after the click.

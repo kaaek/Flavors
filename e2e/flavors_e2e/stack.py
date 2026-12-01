@@ -1,7 +1,7 @@
 """The only part of the suite that depends on where the stack runs: how a command reaches the shared database.
 
 compose: `docker compose -f deploy/compose/docker-compose.yml exec -T monolith-db psql ...`
-k8s:     `kubectl -n flavors exec monolith-db-0 -c postgres -- psql ...` (StatefulSet monolith-db in deploy/k8s/base/backend.yaml)
+k8s:     `kubectl -n flavors exec monolith-db-0 -c postgres -- psql ...` (StatefulSet monolith-db in deploy/k8s/base/campaign.yaml)
 
 Both are the same Postgres image with the same database and user (monolith / monolith), so the SQL is the same.
 """

@@ -64,7 +64,7 @@ flavors:
       issuer: ${FLAVORS_JWT_ISSUER:}
       access-cookie-name: ${FLAVORS_ACCESS_COOKIE:flavors_access}
   campaign:
-    base-url: ${FLAVORS_CAMPAIGN_URL:http://backend:8080}
+    base-url: ${FLAVORS_CAMPAIGN_URL:http://campaign:8080}
   internal:
     key: ${FLAVORS_INTERNAL_KEY:}
   app:

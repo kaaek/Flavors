@@ -35,7 +35,7 @@ EECE 430 course project, Fall 2026–27. Three two-week sprints:
 Paths are relative to the repository root. Entries marked *(planned)* arrive with EEC-27 (project foundation).
 
 ```
-backend/      Spring Boot application (package com.flavors), Flyway migrations
+services/campaign/  Spring Boot campaign API (package com.flavors), shared Flyway migrations
 frontend/     React + TypeScript single-page app (Vite)
 docs/         This README and Architecture.md (design: schema, security, audit log, CI/CD)
 design/       Brand identity: logo, tokens, components, illustrations, style guide (open the .html files in a browser)
@@ -83,7 +83,7 @@ Start the database, then the backend, then the frontend (three terminals, from t
 
 ```bash
 docker compose up -d db                                   # Postgres on localhost:5432
-cd backend && SPRING_PROFILES_ACTIVE=dev ./mvnw spring-boot:run     # API on http://localhost:8080
+cd services/campaign && SPRING_PROFILES_ACTIVE=dev ./mvnw spring-boot:run     # API on http://localhost:8080
 cd frontend && npm install && npm run dev                 # app on http://localhost:5173
 ```
 
@@ -112,7 +112,7 @@ npm run build        # type-check + production build into frontend/dist
 ### Backend tests
 
 ```bash
-cd backend      # from the repository root
+cd services/campaign      # from the repository root
 ./mvnw verify    # unit tests + integration tests (*IT) against a throwaway Postgres
 ```
 
@@ -122,7 +122,7 @@ and back in. The first run downloads the `postgres:17-alpine` image.
 
 ### Run the backend without a local database
 
-`backend/src/test/java/com/flavors/TestFlavorsApplication.java` starts the app against a
+`services/campaign/src/test/java/com/flavors/TestFlavorsApplication.java` starts the app against a
 Testcontainers Postgres. Run its `main` from VS Code, or use `./mvnw spring-boot:test-run`.
 
 ### Offer claim keys (EEC-42)
@@ -210,7 +210,7 @@ Controllers return DTOs, never entities. Tests go in the matching test package.
 ### JPA entities
 
 - Write entities only for the tables your story uses, in `com.flavors.entity` (enums in `com.flavors.enums`).
-  [`AppUser`](../backend/src/main/java/com/flavors/entity/AppUser.java) is the example to copy.
+  [`AppUser`](../services/campaign/src/main/java/com/flavors/entity/AppUser.java) is the example to copy.
 - Hibernate checks every entity against the schema at startup (`ddl-auto: validate`), and every integration
   test starts the app. **One entity that doesn't match its table breaks every test**, so run
   `./mvnw verify` before pushing.
@@ -234,14 +234,14 @@ Controllers return DTOs, never entities. Tests go in the matching test package.
 - **Controller tests** (`*Test`, fast, no database): `@WebMvcTest(YourController.class)` +
   `@Import(SecurityConfig.class)` (plus any mapper the controller uses: `@WebMvcTest` only loads the web layer), logging in with
   `.with(user(new CurrentUser(id, email, Role.BRAND, "x", true)))`. See
-  [`MeControllerTest`](../backend/src/test/java/com/flavors/controller/MeControllerTest.java).
+  [`MeControllerTest`](../services/identity/src/test/java/com/flavors/controller/MeControllerTest.java).
 - **POST/PUT/DELETE in tests** need the CSRF cookie and header, as in
-  [`RoleGuardTest`](../backend/src/test/java/com/flavors/config/RoleGuardTest.java)
+  [`RoleGuardTest`](../services/campaign/src/test/java/com/flavors/config/RoleGuardTest.java)
   (`.cookie(new Cookie("XSRF-TOKEN", t)).header("X-XSRF-TOKEN", t)`). Spring's `csrf().asHeader()` helper
   does **not** work with this setup.
 - **Database tests** (`*IT`): `@SpringBootTest` + `@Import(TestcontainersConfiguration.class)`. All tests share
   one database and nothing is rolled back, so give each test its own data (e.g. random emails) and never rely
-  on a table being empty. See the tests in `backend/src/test/java/com/flavors/db/`.
+  on a table being empty. See the tests in `services/campaign/src/test/java/com/flavors/db/`.
 
 ### Open decisions
 
@@ -417,7 +417,9 @@ To try it locally, set the cron to every minute: `FLAVORS_SOCIAL_REFRESH_CRON="0
 ## Whish Money payments (EEC-44)
 
 Run the standalone [payment service](Microservices-Payment.md) for checkout and execution. The Compose and
-Minikube stacks route payment URLs to it. Backend owns the campaign read APIs and Flyway migrations.
+Minikube stacks route payment URLs to it. Campaign owns its read APIs and the shared Flyway migrations.
+Railway environments serving payment need a standalone payment deployment and routing for these URLs.
+See the [payment deployment runbook](EEC-95-payment-cutover-runbook.md).
 
 Brands pay for accepted campaigns through Whish Money (collect only; the money is held as a Flavors ledger state, see
 [Architecture.md §17](Architecture.md#17-pay-and-hold-the-campaign-payment-uc-f71--built)). Set provider options in

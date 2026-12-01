@@ -8,10 +8,8 @@ metadata:
     app.kubernetes.io/name: campaign
     app.kubernetes.io/part-of: flavors
     flavors.io/tier: service
-  annotations:
-    flavors.io/placeholder: "true"   # image not built yet (Phase 1); replicas stay 0 until it is
 spec:
-  replicas: 0
+  replicas: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: campaign
@@ -24,7 +22,7 @@ spec:
     spec:
       containers:
         - name: campaign
-          image: flavors/campaign:placeholder-not-built
+          image: flavors/campaign:placeholder-build-from-root-Dockerfile
           ports:
             - name: http
               containerPort: 8080
@@ -32,13 +30,24 @@ spec:
             - configMapRef:
                 name: flavors-config
           env:
-            - name: SPRING_DATASOURCE_URL
-              value: jdbc:postgresql://campaign-db:5432/campaign
-            - name: SPRING_DATASOURCE_USERNAME
-              value: campaign
-            - name: SPRING_DATASOURCE_PASSWORD
+            - name: PGHOST
+              value: monolith-db
+            - name: PGPORT
+              value: "5432"
+            - name: PGDATABASE
+              value: monolith
+            - name: PGUSER
+              value: monolith
+            - name: PGPASSWORD
               valueFrom:
-                secretKeyRef: { name: flavors-secrets, key: campaign-db-password }
+                secretKeyRef: { name: flavors-secrets, key: monolith-db-password }
+            # Logins are JWTs from identity (FLAVORS_JWKS_URI etc. come from the ConfigMap); revocation events
+            # arrive over RabbitMQ.
+            # Shared key of the internal APIs: guards campaign's /internal/** (the proof service calls it) and is sent to
+            # the proof service's (FLAVORS_PROOF_URL, flavors-config).
+            - name: FLAVORS_INTERNAL_KEY
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: internal-api-key }
             - name: SPRING_RABBITMQ_USERNAME
               valueFrom:
                 secretKeyRef: { name: flavors-secrets, key: rabbitmq-username }
@@ -71,13 +80,94 @@ metadata:
     app.kubernetes.io/part-of: flavors
     flavors.io/tier: service
 spec:
-  # STRANGLER: points at the monolith until campaign ships. At cutover change this selector to `campaign` and set replicas on the Deployment.
+  # The campaign API and the default upstream for unmatched API routes.
   selector:
-    app.kubernetes.io/name: backend
+    app.kubernetes.io/name: campaign
   ports:
     - name: http
       port: 8080
       targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: monolith-db
+  namespace: flavors
+  labels:
+    app.kubernetes.io/name: monolith-db
+    app.kubernetes.io/part-of: flavors
+    flavors.io/tier: database
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: monolith-db
+  ports:
+    - name: postgres
+      port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: monolith-db
+  namespace: flavors
+  labels:
+    app.kubernetes.io/name: monolith-db
+    app.kubernetes.io/part-of: flavors
+    flavors.io/tier: database
+spec:
+  serviceName: monolith-db
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: monolith-db
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: monolith-db
+        app.kubernetes.io/part-of: flavors
+        flavors.io/tier: database
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: monolith
+            - name: POSTGRES_USER
+              value: monolith
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: flavors-secrets
+                  key: monolith-db-password
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "monolith", "-d", "monolith"]
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "monolith", "-d", "monolith"]
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 512Mi }
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 1Gi
 ---
 apiVersion: v1
 kind: Service

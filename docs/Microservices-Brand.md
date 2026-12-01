@@ -20,7 +20,7 @@ one copy is live.
 ## Phase 1 database rule
 
 The service connects to the **same Postgres database as the monolith** (`PGHOST`, `PGDATABASE`, ... point at it).
-Its Flyway is **off** (`spring.flyway.enabled=false`); the schema belongs to `backend/src/main/resources/db/migration`.
+Its Flyway is **off** (`spring.flyway.enabled=false`); the schema belongs to `services/campaign/src/main/resources/db/migration`.
 A schema change the service needs is a new versioned migration there, never an edit of a merged one. Hibernate runs
 with `ddl-auto: validate`, so a mismatch between an entity and the schema fails startup.
 
