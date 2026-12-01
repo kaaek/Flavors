@@ -477,7 +477,29 @@ class ProofReviewServiceImplTest {
         assertThat(campaign.getReleaseSubmissionId()).isEqualTo(6L);
     }
 
-    private void round(int round) {
+    @Test
+    void whenTimerCReleasesBothSidesAreTold() { // TC-F18.1.4 (day 5)
+        overdue();
+
+        assertThat(service.authorizeOverdue(42L)).isTrue();
+
+        var captor = org.mockito.ArgumentCaptor.forClass(com.flavors.entity.Notification.class);
+        verify(notifications, times(2)).save(captor.capture());
+        assertThat(captor.getAllValues()).extracting(com.flavors.entity.Notification::getUserId)
+                .containsExactlyInAnyOrder(9L, 7L); // the brand and the creator
+        assertThat(captor.getAllValues()).allSatisfy(n ->
+                assertThat(n.getType()).isEqualTo(com.flavors.entity.Notification.PAYMENT_AUTO_RELEASE));
+    }
+
+    @Test
+    void aCampaignThatIsNoLongerEligibleAtTheDeadlineNotifiesNobody() {
+        overdue();
+        field(campaign, "status", CampaignStatus.DISPUTED);
+
+        assertThat(service.authorizeOverdue(42L)).isFalse();
+
+        verifyNoInteractions(notifications);
+    }    private void round(int round) {
         field(campaign, "correctionRoundsUsed", (short) (round - 1));
         submission = submitted(5, 42, round);
         when(submissions.findById(5L)).thenReturn(Optional.of(submission));

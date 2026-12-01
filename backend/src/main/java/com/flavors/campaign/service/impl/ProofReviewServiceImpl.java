@@ -198,9 +198,22 @@ public class ProofReviewServiceImpl implements ProofReviewService {
         outbox.authorizeRelease(campaign, ReleaseSource.TIMER_C, campaign.getCurrentSubmissionId(), null, now);
         audit.record("ESCROW_RELEASE_AUTHORIZATION_REQUESTED", "campaign", campaignId, Map.of(
                 "submissionId", campaign.getCurrentSubmissionId(), "source", ReleaseSource.TIMER_C.name()));
+                        notifyAutomaticRelease(campaign);
         return true;
     }
-
+    /** FR-F18.4: on day 5 both sides learn that the payment is being released automatically. */
+    private void notifyAutomaticRelease(Campaign campaign) {
+        String name = campaign.getName();
+        notifications.save(new Notification(campaign.getBrandId(), campaign.getId(), Notification.PAYMENT_AUTO_RELEASE,
+                "The review period for campaign " + name
+                        + " ended without a decision, so the payment is being released to the creator automatically."));
+        if (campaign.getCreatorId() != null) {
+            notifications.save(new Notification(campaign.getCreatorId(), campaign.getId(),
+                    Notification.PAYMENT_AUTO_RELEASE,
+                    "The brand did not review your proof for campaign " + name
+                            + " in time, so your payment is being released automatically."));
+        }
+    }
     @Override
     @Transactional(readOnly = true)
     public CampaignProofReviewsResponse history(long userId, Role role, long campaignId) {

@@ -46,7 +46,8 @@ public class Notification {
     public static final String PROOF_CORRECTIONS_REQUESTED = "PROOF_CORRECTIONS_REQUESTED";
     /** The payment reached the creator (both sides, FR-F18.1). */
     public static final String PAYMENT_RELEASED = "PAYMENT_RELEASED";
-    
+        /** Day 5 passed without a brand decision: the payment is released automatically (both sides, FR-F18.4). */
+    public static final String PAYMENT_AUTO_RELEASE = "PAYMENT_AUTO_RELEASE";
     /** The money of the decision moved and the campaign is complete (both sides, FR-F8.6). */
     public static final String DISPUTE_SETTLED = "DISPUTE_SETTLED";
     @Id
