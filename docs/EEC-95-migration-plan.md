@@ -42,6 +42,10 @@ Read-only: nothing in the project was changed. Line references are to `origin/de
 
 ### 1.1 Services and the tables each owns
 
+EEC-112 extracts the remaining application into `services/campaign`. Campaign remains the Flyway owner for
+the shared `monolith-db`. Compose and Kubernetes route to `campaign:8080`, and the root Dockerfile still builds
+the Railway image with React embedded in the jar.
+
 | Service | Owns (tables) | Endpoints (prefixes routed to it) | Jobs | Sprint 3 stories that land here |
 |---|---|---|---|---|
 | **identity** | `app_user`, `password_reset_token`, `admin_mfa`, `admin_mfa_recovery_code`, `admin_mfa_attempt`, `refresh_token` (new; replaces `SPRING_SESSION*`), own `audit_log`, `idempotency_key` | `/api/me`, `/api/public/auth/login`, `/api/auth/logout`, `/api/public/auth/password-reset/**`, `/api/public/auth/mfa/**`, `/api/admin/users/**` (EEC-56) | — | EEC-56 suspend |

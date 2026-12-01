@@ -14,7 +14,7 @@ spring:
     password: ${PGPASSWORD}
 
   flyway:
-    # Never migrate the shared database from here: schema changes go in backend/src/main/resources/db/migration.
+    # Never migrate the shared database from here: schema changes go in services/campaign/src/main/resources/db/migration.
     enabled: false
 
   jpa:

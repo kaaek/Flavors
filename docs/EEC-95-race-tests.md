@@ -11,13 +11,13 @@
 | What | Command (from the repository root) | Needs |
 |---|---|---|
 | Contract tests (`libs/platform`) | `cd libs && ./mvnw -pl platform -am test -Dtest=ContractCompatibilityTest` | nothing |
-| In-process race, contract and cutover tests | `cd libs && ./mvnw install -DskipTests && cd ../backend && ./mvnw verify` | Docker (Testcontainers: Postgres, and RabbitMQ for `MoneyFlowRabbitIT`) |
+| In-process race, contract and cutover tests | `cd libs && ./mvnw install -DskipTests && cd ../services/campaign && ./mvnw verify` | Docker (Testcontainers: Postgres) |
 | Proof-side replay | `cd services/proof && ./mvnw verify` | Docker |
-| Payment service (cutover wiring, the service on Postgres and RabbitMQ) | `cd libs && ./mvnw install -DskipTests && cd ../services/payment && ./mvnw verify` | Docker (Postgres and RabbitMQ) |
+| Payment service (cutover wiring, the service on Postgres and RabbitMQ) | `cd libs && ./mvnw install -DskipTests && cd ../services/campaign && ./mvnw install -DskipTests && cd ../payment && ./mvnw verify` | Docker (Postgres and RabbitMQ) |
 | Black-box run on the compose stack | see "On the compose stack" below | the stack up, Docker |
 
 The tests wait for conditions and never for time. Races are made deterministic with `LockChoreography`
-(`backend/src/test/java/com/flavors/support`): the test holds the row lock the production code serializes on, starts the
+(`services/campaign/src/test/java/com/flavors/support`): the test holds the row lock the production code serializes on, starts the
 competitors one at a time and waits until the database shows each one blocked, then lets go, so "A before B" and "B before A"
 are both reproduced exactly. Where the boundary is a deadline, the competitor that must see it passed runs with a clock a
 few days ahead (the same classes, their package-private clock constructor).
@@ -26,7 +26,8 @@ few days ahead (the same classes, their package-private clock constructor).
 
 Legend: **P2b** = already covered by a P2b test, **P2c** = covered or extended by a test added here, **not built** = the
 behaviour the test needs does not exist in the code yet (no code is invented for a test), with the story that builds it.
-Test classes are in `backend/src/test/java/com/flavors/` unless a module is named.
+Tests are under `src/test/java/com/flavors/` in the relevant service. The migrated payment saga and race tests
+are in `services/payment`, including `MoneyFlowReplayIT`, `MoneyFlowRabbitIT` and `DisputeSettlementIT`.
 
 | Test | Release blocker | Status | Where |
 |---|---|---|---|
@@ -121,7 +122,7 @@ the reviewer sees it. `ContractCatalog` finds contracts by scanning, so a new re
 WHISH_MODE=demo FLAVORS_PAYOUT_MODE=simulated FLAVORS_APP_BASE_URL=http://localhost:8088 \
   docker compose -f deploy/compose/docker-compose.yml --profile payment up -d --build
 python deploy/compose/e2e/race_contract_e2e.py --gateway http://localhost:8088 \
-  --campaign-url http://backend:8080 --payment-url http://payment:8080 --proof-url http://proof:8080
+  --campaign-url http://campaign:8080 --payment-url http://payment:8080 --proof-url http://proof:8080
 python deploy/compose/e2e/money_flow_e2e.py --gateway http://localhost:8088
 ```
 
@@ -177,9 +178,9 @@ What the tests prove (`CutoverHazardsIT`, `MoneyFlowRabbitIT`, `MoneyFlowReplayI
 
 Done by the payment cutover change (the payment service owns payment; see [the runbook](EEC-95-payment-cutover-runbook.md)):
 
-- [x] **Configure payment's provider and public app URL.** Share `FLAVORS_PAYOUT_MODE` with backend for the
+- [x] **Configure payment's provider and public app URL.** Share `FLAVORS_PAYOUT_MODE` with campaign for the
   creator payment read API.
-- [x] **Package execution in the payment service.** The backend classpath and route checks live in
+- [x] **Package execution in the payment service.** The campaign classpath and route checks live in
   `PaymentCutoverBackendIT`. `PaymentCutoverWiringIT` checks that every payment command has exactly one executor.
   `PaymentCutoverRabbitIT` and stack case X1 check one consumer on each payment queue.
 

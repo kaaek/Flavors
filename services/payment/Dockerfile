@@ -5,7 +5,7 @@
 FROM eclipse-temurin:25-jdk AS build
 WORKDIR /build
 COPY libs/ libs/
-COPY backend/src/main/java/ backend/src/main/java/
+COPY services/campaign/src/main/java/ services/campaign/src/main/java/
 COPY services/payment/.mvn/ services/payment/.mvn/
 COPY services/payment/mvnw services/payment/pom.xml services/payment/
 COPY services/payment/src/ services/payment/src/

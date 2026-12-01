@@ -14,7 +14,7 @@ import org.springframework.test.context.TestPropertySource;
 @Tag("campaign-payment")
 @TestPropertySource(properties = {
         "spring.config.location=classpath:/campaign-saga/",
-        "spring.flyway.locations=filesystem:../../backend/src/main/resources/db/migration"
+        "spring.flyway.locations=filesystem:../campaign/src/main/resources/db/migration"
 })
 @SpringBootTest(classes = CampaignPaymentTestApplication.class)
 public @interface CampaignPaymentSaga {

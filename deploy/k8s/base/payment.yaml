@@ -46,7 +46,7 @@ spec:
             - name: FLAVORS_INTERNAL_KEY
               valueFrom:
                 secretKeyRef: { name: flavors-secrets, key: internal-api-key }
-            # EEC-95 payment cutover: this service executes every money action, the monolith runs with it off.
+            # EEC-95 payment cutover: this service executes every money action.
             # Public app address used by the demo checkout and return.
             - name: FLAVORS_APP_BASE_URL
               value: http://flavors.local

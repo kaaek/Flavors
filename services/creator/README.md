@@ -70,7 +70,7 @@ that still routes creator to its service but lacks offer.
 The Compose gateway and Minikube Ingress route `GET /api/public/storefronts/{slug}`
 and `GET /api/creator/storefront` to creator. For Compose, use the gateway at
 `http://localhost:8088` (or the configured `GATEWAY_PORT`). Creator waits for
-backend readiness and uses the shared `monolith-db` with runtime Flyway disabled.
+campaign readiness and uses the shared `monolith-db` with runtime Flyway disabled.
 The creator service owns these API paths.
 
 Compose passes through the Instagram variables below from the launching

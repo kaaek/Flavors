@@ -50,7 +50,7 @@ ANONYMOUS_ROUTES = [
     ("identity", "/api/me"),                                  # MeController
     ("brand", "/api/brand/profile"),                          # BrandProfileController
     ("creator", "/api/creator/status"),                       # CreatorStatusController
-    ("campaign (backend)", "/api/brand/campaigns"),           # BrandCampaignController
+    ("campaign", "/api/brand/campaigns"),           # BrandCampaignController
     ("proof", "/api/creator/campaigns/1/proof"),              # DeliveryProofController
     ("payment", "/api/brand/campaigns/1/escrow"),             # BrandEscrowController (payment service)
     ("offer", "/api/brand/campaigns/1/offer"),                # BrandOfferController
@@ -70,7 +70,7 @@ def health(ctx):
         r = anon.request("GET", "/healthz")  # compose: the gateway's own answer; Minikube: web's /healthz via the Ingress
         if r.status != 200:
             found.append(f"/healthz -> {r.status}")
-        r = anon.request("GET", "/actuator/health")  # the monolith, routed to backend by the gateway and the Ingress
+        r = anon.request("GET", "/actuator/health")  # the monolith, routed to campaign by the gateway and the Ingress
         if r.status != 200 or '"UP"' not in r.text:
             found.append(f"/actuator/health -> {r.status} {r.short()[:80]}")
         r = anon.request("GET", "/.well-known/jwks.json")  # identity's JwksController
@@ -88,7 +88,7 @@ def health(ctx):
         last = problems()
     if last:
         raise Fail("still not up after " + str(ctx.args.wait) + " s: " + "; ".join(last))
-    return f"gateway, backend, identity and {len(ANONYMOUS_ROUTES)} service routes answer"
+    return f"gateway, campaign, identity and {len(ANONYMOUS_ROUTES)} service routes answer"
 
 
 def no_token_401(ctx):
@@ -238,7 +238,7 @@ def admin_approves_creator(ctx):
 def creator_calls_brand_403(ctx):
     creator = ctx.get("creator")
     wrong = []
-    for service, path in (("campaign (backend)", "/api/brand/campaigns"), ("brand", "/api/brand/profile")):
+    for service, path in (("campaign", "/api/brand/campaigns"), ("brand", "/api/brand/profile")):
         r = creator.request("GET", path)
         if r.status != 403:
             wrong.append(f"{service} GET {path} -> {r.status}")
@@ -463,7 +463,7 @@ def other_brand_scan_refused(ctx):
 
 
 def brand_sees_redemption(ctx):
-    # BrandCampaignAnalyticsController (campaign = backend, EEC-51): GET /api/brand/campaigns/{id}/analytics ->
+    # BrandCampaignAnalyticsController (EEC-51): GET /api/brand/campaigns/{id}/analytics ->
     # BrandCampaignAnalyticsResponse. It reads the offer service's redemption totals on every call, so the scan shows now.
     path = f"/api/brand/campaigns/{ctx.get('campaign_id')}/analytics"
     r = ctx.get("brand").request("GET", path)
@@ -505,7 +505,7 @@ def creator_submits_proof(ctx):
 def brand_gets_proof_notification(ctx):
     """EEC-103: campaign publishes its status change, and the notification service (NotificationMessaging) reads it from
     RabbitMQ and writes one PROOF_SUBMITTED notification for the brand. There is no HTTP read yet (EEC-59), so this reads
-    the shared `notification` table (backend V5) with SQL. The event is asynchronous: wait up to 20 s."""
+    the shared `notification` table (campaign V5) with SQL. The event is asynchronous: wait up to 20 s."""
     if ctx.stack.tool_missing():
         raise Skip(f"`{ctx.stack.tool()}` is not on PATH, so the notification table cannot be read")
     sql = (f"SELECT count(*) FROM notification WHERE user_id = {ctx.get('brand_id')} "
@@ -531,7 +531,7 @@ def brand_gets_proof_notification(ctx):
 
 
 def brand_approves_proof(ctx):
-    # ProofReviewController (campaign = backend): POST /api/brand/campaigns/{id}/proof/{submissionId}/review
+    # ProofReviewController: POST /api/brand/campaigns/{id}/proof/{submissionId}/review
     # ProofReviewRequest {decision: APPROVED}
     path = f"/api/brand/campaigns/{ctx.get('campaign_id')}/proof/{ctx.get('submission_id')}/review"
     ctx.get("brand").call("POST", path, {"decision": "APPROVED"})
@@ -557,7 +557,7 @@ def release_and_payout(ctx):
     seen_money = {key: escrow.get(key) for key in expected}
     if seen_money != expected:
         raise Fail(f"after the release the escrow shows {seen_money}, expected {expected}")
-    # CreatorPaymentController (campaign = backend, EEC-53): GET /api/creator/payments/{campaignId}
+    # CreatorPaymentController (EEC-53): GET /api/creator/payments/{campaignId}
     seen = ctx.get("creator").call("GET", f"/api/creator/payments/{ctx.get('campaign_id')}")
     seen_escrow = (seen.get("escrow") or {}).get("status")
     if seen.get("campaignStatus") != "COMPLETED" or seen_escrow != "RELEASED":

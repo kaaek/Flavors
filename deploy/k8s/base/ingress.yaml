@@ -145,19 +145,19 @@ spec:
           - path: /api(/|$)
             pathType: ImplementationSpecific
             backend:
-              service: { name: backend, port: { number: 8080 } }
+              service: { name: campaign, port: { number: 8080 } }
           - path: /actuator(/|$)
             pathType: ImplementationSpecific
             backend:
-              service: { name: backend, port: { number: 8080 } }
+              service: { name: campaign, port: { number: 8080 } }
           - path: /v3(/|$)
             pathType: ImplementationSpecific
             backend:
-              service: { name: backend, port: { number: 8080 } }
+              service: { name: campaign, port: { number: 8080 } }
           - path: /swagger-ui(/|$)
             pathType: ImplementationSpecific
             backend:
-              service: { name: backend, port: { number: 8080 } }
+              service: { name: campaign, port: { number: 8080 } }
           - path: /
             pathType: Prefix
             backend:

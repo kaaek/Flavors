@@ -3,21 +3,21 @@
 Who does what after the cutover: **campaign decides, payment executes**. Payment runs everything that moves or records
 money: Pay, the demo checkout, the provider callback and return, the payout review route, the escrow reads on the public
 URLs, the payout, refund and reconciliation jobs, the two queue consumers (`payment.commands`, `payment.events-in`) and the
-outbox relay for what it writes. The monolith keeps campaign: its decisions, Timers B and C, its commands and events, and its
+outbox relay for what it writes. Campaign keeps its decisions, Timers B and C, its commands and events, and its
 read of the escrow (`PaymentFacade`, `PaymentMonitoring`). One process owns each of these at any time.
 
 ## Deployment ownership
 
-`services/payment` is the sole owner of execution. The backend artifact contains campaign decisions, shared-schema
+`services/payment` is the sole owner of execution. The campaign artifact contains campaign decisions, shared-schema
 migrations and read APIs, including creator payment tracking and admin monitoring. Deploy payment wherever those money
 flows are required.
 
-Backend Flyway applies V22 before the EEC-110 payment version starts. V22 adds the payout authorization failure
+Campaign Flyway applies V22 before the EEC-110 payment version starts. V22 adds the payout authorization failure
 counter (zero for existing operations) and its last-alert time. The campaign consistency check and Timer B and C
-locks run in backend.
+locks run in campaign.
 
 `WHISH_MODE`, the Whish credentials and `FLAVORS_APP_BASE_URL` configure payment. Keep `FLAVORS_PAYOUT_MODE` consistent
-on payment and backend so the creator payment read API reports the configured payout capability. Compose reads the
+on payment and campaign so the creator payment read API reports the configured payout capability. Compose reads the
 same shell variable for both. Kubernetes reads it from the shared ConfigMap.
 
 ## 1. Drain (run on the monolith's database, the shared one until P3)
@@ -69,13 +69,13 @@ Two cases need a person, both existing behaviour:
 1. For a change of payment owner, pause the old executor's payout and reconciliation jobs using
    `FLAVORS_PAYOUT_PROCESSING_CRON=-` and `FLAVORS_PAYMENT_RECONCILIATION_CRON=-`, and run the drain checks.
    Stop the old executor and wait for zero consumers on both payment queues before starting the replacement.
-2. Deploy backend and verify Flyway finished before starting payment. On Compose, use
+2. Deploy campaign and verify Flyway finished before starting payment. On Compose, use
    `docker compose -f deploy/compose/docker-compose.yml up -d`. On Kubernetes, apply the environment overlay and
    wait for `kubectl -n flavors rollout status deploy/payment`. The gateway and the Ingress route payment URLs to
    the payment Service.
 3. Verify one consumer on each of `payment.commands` and `payment.events-in` with
    `rabbitmqctl list_queues name consumers`. With the demo gateway, the callback
-   `GET /api/public/payments/callback?externalId=demo:none` returns 200 through the gateway or Ingress and 404 on backend.
+   `GET /api/public/payments/callback?externalId=demo:none` returns 200 through the gateway or Ingress and 404 on campaign.
 4. Run the money-flow and race suites in [EEC-95-race-tests.md](EEC-95-race-tests.md).
 
 Payment declares its queues at startup. Existing queues are durable across restarts. On an empty broker, start payment
@@ -90,13 +90,13 @@ manual evidence route above when those simulated operations are outstanding.
 | Check | Where |
 |---|---|
 | The service registers every money route, job, handler, consumer and the relay; every command has exactly one executor; each message a consumer handles is bound; a queue gets only what its consumer handles | `services/payment` `PaymentCutoverWiringIT` |
-| The backend has no payment executor classes, has no payment queue or consumer, still has the relay and campaign's reads, and answers 404 on every payment route | `backend` `race/PaymentCutoverBackendIT` |
+| The campaign has no payment executor classes, has no payment queue or consumer, still has the relay and campaign's reads, and answers 404 on every payment route | `services/campaign` `race/PaymentCutoverBackendIT` |
 | The service as a process on Postgres and RabbitMQ: payment executes `AuthorizeRelease`, `FreezeEscrow`, `SettleDispute` and a `RefundEscrow` of each of `CANCELLED_BEFORE_WORK`, `NO_PROOF_BY_DEADLINE`, `REMOVED_BY_ADMIN`; rejects an unknown reason; one consumer per queue; a replayed outbox changes nothing; no dead letters | `services/payment` `PaymentCutoverRabbitIT` |
-| Both stacks' black-box run, including one consumer per payment queue and the monolith's 404s | `deploy/compose/e2e/race_contract_e2e.py` (case X1) |
+| Both stacks' black-box run, including one consumer per payment queue and campaign's 404s | `deploy/compose/e2e/race_contract_e2e.py` (case X1) |
 
 ## EEC-108 refund deployment
 
-Apply backend Flyway V20 before starting the updated payment service. Drain the old owner's commands and refund job
+Apply campaign Flyway V20 before starting the updated payment service. Drain the old owner's commands and refund job
 before changing owners. V20 adds nullable correlation metadata to existing operations. Historical refunds remain in
 the transaction ledger, and authorized dispute operations retain their original keys and status.
 
@@ -112,12 +112,12 @@ Payment stops writing the "payment held" notifications; the notification service
 `payment.escrow-held`, which now also routes to `notification.events-in`. The new notification service handles that
 event and keeps its campaign copy (`notification_campaign`) current; an older one has no handler for it (it
 dead-letters it) and acknowledges `campaign.status-changed` without updating the copy. So no older notification
-instance may run once backend has applied V21:
+instance may run once campaign has applied V21:
 
 1. Stop the notification service and wait until `notification.events-in` has no consumer
    (`kubectl scale deployment/notification --replicas=0`, or `docker compose stop notification`;
    `rabbitmqctl list_queues name consumers`). Its events wait in the queue: notifications are late, not lost.
-2. Deploy backend first and verify that Flyway has successfully applied V21 before enabling any updated payment writer. An older payment may still hold escrows meanwhile: it writes their notifications itself, and the new consumer writes no more for a campaign that already has them.
+2. Deploy campaign first and verify that Flyway has successfully applied V21 before enabling any updated payment writer. An older payment may still hold escrows meanwhile: it writes their notifications itself, and the new consumer writes no more for a campaign that already has them.
 3. Deploy the updated payment service, then start the new notification service and let notification.events-in drain.
 4. Check that nothing sits in `notification.events-in.dlq`, and that every held escrow is notified:
 
@@ -128,7 +128,7 @@ WHERE e.held_at IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM notification n WHERE n.campaign_id = e.campaign_id AND n.type = 'ESCROW_HELD');
 ```
 
-A fresh `docker compose up` needs none of this: there is no older instance, and notification starts after backend.
+A fresh `docker compose up` needs none of this: there is no older instance, and notification starts after campaign.
 
 If an older notification instance did run after V21, first bring the copy up to date (the V21 bootstrap again; it never
 overwrites a newer row):

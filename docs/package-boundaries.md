@@ -25,7 +25,7 @@
 > (`markProofSubmitted`), is now a proof-then-campaign HTTP call with a retry rule and a compensation; it is to be
 > replaced by the outbox event flow (saga S2) in P2b. §2 and `docs/Microservices-Proof.md` give the details.
 
-The part of the backend that stays in the monolith (`backend/`, package `com.flavors`) is split into three packages
+The campaign application (`services/campaign/`, package `com.flavors`) is split into three packages
 inside the same Maven module and the same Spring Boot application. Nothing changed for users: same endpoints, same
 database, same behaviour. The point is the next phase (P2): each package can then become its own service by a rename,
 because the lines between them are already drawn and tested.
@@ -192,7 +192,7 @@ operations alert on.
 
 ## 3. Known couplings (the allow-list)
 
-`backend/src/test/java/com/flavors/architecture/PackageBoundariesTest.java` fails the build when a class in `campaign`,
+`services/campaign/src/test/java/com/flavors/architecture/PackageBoundariesTest.java` fails the build when a class in `campaign`,
 `proof` or `payment` uses a non-`api` class of another one, when code outside the three does the same, or when an `api`
 package depends on its own package's internals. It also fails when a listed coupling disappears, so the lists below can
 only shrink. To remove a line, fix the code and delete the entry.
@@ -282,7 +282,7 @@ Creator's `SocialAccountController` uses an `HttpSession` for Instagram OAuth st
 
 ```
 ./mvnw -f libs/pom.xml install           # once, the shared libraries
-./mvnw test -Dtest=PackageBoundariesTest  # from backend/
+./mvnw test -Dtest=PackageBoundariesTest  # from services/campaign/
 ```
 
 A failure prints the offending class and the class it reached into. Fix it by using the facade; do not add to the
