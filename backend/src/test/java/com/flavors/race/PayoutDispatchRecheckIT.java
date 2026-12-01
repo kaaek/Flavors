@@ -20,7 +20,6 @@ import com.flavors.payment.provider.PayoutResult;
 import com.flavors.payment.provider.SimulatedPayoutProvider;
 import com.flavors.payment.service.EscrowCommandService;
 import com.flavors.payment.service.EscrowPayoutService;
-import com.flavors.entity.Notification;
 import com.flavors.platform.messaging.testing.InProcessBus;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
@@ -272,7 +271,7 @@ class PayoutDispatchRecheckIT {
 
     private int alertAudits(Fixture f) {
         return jdbc.queryForObject("SELECT count(*) FROM audit_log WHERE action = ? AND entity_type = ? AND entity_id = ?",
-                Integer.class, Notification.PAYOUT_AUTHORIZATION_CHECK_FAILED, "escrow_release_operation", f.operation());
+                Integer.class, "PAYOUT_AUTHORIZATION_CHECK_FAILED", "escrow_release_operation", f.operation());
     }
 
     private boolean flaggedInMonitoring(Fixture f) {

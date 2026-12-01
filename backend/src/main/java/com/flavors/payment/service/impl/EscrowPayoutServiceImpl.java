@@ -1,7 +1,6 @@
 package com.flavors.payment.service.impl;
 
 import com.flavors.dto.CurrentUser;
-import com.flavors.entity.Notification;
 import com.flavors.payment.config.ConditionalOnPaymentExecution;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -198,7 +197,7 @@ public class EscrowPayoutServiceImpl implements EscrowPayoutService {
         if (StuckOperationAlert.raiseIfDue("payout pre-dispatch check", operation.getAuthorizationCheckFailures(), false,
                 operation.getAuthorizationCheckAlertedAt(), now, details)) {
             operation.markAuthorizationCheckAlerted(now);
-            audit.record(Notification.PAYOUT_AUTHORIZATION_CHECK_FAILED, "escrow_release_operation", operation.getId(),
+            audit.record("PAYOUT_AUTHORIZATION_CHECK_FAILED", "escrow_release_operation", operation.getId(),
                     details);
         }
     }
