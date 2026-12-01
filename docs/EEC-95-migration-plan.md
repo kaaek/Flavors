@@ -51,7 +51,7 @@ Read-only: nothing in the project was changed. Line references are to `origin/de
 | **proof** | `proof_submission`, `proof_link`, `proof_file`; S3 storage | `/api/creator/campaigns/{id}/proof/**` (draft, submit, view), `/api/brand/campaigns/{id}/proof` (GET), `/api/admin/campaigns/{id}/proof`, `/api/proof-files/**` | — | — |
 | **payment** | `escrow_payment`, `payment_transaction`, `escrow_release_operation`, `payout_manual_resolution`, own `idempotency_key` | `/api/brand/campaigns/{id}/payment`, `/api/*/campaigns/{id}/escrow`, `/api/public/payments/**` (provider callback/return), `/api/admin/payouts/**`, future payment monitoring | `PaymentDeadlineExpirationJob` (asks campaign), `PaymentReconciliationJob`, `EscrowPayoutJob` | EEC-53 track payments, EEC-58 monitor payments, EEC-100 Whish replacement; refund side of EEC-54/55/57 |
 | **offer** | `offer`, `offer_branch`, `offer_claim`, `redemption`, `scan_failure`; replicas: `campaign_status`, `branch_ref` | `/api/brand/campaigns/{id}/offer`, `/api/public/offers/**`, `/api/public/claims/**`, `/api/brand/redemptions/**` (scan) | — | EEC-42 claim + QR, EEC-49 scan, EEC-50 track redemption, EEC-70 offer ideas, part of EEC-51/52 |
-| **notification** | `notification` (and mail sending later) | `/api/notifications/**` | — | EEC-59 |
+| **notification** | `notification`, `notification_campaign` and `notification_escrow_held` (EEC-107), and mail sending later | `/api/notifications/**` | — | EEC-59 |
 | **web** (not a domain service) | — | `/` and SPA routes (nginx `try_files`, replacing `SpaForwardingConfig`) | — | all frontend work |
 
 Every service also gets its **own `audit_log`**, with the same append-only triggers as `V1__foundation.sql`, and its own

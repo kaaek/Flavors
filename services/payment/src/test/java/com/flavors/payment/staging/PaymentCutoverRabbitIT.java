@@ -1,5 +1,6 @@
 package com.flavors.payment.staging;
 
+import static com.flavors.platform.messaging.MessagingTopology.NOTIFICATION_EVENTS_QUEUE;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.flavors.contracts.Exchanges;
@@ -173,6 +174,9 @@ class PaymentCutoverRabbitIT {
         CAMPAIGNS.computeIfPresent(f.campaign(), (id, state) -> state.with("ACTIVE", 2));
         PaymentEscrowHeldV1 held = heard(PaymentEscrowHeldV1.TYPE, PaymentEscrowHeldV1.class, f);
         assertThat(held.amountCents()).as("campaign hears the hold over the broker").isEqualTo(65_000);
+        // EEC-107: payment declares the notification queue too, so the hold waits there for the notification service
+        // (which does not run here, and campaign, the other declarer, is only a stand-in).
+        assertThat(waitingForNotification(f).escrowId()).isEqualTo(held.escrowId());
 
         long submission = jdbc.queryForObject("INSERT INTO proof_submission (campaign_id, round, status, submitted_at) "
                 + "VALUES (?, 1, 'SUBMITTED', now()) RETURNING id", Long.class, f.campaign());
@@ -362,9 +366,27 @@ class PaymentCutoverRabbitIT {
     }
 
     private boolean idle() {
+        // The notification service does not run here either: payment only declares its queue, which fills up.
         return count("SELECT count(*) FROM outbox WHERE published_at IS NULL") == 0
-                && queueDepths().entrySet().stream().filter(e -> !e.getKey().equals(CAMPAIGN_SIDE_QUEUE))
+                && queueDepths().entrySet().stream().filter(e -> !e.getKey().equals(CAMPAIGN_SIDE_QUEUE)
+                                && !e.getKey().equals(NOTIFICATION_EVENTS_QUEUE))
                         .allMatch(e -> e.getValue() == 0);
+    }
+
+    /** Waits until the hold of this campaign is in the notification service's queue, and returns it. */
+    private PaymentEscrowHeldV1 waitingForNotification(Fixture f) {
+        List<PaymentEscrowHeldV1> found = new ArrayList<>();
+        until(() -> {
+            var message = amqp.receive(NOTIFICATION_EVENTS_QUEUE, 200);
+            if (message != null && PaymentEscrowHeldV1.TYPE.equals(message.getMessageProperties().getType())) {
+                var held = codec.decode(message.getBody(), PaymentEscrowHeldV1.class).payload();
+                if (held.campaignId() == f.campaign()) {
+                    found.add(held);
+                }
+            }
+            return !found.isEmpty();
+        }, "the notification queue holds the hold");
+        return found.get(0);
     }
 
     private Map<String, Integer> queueDepths() {

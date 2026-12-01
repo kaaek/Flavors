@@ -9,6 +9,7 @@ import com.flavors.campaign.enums.ProofReviewDecision;
 import com.flavors.campaign.service.AdminCampaignService;
 import com.flavors.campaign.service.ProofReviewService;
 import com.flavors.contracts.events.v1.CampaignStatusChangedV1;
+import com.flavors.contracts.events.v1.PaymentEscrowHeldV1;
 import com.flavors.contracts.events.v1.ProofSubmissionSubmittedV1;
 import com.flavors.payment.provider.ProviderPaymentStatus;
 import com.flavors.payment.provider.SimulatedPaymentProvider;
@@ -137,18 +138,28 @@ class MoneyFlowRabbitIT {
                 new ProofSubmissionSubmittedV1(f.campaign(), submission, 1, f.creator(), Instant.now())));
         until(() -> "PROOF_SUBMITTED".equals(campaign(f)), "campaign accepts the proof");
 
-        // No notification service runs in this test: the queue exists only because campaign declared it.
+        // No notification service runs in this test: the queue exists only because campaign and payment declared it.
+        // It holds the hold (EEC-107) as well as the proof submission.
         List<CampaignStatusChangedV1> received = new ArrayList<>();
+        List<PaymentEscrowHeldV1> holds = new ArrayList<>();
         until(() -> {
             var message = amqp.receive(NOTIFICATION_EVENTS_QUEUE, 500);
-            if (message != null) {
+            if (message != null && CampaignStatusChangedV1.TYPE.equals(message.getMessageProperties().getType())) {
                 var change = codec.decode(message.getBody(), CampaignStatusChangedV1.class).payload();
                 if (change.campaignId() == f.campaign()) {
                     received.add(change);
                 }
+            } else if (message != null && PaymentEscrowHeldV1.TYPE.equals(message.getMessageProperties().getType())) {
+                var held = codec.decode(message.getBody(), PaymentEscrowHeldV1.class).payload();
+                if (held.campaignId() == f.campaign()) {
+                    holds.add(held);
+                }
             }
-            return received.stream().anyMatch(change -> "PROOF_SUBMITTED".equals(change.toStatus()));
-        }, "the notification queue holds the proof submission");
+            return !holds.isEmpty() && received.stream().anyMatch(change -> "PROOF_SUBMITTED".equals(change.toStatus()));
+        }, "the notification queue holds the hold and the proof submission");
+
+        assertThat(holds).singleElement().satisfies(held -> assertThat(held.escrowId()).isEqualTo(
+                jdbc.queryForObject("SELECT id FROM escrow_payment WHERE campaign_id = ?", Long.class, f.campaign())));
 
         assertThat(received).last().satisfies(change -> {
             assertThat(change.toStatus()).isEqualTo("PROOF_SUBMITTED");

@@ -12,13 +12,17 @@ Needs the stack up with the demo payment gateway and the simulated payout adapte
     WHISH_MODE=demo FLAVORS_PAYOUT_MODE=simulated FLAVORS_APP_BASE_URL=http://localhost:8088 \
         docker compose -f deploy/compose/docker-compose.yml up -d --build
 
-Usage:  deploy/compose/e2e/money_flow_e2e.py [--gateway http://localhost:8088] [--payout-wait 150]
+Usage:  deploy/compose/e2e/money_flow_e2e.py [--gateway http://localhost:8088] [--payout-wait 150] [--target compose|k8s]
 
 Only the standard library is used. Accounts are created through the public registration endpoints; the campaign is put in
 AWAITING_PAYMENT with SQL (the sending and acceptance steps are not what this run is about), and the creator is approved
 with SQL (admin approval needs a second factor). Everything after that is HTTP.
+
+--target k8s runs the same SQL through `kubectl exec` in the Minikube namespace (deploy/k8s) instead of `docker compose exec`;
+the gateway URL is then the Ingress (see e2e/README.md). Nothing else changes.
 """
 import argparse
+import base64
 import http.cookiejar
 import json
 import subprocess
@@ -30,6 +34,33 @@ import urllib.request
 import uuid
 
 COMPOSE = ["docker", "compose", "-f", "deploy/compose/docker-compose.yml"]
+
+# --target k8s (EEC-105): the same commands through kubectl in the namespace of deploy/k8s. Compose service name -> (pod,
+# container). The database and the broker are StatefulSets (pod <name>-0); any other name is a Deployment of that name.
+K8S_NAMESPACE = "flavors"
+K8S_PODS = {"monolith-db": ("monolith-db-0", "postgres"), "rabbitmq": ("rabbitmq-0", "rabbitmq")}
+TARGET = "compose"
+
+
+def exec_command(service, argv, env=None):
+    """The command line that runs argv inside a service: `docker compose exec -T`, or `kubectl exec` for --target k8s."""
+    env = env or {}
+    if TARGET == "k8s":
+        pod, container = K8S_PODS.get(service, (f"deploy/{service}", service))
+        # kubectl exec has no -e: the variables are passed through `env`.
+        prefix = ["env"] + [f"{name}={value}" for name, value in env.items()] if env else []
+        return ["kubectl", "-n", K8S_NAMESPACE, "exec", pod, "-c", container, "--"] + prefix + argv
+    flags = [arg for name, value in env.items() for arg in ("-e", f"{name}={value}")]
+    return COMPOSE + ["exec", "-T"] + flags + [service] + argv
+
+
+def k8s_secret(key):
+    """One value of the flavors-secrets Secret (deploy/k8s/base/secret.yaml), e.g. the internal API key."""
+    out = subprocess.run(["kubectl", "-n", K8S_NAMESPACE, "get", "secret", "flavors-secrets", "-o", "json"],
+                         capture_output=True, text=True)
+    if out.returncode != 0:
+        fail(f"kubectl get secret failed: {out.stderr.strip()}")
+    return base64.b64decode(json.loads(out.stdout)["data"][key]).decode()
 
 
 class Session:
@@ -48,6 +79,16 @@ class Session:
         return None
 
     def request(self, method, path, body=None, headers=None, raw=None, content_type=None):
+        result = self._send(method, path, body, headers, raw, content_type)
+        # Identity's access token lives 5 minutes and a full run takes longer (slower still on Minikube). Like the SPA,
+        # a 401 on a logged-in session refreshes the token once (the refresh cookie) and repeats the request.
+        if result[0] == 401 and not path.startswith("/api/auth/") \
+                and any(cookie.name == "flavors_refresh" for cookie in self.jar):
+            if self._send("POST", "/api/auth/refresh")[0] == 200:
+                result = self._send(method, path, body, headers, raw, content_type)
+        return result
+
+    def _send(self, method, path, body=None, headers=None, raw=None, content_type=None):
         headers = dict(headers or {})
         data = raw
         if body is not None:
@@ -82,8 +123,8 @@ def fail(message):
 
 
 def psql(sql):
-    out = subprocess.run(COMPOSE + ["exec", "-T", "monolith-db", "psql", "-U", "monolith", "-d", "monolith",
-                                    "-At", "-F", "|", "-c", sql], capture_output=True, text=True)
+    out = subprocess.run(exec_command("monolith-db", ["psql", "-U", "monolith", "-d", "monolith",
+                                                      "-At", "-F", "|", "-c", sql]), capture_output=True, text=True)
     if out.returncode != 0:
         fail(f"psql failed: {out.stderr.strip()}")
     return out.stdout.strip()
@@ -173,10 +214,14 @@ def escrow_status(campaign_id):
 
 
 def main():
+    global TARGET
     parser = argparse.ArgumentParser()
     parser.add_argument("--gateway", default="http://localhost:8088")
     parser.add_argument("--payout-wait", type=int, default=150, help="seconds to wait for the payout job (runs every minute)")
+    parser.add_argument("--target", choices=("compose", "k8s"), default="compose",
+                        help="where the SQL runs: docker compose exec (default) or kubectl exec in namespace flavors")
     args = parser.parse_args()
+    TARGET = args.target
 
     print("== Flow 1: pay -> proof -> approve -> release -> complete")
     brand, brand_id = register(args.gateway, "brand")
@@ -230,7 +275,8 @@ def main():
 
     print("== Broker state")
     print("  unpublished outbox rows:", psql("SELECT count(*) FROM outbox WHERE published_at IS NULL"))
-    print("  dead letters: see `docker compose exec rabbitmq rabbitmqctl list_queues name messages | grep dlq`")
+    print("  dead letters: see `"
+          + " ".join(exec_command("rabbitmq", ["rabbitmqctl", "list_queues", "name", "messages"])) + " | grep dlq`")
     print("PASS: both flows completed")
 
 

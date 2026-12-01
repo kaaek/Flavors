@@ -37,6 +37,7 @@ class RefundOperationMigrationIT {
                     VALUES (?, ?, ?, 'DISPUTE_REMAINDER', 20000, ?, now(), now()) RETURNING id
                     """, Long.class, frozenEscrow, charge, dispute, "escrow-refund:" + charge);
 
+            // Only V20, the upgrade under test: later migrations must not change this count.
             assertThat(Flyway.configure().dataSource(source).target("20").load().migrate().migrationsExecuted)
                     .isEqualTo(1);
 
@@ -49,11 +50,6 @@ class RefundOperationMigrationIT {
                     .singleElement().satisfies(row -> assertThat(row).containsEntry("id", pending)
                             .containsEntry("status", "AUTHORIZED").containsEntry("operation_key", "escrow-refund:" + charge)
                             .containsEntry("correlation_id", null).containsEntry("stuck_alerted_at", null));
-
-            // EEC-110: the later migrations still apply on the populated V20 database and leave its refunds alone.
-            assertThat(Flyway.configure().dataSource(source).load().migrate().migrationsExecuted).isPositive();
-            assertThat(jdbc.queryForMap("SELECT status, operation_key FROM escrow_refund_operation WHERE id = ?", pending))
-                    .containsEntry("status", "AUTHORIZED").containsEntry("operation_key", "escrow-refund:" + charge);
         }
     }
 

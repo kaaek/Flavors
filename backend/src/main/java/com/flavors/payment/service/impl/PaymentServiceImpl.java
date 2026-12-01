@@ -19,7 +19,6 @@ import com.flavors.platform.outbox.OutboxWriter;
 import com.flavors.platform.web.CorrelationContext;
 import com.flavors.payment.entity.EscrowPayment;
 import com.flavors.payment.entity.EscrowRefundOperation;
-import com.flavors.entity.Notification;
 import com.flavors.payment.entity.PaymentTransaction;
 import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.payment.api.EscrowStatus;
@@ -31,7 +30,6 @@ import com.flavors.exception.PaymentAlreadyPaidException;
 import com.flavors.exception.PaymentNotFoundException;
 import com.flavors.exception.ValidationFailedException;
 import com.flavors.payment.repository.EscrowPaymentRepository;
-import com.flavors.notification.api.NotificationWritePort;
 import com.flavors.payment.repository.PaymentTransactionRepository;
 import com.flavors.payment.repository.EscrowRefundOperationRepository;
 import com.flavors.service.AuditLogger;
@@ -88,7 +86,6 @@ public class PaymentServiceImpl implements PaymentService {
     private final EscrowPaymentRepository escrows;
     private final EscrowRefundOperationRepository refunds;
     private final PaymentTransactionRepository transactions;
-    private final NotificationWritePort notifications;
     private final AuditLogger auditLogger;
     private final IdempotencyService idempotency;
     private final PaymentProvider provider;
@@ -101,17 +98,17 @@ public class PaymentServiceImpl implements PaymentService {
 
     @Autowired
     public PaymentServiceImpl(CampaignFacade campaigns, EscrowPaymentRepository escrows,
-                              PaymentTransactionRepository transactions, NotificationWritePort notifications,
+                              PaymentTransactionRepository transactions,
                               AuditLogger auditLogger, IdempotencyService idempotency, PaymentProvider provider,
                               TransactionOperations tx, @Value("${flavors.app.base-url}") String appBaseUrl,
                               EscrowMapper escrowMapper, PayoutProvider payouts,
                               OutboxWriter outbox, EscrowRefundOperationRepository refunds) {
-        this(campaigns, escrows, transactions, notifications, auditLogger, idempotency, provider, tx, appBaseUrl,
+        this(campaigns, escrows, transactions, auditLogger, idempotency, provider, tx, appBaseUrl,
                 Clock.systemUTC(), escrowMapper, payouts, outbox, refunds);
     }
 
     PaymentServiceImpl(CampaignFacade campaigns, EscrowPaymentRepository escrows,
-                       PaymentTransactionRepository transactions, NotificationWritePort notifications,
+                       PaymentTransactionRepository transactions,
                        AuditLogger auditLogger, IdempotencyService idempotency, PaymentProvider provider,
                        TransactionOperations tx, String appBaseUrl, Clock clock,
                        EscrowMapper escrowMapper, PayoutProvider payouts,
@@ -121,7 +118,6 @@ public class PaymentServiceImpl implements PaymentService {
         this.escrows = escrows;
         this.refunds = refunds;
         this.transactions = transactions;
-        this.notifications = notifications;
         this.auditLogger = auditLogger;
         this.idempotency = idempotency;
         this.provider = provider;
@@ -385,7 +381,10 @@ public class PaymentServiceImpl implements PaymentService {
         return Optional.of(resultOf(campaign.id(), payment));
     }
 
-    /** The escrow becomes HELD for this charge, with the notifications and the event. */
+    /**
+     * The escrow becomes HELD for this charge, with the event. The notification service turns the event into the brand's
+     * and the creator's notifications (EEC-107).
+     */
     private void holdEscrow(EscrowPayment escrow, PaymentTransaction payment, CampaignPaymentState campaign, Instant now) {
         if (escrow.getStatus() != EscrowStatus.PENDING) {
             return; // held already (a repair delivered after the normal path): nothing to do
@@ -395,10 +394,6 @@ public class PaymentServiceImpl implements PaymentService {
         outbox.write(PaymentEscrowHeldV1.TYPE, PaymentEscrowHeldV1.VERSION, "escrow_payment",
                 String.valueOf(escrow.getId()), null, new PaymentEscrowHeldV1(campaign.id(), escrow.getId(),
                         escrow.getAmountCents(), payment.getId(), now));
-        String message = "The payment for campaign " + campaign.name()
-                + " is held in escrow, and the campaign is active.";
-        notify(campaign.brandId(), campaign, Notification.ESCROW_HELD, message);
-        notify(campaign.creatorId(), campaign, Notification.ESCROW_HELD, message);
     }
 
     /**
@@ -477,10 +472,6 @@ public class PaymentServiceImpl implements PaymentService {
         return escrows.readForCreator(creatorId, List.of(campaignId)).stream().findFirst()
                 .map(snapshot -> escrowMapper.toResponse(snapshot, payouts.available(), payouts.simulated()))
                 .orElseThrow(() -> new PaymentNotFoundException("No payment has been started for this campaign."));
-    }
-
-    private void notify(Long userId, CampaignPaymentState campaign, String type, String message) {
-        notifications.save(new Notification(userId, campaign.id(), type, message));
     }
 
     private static String stripTrailingSlash(String url) {
