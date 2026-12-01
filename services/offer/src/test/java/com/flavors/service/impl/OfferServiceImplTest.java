@@ -9,6 +9,7 @@ import java.time.DayOfWeek;
 import java.time.Instant;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -22,19 +23,21 @@ class OfferServiceImplTest {
     @Test
     void everyCampaignStatusHasExactlyOneMeaningForTheOffer() {
         EnumSet<CampaignStatus> all = EnumSet.noneOf(CampaignStatus.class);
-        all.addAll(OfferServiceImpl.EDITABLE);
-        all.addAll(OfferServiceImpl.RUNNING);
-        all.addAll(OfferServiceImpl.REVIEW);
-        all.addAll(OfferServiceImpl.OVER);
-        all.add(CampaignStatus.DISPUTED);
-        // A new campaign status must be placed in one of the groups, or this test fails.
+        for (var group : List.of(OfferServiceImpl.EDITABLE, OfferServiceImpl.LOCKED_BEFORE_ACTIVATION,
+                OfferServiceImpl.RUNNING, OfferServiceImpl.REVIEW, OfferServiceImpl.OVER,
+                Set.of(CampaignStatus.DISPUTED))) {
+            assertThat(all).doesNotContainAnyElementsOf(group);
+            all.addAll(group);
+        }
         assertThat(all).containsExactlyInAnyOrder(CampaignStatus.values());
-        assertThat(OfferServiceImpl.EDITABLE).doesNotContainAnyElementsOf(OfferServiceImpl.RUNNING)
-                .doesNotContainAnyElementsOf(OfferServiceImpl.OVER).doesNotContain(CampaignStatus.DISPUTED);
-        assertThat(OfferServiceImpl.RUNNING).doesNotContainAnyElementsOf(OfferServiceImpl.OVER)
-                .doesNotContainAnyElementsOf(OfferServiceImpl.REVIEW);
-        assertThat(OfferServiceImpl.REVIEW).doesNotContainAnyElementsOf(OfferServiceImpl.OVER)
-                .doesNotContainAnyElementsOf(OfferServiceImpl.EDITABLE);
+    }
+
+    @Test
+    void creatorReconfirmationLocksTheOfferBeforeActivation() {
+        var status = CampaignStatus.AWAITING_CREATOR_RECONFIRMATION;
+        assertThat(OfferServiceImpl.LOCKED_BEFORE_ACTIVATION).containsExactly(status);
+        assertThat(OfferServiceImpl.stateOf(status, LATER, null, 0, NOW)).isEqualTo(OfferState.NOT_LIVE_YET);
+        assertThat(OfferServiceImpl.stateOf(status, NOW, 1, 1, NOW)).isEqualTo(OfferState.NOT_LIVE_YET);
     }
 
     // FR-F10.4: live only while the campaign is ACTIVE.

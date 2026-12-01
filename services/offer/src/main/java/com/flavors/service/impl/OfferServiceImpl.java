@@ -43,11 +43,14 @@ import org.springframework.transaction.annotation.Transactional;
 class OfferServiceImpl implements OfferService {
 
     /**
-     * Until the campaign is active the brand can still set up or change the offer. After that diners may already hold
-     * QR codes for it, so changing the discount or the rules under them would be unfair.
+     * Phases in which the brand can set up or change the offer before activation.
      */
     static final Set<CampaignStatus> EDITABLE = EnumSet.of(CampaignStatus.DRAFT,
             CampaignStatus.AWAITING_CREATOR_RESPONSE, CampaignStatus.COUNTERED, CampaignStatus.AWAITING_PAYMENT);
+
+    /** Offers are read-only and unavailable to diners while the creator re-confirms the approved terms. */
+    static final Set<CampaignStatus> LOCKED_BEFORE_ACTIVATION =
+            EnumSet.of(CampaignStatus.AWAITING_CREATOR_RECONFIRMATION);
 
     /** The offer works only while the campaign is {@code ACTIVE} (FR-F10.4, V4). */
     static final Set<CampaignStatus> RUNNING = EnumSet.of(CampaignStatus.ACTIVE);
@@ -144,6 +147,9 @@ class OfferServiceImpl implements OfferService {
                               Instant now) {
         if (OVER.contains(status)) {
             return OfferState.ENDED;
+        }
+        if (LOCKED_BEFORE_ACTIVATION.contains(status)) {
+            return OfferState.NOT_LIVE_YET;
         }
         if (!now.isBefore(expiresAt)) {
             return OfferState.EXPIRED;

@@ -113,6 +113,21 @@ class OfferClaimServiceIT {
     }
 
     @Test
+    void creatorReconfirmationDoesNotAllowClaims() {
+        long offerId = liveOffer();
+        jdbc.update("""
+                UPDATE offer_campaign_status SET status = 'AWAITING_CREATOR_RECONFIRMATION'
+                WHERE campaign_id = (SELECT campaign_id FROM offer WHERE id = ?)
+                """, offerId);
+
+        assertThatThrownBy(() -> claims.claim(offerId, new ClaimRequest("+12025550123", true)))
+                .isInstanceOfSatisfying(ProblemException.class,
+                        problem -> assertThat(problem.status()).isEqualTo(HttpStatus.CONFLICT));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM offer_claim WHERE offer_id = ?", Long.class, offerId))
+                .isZero();
+    }
+
+    @Test
     void internalTotalsCountOnlyRedeemedClaimsAndSumTheOriginalBills() throws Exception {
         long offerId = liveOffer();
         long campaignId = jdbc.queryForObject("SELECT campaign_id FROM offer WHERE id = ?", Long.class, offerId);

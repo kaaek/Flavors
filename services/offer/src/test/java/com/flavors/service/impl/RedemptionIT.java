@@ -315,6 +315,9 @@ class RedemptionIT {
         jdbc.update("UPDATE offer SET valid_from = time '12:00', valid_to = time '13:00' WHERE id = ?", f.offer());
         jdbc.update("UPDATE offer_campaign_status SET status = 'DRAFT' WHERE campaign_id = ?", f.campaign());
         reject(f, f.branch(), token, 10000L, Reason.OFFER_NOT_LIVE, 0);
+        jdbc.update("UPDATE offer_campaign_status SET status = 'AWAITING_CREATOR_RECONFIRMATION' WHERE campaign_id = ?",
+                f.campaign());
+        reject(f, f.branch(), token, 10000L, Reason.OFFER_NOT_LIVE, 0);
         jdbc.update("UPDATE offer_campaign_status SET status = 'ACTIVE' WHERE campaign_id = ?", f.campaign());
         assertThat(redemptions.scan(f.brand(), f.branch(), token, 10000L).discountCents()).isEqualTo(2500);
     }
