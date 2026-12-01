@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { OFFER_EDITABLE } from '../api/offers'
+import { OfferSuggestionSection } from '../campaigns/OfferSuggestionSection'
 import { Link, useParams } from 'react-router-dom'
 import {
   acceptCreatorCampaign,
@@ -243,6 +245,12 @@ function CreatorCampaignDetail({ campaignId }: { campaignId: number }) {
           <div>{message}</div>
         </div>
       )}
+
+      <OfferSuggestionSection
+        campaignId={campaign.id}
+        role="creator"
+        editable={campaign.status !== 'DRAFT' && OFFER_EDITABLE.has(campaign.status)}
+      />
 
       <section className="fl-card fl-section" aria-label="Campaign details">
         <dl className="fl-kv">

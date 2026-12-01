@@ -12,6 +12,12 @@ public interface OfferCampaignRepository extends Repository<OfferCampaign, Long>
 
     Optional<OfferCampaign> findByIdAndBrandId(Long id, Long brandId);
 
+    Optional<OfferCampaign> findByIdAndCreatorId(Long id, Long creatorId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select c from OfferCampaign c where c.id = :id and c.creatorId = :creatorId")
+    Optional<OfferCampaign> findByIdAndCreatorIdForUpdate(@Param("id") Long id, @Param("creatorId") Long creatorId);
+
     /** The campaign and the offer use the same row lock to serialize activation with an offer save. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select c from OfferCampaign c where c.id = :id and c.brandId = :brandId")

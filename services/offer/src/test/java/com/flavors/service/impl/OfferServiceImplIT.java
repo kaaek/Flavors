@@ -5,8 +5,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.is;
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -23,6 +26,7 @@ import com.flavors.exception.OfferCreatorRequiredException;
 import com.flavors.exception.OfferLockedException;
 import com.flavors.exception.OfferValidationException;
 import com.flavors.platform.outbox.EventCodec;
+import com.flavors.platform.web.ProblemException;
 import com.flavors.service.OfferService;
 import com.jayway.jsonpath.JsonPath;
 import java.math.BigDecimal;
@@ -61,9 +65,13 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.testcontainers.rabbitmq.RabbitMQContainer;
 import org.testcontainers.utility.DockerImageName;
 
@@ -106,6 +114,12 @@ class OfferServiceImplIT {
     OfferService service;
 
     @Autowired
+    OfferSuggestionService suggestions;
+
+    @MockitoBean
+    JwtDecoder jwtDecoder;
+
+    @Autowired
     JdbcTemplate jdbc;
 
     @Autowired
@@ -123,6 +137,210 @@ class OfferServiceImplIT {
     @DynamicPropertySource
     static void claimKeys(DynamicPropertyRegistry registry) {
         OfferClaimServiceIT.claimKeys(registry);
+    }
+
+    @Test
+    void suggestionIsAdvisoryAndBothParticipantsCanReadItsLatestText() throws Exception {
+        Brand brand = brand();
+        long creator = creator();
+        long campaign = draft(brand, creator);
+        setStatus(campaign, "AWAITING_CREATOR_RESPONSE");
+        String creatorPath = suggestionPath("creator", campaign);
+        String brandPath = suggestionPath("brand", campaign);
+        String creatorToken = bearer(creator, "CREATOR");
+        String brandToken = bearer(brand.id, "BRAND");
+
+        mvc.perform(get(creatorPath).header("Authorization", creatorToken)).andExpect(status().isNoContent());
+        mvc.perform(get(brandPath).header("Authorization", brandToken)).andExpect(status().isNoContent());
+        mvc.perform(suggestionPut(creatorPath, creatorToken, """
+                {"text":"  Try a weekend special.  "}
+                """)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.text").value("Try a weekend special."))
+                .andExpect(jsonPath("$.creatorId").value(creator))
+                .andExpect(jsonPath("$.campaignId").value(campaign))
+                .andExpect(jsonPath("$.createdAt").exists())
+                .andExpect(jsonPath("$.updatedAt").exists());
+        assertThat(offerCount(campaign)).isZero();
+
+        var actualOffer = service.save(brand.id, campaign, minimal(20));
+        setStatus(campaign, "AWAITING_PAYMENT");
+        jdbc.update("""
+                INSERT INTO escrow_payment (campaign_id, creator_id, amount_cents, provider)
+                VALUES (?, ?, 25000, 'demo')
+                """, campaign, creator);
+        var campaignBefore = jdbc.queryForMap("SELECT * FROM campaign WHERE id = ?", campaign);
+        var escrowBefore = jdbc.queryForList("SELECT * FROM escrow_payment WHERE campaign_id = ?", campaign);
+        mvc.perform(suggestionPut(creatorPath, creatorToken, """
+                {"text":"Try a lunch special instead."}
+                """)).andExpect(status().isOk());
+        assertThat(suggestionCount(campaign)).isEqualTo(1);
+        assertThat(service.get(brand.id, campaign)).contains(actualOffer);
+        assertThat(jdbc.queryForMap("SELECT * FROM campaign WHERE id = ?", campaign)).isEqualTo(campaignBefore);
+        assertThat(jdbc.queryForList("SELECT * FROM escrow_payment WHERE campaign_id = ?", campaign))
+                .isEqualTo(escrowBefore);
+
+        setStatus(campaign, "ACTIVE");
+        mvc.perform(get(creatorPath).header("Authorization", creatorToken)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.text").value("Try a lunch special instead."));
+        mvc.perform(get(brandPath).header("Authorization", brandToken)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.text").value("Try a lunch special instead."));
+    }
+
+    @Test
+    void suggestionRoutesEnforceAuthenticationRolesAndOwnership() throws Exception {
+        Brand brand = brand();
+        long creator = creator();
+        long campaign = draft(brand, creator);
+        setStatus(campaign, "COUNTERED");
+        String creatorPath = suggestionPath("creator", campaign);
+        String brandPath = suggestionPath("brand", campaign);
+        String creatorToken = bearer(creator, "CREATOR");
+        String brandToken = bearer(brand.id, "BRAND");
+        String otherCreator = bearer(creator(), "CREATOR");
+        String otherBrand = bearer(brand().id, "BRAND");
+        String body = """
+                {"text":"Lunch special"}
+                """;
+
+        mvc.perform(get(creatorPath)).andExpect(status().isUnauthorized());
+        mvc.perform(get(brandPath)).andExpect(status().isUnauthorized());
+        mvc.perform(put(creatorPath).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden()); // Cookie-style writes require CSRF before authorization.
+        mvc.perform(put(creatorPath).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get(creatorPath).header("Authorization", brandToken)).andExpect(status().isForbidden());
+        mvc.perform(suggestionPut(creatorPath, brandToken, body)).andExpect(status().isForbidden());
+        mvc.perform(get(brandPath).header("Authorization", creatorToken)).andExpect(status().isForbidden());
+        mvc.perform(suggestionPut(brandPath, brandToken, body)).andExpect(status().isMethodNotAllowed());
+        mvc.perform(suggestionPut(brandPath.replace("/suggestion", ""), creatorToken, body))
+                .andExpect(status().isForbidden());
+        mvc.perform(suggestionPut(creatorPath, otherCreator, body)).andExpect(status().isNotFound());
+        mvc.perform(suggestionPut(creatorPath, creatorToken, body)).andExpect(status().isOk());
+        mvc.perform(suggestionPut(creatorPath, otherCreator, body)).andExpect(status().isNotFound());
+        mvc.perform(get(creatorPath).header("Authorization", otherCreator)).andExpect(status().isNotFound());
+        mvc.perform(get(brandPath).header("Authorization", otherBrand)).andExpect(status().isNotFound());
+        mvc.perform(get(suggestionPath("creator", Long.MAX_VALUE)).header("Authorization", creatorToken))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void invalidSuggestionTextIsRejected() throws Exception {
+        long creator = creator();
+        long campaign = draft(brand(), creator);
+        setStatus(campaign, "AWAITING_PAYMENT");
+        String token = bearer(creator, "CREATOR");
+        for (String body : List.of("null", "{", "{}", "{\"text\":null}", "{\"text\":42}",
+                "{\"text\":\"\"}", "{\"text\":\"   \"}", "{\"text\":\"\\u00a0\\t\"}",
+                "{\"text\":\"x\\u0000\"}",
+                "{\"text\":\"" + "x".repeat(1001) + "\"}")) {
+            mvc.perform(suggestionPut(suggestionPath("creator", campaign), token, body))
+                    .andExpect(status().isBadRequest());
+        }
+        assertThat(suggestionCount(campaign)).isZero();
+        String boundary = "🍔".repeat(1000);
+        mvc.perform(suggestionPut(suggestionPath("creator", campaign), token,
+                "{\"text\":\" " + boundary + " \"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.text").value(boundary));
+    }
+
+    @Test
+    void assignedCreatorCannotDiscoverDraftThroughSuggestionEndpoints() throws Exception {
+        long creator = creator();
+        long campaign = draft(brand(), creator);
+        String path = suggestionPath("creator", campaign);
+        String token = bearer(creator, "CREATOR");
+        mvc.perform(get(path).header("Authorization", token)).andExpect(status().isNotFound());
+        mvc.perform(suggestionPut(path, token, "{\"text\":\"Weekend special\"}"))
+                .andExpect(status().isNotFound());
+        assertThat(suggestionCount(campaign)).isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ACTIVE", "COMPLETED", "CANCELLED", "REJECTED", "DISPUTED", "EXPIRED", "DECLINED"})
+    void ineligibleCampaignsRejectNewAndUpdatedSuggestions(String campaignStatus) throws Exception {
+        long creator = creator();
+        Brand brand = brand();
+        long campaign = draft(brand, creator);
+        String path = suggestionPath("creator", campaign);
+        String token = bearer(creator, "CREATOR");
+        String body = """
+                {"text":"Weekend special"}
+                """;
+        setStatus(campaign, campaignStatus);
+        mvc.perform(suggestionPut(path, token, body)).andExpect(status().isConflict());
+        assertThat(suggestionCount(campaign)).isZero();
+
+        setStatus(campaign, "AWAITING_PAYMENT");
+        suggestions.save(creator, campaign, "Original text");
+        setStatus(campaign, campaignStatus);
+        mvc.perform(suggestionPut(path, token, body)).andExpect(status().isConflict());
+        assertThat(suggestionCount(campaign)).isEqualTo(1);
+        mvc.perform(get(path).header("Authorization", token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.text").value("Original text"));
+    }
+
+    @Test
+    void concurrentSuggestionSavesKeepOneRow() throws Exception {
+        long creator = creator();
+        long campaign = draft(brand(), creator);
+        setStatus(campaign, "AWAITING_PAYMENT");
+        try (var workers = Executors.newFixedThreadPool(2);
+             var lock = dataSource.getConnection()) {
+            lock.setAutoCommit(false);
+            execute(lock, "SELECT id FROM campaign WHERE id = ? FOR UPDATE", campaign);
+            var first = workers.submit(() -> suggestions.save(creator, campaign, "Weekend special"));
+            var second = workers.submit(() -> suggestions.save(creator, campaign, "Lunch special"));
+            awaitWaitingForCampaignLock(2);
+            lock.commit();
+            assertThat(first.get(10, TimeUnit.SECONDS).createdAt())
+                    .isEqualTo(second.get(10, TimeUnit.SECONDS).createdAt());
+        }
+        assertThat(suggestionCount(campaign)).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ACTIVE", "CANCELLED", "REMOVED"})
+    void aWaitingSuggestionWriterSeesTheCommittedCampaignStatus(String newStatus) throws Exception {
+        long creator = creator();
+        long campaign = draft(brand(), creator);
+        setStatus(campaign, "AWAITING_PAYMENT");
+        try (var workers = Executors.newSingleThreadExecutor();
+             var transition = dataSource.getConnection()) {
+            transition.setAutoCommit(false);
+            try (var statement = transition.prepareStatement(
+                    "UPDATE campaign SET status = ?, removed_reason = ? WHERE id = ?")) {
+                statement.setString(1, newStatus);
+                statement.setString(2, newStatus.equals("REMOVED") ? "Admin removed this campaign" : null);
+                statement.setLong(3, campaign);
+                statement.executeUpdate();
+            }
+            var save = workers.submit(() -> suggestions.save(creator, campaign, "Weekend special"));
+            awaitWaitingForCampaignLock(1);
+            transition.commit();
+            assertThatThrownBy(() -> save.get(10, TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(ProblemException.class)
+                    .hasMessageContaining("Offer suggestions cannot be edited");
+        }
+        assertThat(suggestionCount(campaign)).isZero();
+    }
+
+    private static String suggestionPath(String role, long campaign) {
+        return "/api/" + role + "/campaigns/" + campaign + "/offer/suggestion";
+    }
+
+    private static MockHttpServletRequestBuilder suggestionPut(String path, String token, String body) {
+        return put(path).header("Authorization", token).contentType(MediaType.APPLICATION_JSON).content(body);
+    }
+
+    private String bearer(long id, String role) {
+        String token = "token-" + id;
+        when(jwtDecoder.decode(token)).thenReturn(Jwt.withTokenValue(token).header("alg", "RS256")
+                .subject(Long.toString(id)).claim("role", role).build());
+        return "Bearer " + token;
+    }
+
+    private int suggestionCount(long campaign) {
+        return jdbc.queryForObject("SELECT count(*) FROM offer_suggestion WHERE campaign_id = ?", Integer.class, campaign);
     }
 
     // TC-F10.1.1
