@@ -158,12 +158,49 @@ Whish and other unsupported providers require operator review. Their operations 
 continue to list them. Keep them visible until authoritative provider evidence can be processed through a supported
 refund workflow.
 
+## EEC-107 hold notification deployment
+
+Payment stops writing the "payment held" notifications; the notification service writes them from
+`payment.escrow-held`, which now also routes to `notification.events-in`. The new notification service handles that
+event and keeps its campaign copy (`notification_campaign`) current; an older one has no handler for it (it
+dead-letters it) and acknowledges `campaign.status-changed` without updating the copy. So no older notification
+instance may run once backend has applied V21:
+
+1. Stop the notification service and wait until `notification.events-in` has no consumer
+   (`kubectl scale deployment/notification --replicas=0`, or `docker compose stop notification`;
+   `rabbitmqctl list_queues name consumers`). Its events wait in the queue: notifications are late, not lost.
+2. Deploy backend first and verify that Flyway has successfully applied V21 before enabling any updated payment writer. An older payment may still hold escrows meanwhile: it writes their notifications itself, and the new consumer writes no more for a campaign that already has them.
+3. Deploy the updated payment service, then start the new notification service and let notification.events-in drain.
+4. Check that nothing sits in `notification.events-in.dlq`, and that every held escrow is notified:
+
+```sql
+SELECT e.id FROM escrow_payment e
+WHERE e.held_at IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM notification_escrow_held h WHERE h.escrow_id = e.id)
+  AND NOT EXISTS (SELECT 1 FROM notification n WHERE n.campaign_id = e.campaign_id AND n.type = 'ESCROW_HELD');
+```
+
+A fresh `docker compose up` needs none of this: there is no older instance, and notification starts after backend.
+
+If an older notification instance did run after V21, first bring the copy up to date (the V21 bootstrap again; it never
+overwrites a newer row):
+
+```sql
+INSERT INTO notification_campaign (campaign_id, brand_id, creator_id, name, campaign_version)
+SELECT id, brand_id, creator_id, name, state_version FROM campaign
+ON CONFLICT (campaign_id) DO UPDATE SET brand_id = EXCLUDED.brand_id, creator_id = EXCLUDED.creator_id,
+    name = EXCLUDED.name, campaign_version = EXCLUDED.campaign_version
+WHERE notification_campaign.campaign_version < EXCLUDED.campaign_version;
+```
+
+then republish the holds it dead-lettered from the outbox (`UPDATE outbox SET published_at = NULL WHERE type =
+'payment.escrow-held' AND created_at >= <V21's installed_on>`): every consumer ignores a hold it has already handled, so
+the replay only writes the missing notifications. Inspect `notification.events-in.dlq` and verify that the replay successfully recovered the affected hold events. Remove only confirmed recovered messages using a controlled recovery procedure. Preserve unrelated or unresolved dead-lettered events for investigation; never purge the entire queue unconditionally.
+
 ## Not done here (follow-ups)
 
 * Campaign's `PaymentFacade` escrow read and `PaymentMonitoring` still read payment's tables (shared database). They become
   calls to payment's API in P3 (`campaignsReadOfTheEscrow...` is the test to turn into the contract test).
-* The hold notification is still a table write in payment's transaction (`PaymentServiceImpl.notify`); it moves to a
-  `payment.escrow-held` consumer in the notification service in P3.
 * Per-service databases and a limited database role for payment (P3). Until then the payment service connects to the
   monolith's database as the monolith's user.
 * The pre-dispatch "alert after 10 tries" and the per-job advisory lock for Timers B and C remain follow-ups.

@@ -37,7 +37,9 @@ class RefundOperationMigrationIT {
                     VALUES (?, ?, ?, 'DISPUTE_REMAINDER', 20000, ?, now(), now()) RETURNING id
                     """, Long.class, frozenEscrow, charge, dispute, "escrow-refund:" + charge);
 
-            assertThat(Flyway.configure().dataSource(source).load().migrate().migrationsExecuted).isEqualTo(1);
+            // Only V20, the upgrade under test: later migrations must not change this count.
+            assertThat(Flyway.configure().dataSource(source).target("20").load().migrate().migrationsExecuted)
+                    .isEqualTo(1);
 
             assertThat(jdbc.queryForMap("SELECT status, amount_cents FROM payment_transaction WHERE id = ?", legacyRefund))
                     .containsEntry("status", "SUCCEEDED").containsEntry("amount_cents", 20_000L);

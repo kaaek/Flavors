@@ -29,7 +29,6 @@ import com.flavors.payment.service.PaymentService;
 import com.flavors.service.IdempotencyService;
 import com.flavors.platform.messaging.testing.InProcessBus;
 import com.flavors.platform.outbox.OutboxWriter;
-import com.flavors.repository.NotificationRepository;
 import com.flavors.service.AuditLogger;
 import java.time.Clock;
 import java.time.Duration;
@@ -69,7 +68,8 @@ import org.springframework.transaction.support.TransactionOperations;
  *   <li>nothing is silently lost: an open demo checkout that only the old process knows stays pending and visible to the
  *       drain query, and a payout that cannot be confirmed by the new owner stays visible too, so the cutover drains them
  *       first;</li>
- *   <li>the notification written with the hold is written once, however often the event repeats;</li>
+ *   <li>the hold is published once, however often the event repeats (the notification service turns it into the
+ *       brand's and the creator's notifications once per escrow: EEC-107, {@code NotificationIT});</li>
  *   <li>campaign's read of the escrow through {@code PaymentFacade} says the same as payment's own escrow read.</li>
  * </ul>
  */
@@ -88,7 +88,6 @@ class CutoverHazardsIT {
     @Autowired EscrowPaymentRepository escrows;
     @Autowired PaymentTransactionRepository transactions;
     @Autowired EscrowReleaseOperationRepository releases;
-    @Autowired NotificationRepository notifications;
     @Autowired AuditLogger audit;
     @Autowired IdempotencyService idempotency;
     @Autowired TransactionOperations txOps;
@@ -144,7 +143,7 @@ class CutoverHazardsIT {
         assertThat(campaign(f)).isEqualTo("ACTIVE");
         assertThat(charges(f)).isEqualTo(1);
         assertThat(audits("ESCROW_HELD", f)).isEqualTo(1);
-        assertThat(notifications(f, "ESCROW_HELD")).isEqualTo(2);
+        assertThat(heldEvents(f)).isEqualTo(1);
         assertThat(jdbc.queryForList(OPEN_DEMO_CHECKOUTS, String.class)).doesNotContain(reference);
     }
 
@@ -180,9 +179,7 @@ class CutoverHazardsIT {
         assertThat(charges(f)).isEqualTo(1);
         assertThat(audits("ESCROW_HELD", f)).isEqualTo(1);
         assertThat(audits("CAMPAIGN_ACTIVATED", f)).isEqualTo(1);
-        assertThat(notifications(f, "ESCROW_HELD")).isEqualTo(2);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox WHERE type = 'payment.escrow-held' "
-                + "AND payload->>'campaignId' = ?", Integer.class, Long.toString(f.campaign()))).isEqualTo(1);
+        assertThat(heldEvents(f)).isEqualTo(1);
     }
 
     @Test
@@ -344,7 +341,7 @@ class CutoverHazardsIT {
     // ---- the notification written with the hold -------------------------------------------------------------------------
 
     @Test
-    void theHoldNotificationIsWrittenOnceWhateverRepairsAndRedeliveriesFollow() {
+    void theHoldIsPublishedOnceWhateverRepairsAndRedeliveriesFollow() {
         Accepted f = awaitingPayment();
         DemoPaymentProvider memory = demo();
         PaymentServiceImpl owner = owner(memory);
@@ -362,9 +359,10 @@ class CutoverHazardsIT {
         payments.reconcile(reference);
         bus.drain();
 
-        assertThat(notifications(f, "ESCROW_HELD")).isEqualTo(2); // one for the brand, one for the creator
-        assertThat(jdbc.queryForObject("SELECT count(DISTINCT user_id) FROM notification WHERE campaign_id = ? "
-                + "AND type = 'ESCROW_HELD'", Integer.class, f.campaign())).isEqualTo(2);
+        assertThat(heldEvents(f)).isEqualTo(1);
+        // EEC-107: payment no longer writes the notifications itself. The notification service writes them from this
+        // event, once per escrow whatever repairs and redeliveries follow (NotificationIT, same test name as before).
+        assertThat(notifications(f, "ESCROW_HELD")).isZero();
         assertThat(audits("ESCROW_HELD", f)).isEqualTo(1);
     }
 
@@ -395,7 +393,7 @@ class CutoverHazardsIT {
     @Autowired EscrowRefundOperationRepository refundOperations;
 
     private PaymentServiceImpl owner(com.flavors.payment.provider.PaymentProvider provider) {
-        return new PaymentServiceImpl(campaigns, escrows, transactions, notifications, audit, idempotency, provider, txOps,
+        return new PaymentServiceImpl(campaigns, escrows, transactions, audit, idempotency, provider, txOps,
                 "http://localhost:8080", Clock.systemUTC(), mapper, beanPayoutProvider, outbox, refundOperations);
     }
 
@@ -437,6 +435,11 @@ class CutoverHazardsIT {
     private int audits(String action, Accepted f) {
         return jdbc.queryForObject("SELECT count(*) FROM audit_log WHERE action = ? AND entity_id = ? "
                 + "AND entity_type IN ('campaign', 'escrow_payment')", Integer.class, action, f.campaign());
+    }
+
+    private int heldEvents(Accepted f) {
+        return jdbc.queryForObject("SELECT count(*) FROM outbox WHERE type = 'payment.escrow-held' "
+                + "AND payload->>'campaignId' = ?", Integer.class, Long.toString(f.campaign()));
     }
 
     private int notifications(Accepted f, String type) {

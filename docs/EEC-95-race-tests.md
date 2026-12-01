@@ -162,7 +162,8 @@ does with the payment switch on. The cross-process counterpart that does not nee
 What the tests prove (`CutoverHazardsIT`, `MoneyFlowRabbitIT`, `MoneyFlowReplayIT`):
 
 - [x] **No double charge, no double hold.** Whichever owner confirms a charge, or both at once, the escrow is held once: one
-  charge, one `ESCROW_HELD` audit row, one `payment.escrow-held`, two notifications.
+  charge, one `ESCROW_HELD` audit row, one `payment.escrow-held` (the notification service turns it into the two
+  notifications, EEC-107).
 - [x] **Open demo checkouts do not vanish and do not double.** A checkout only the old process knows stays `PENDING` for the
   new owner (not failed, not held). The payer's next Pay click re-registers the same reference with the new owner: same
   charge, no second one.
@@ -174,7 +175,8 @@ What the tests prove (`CutoverHazardsIT`, `MoneyFlowRabbitIT`, `MoneyFlowReplayI
   operation `UNKNOWN`, flagged for review after ten questions, escrow still `HELD`.
 - [x] **Campaign's escrow read through `PaymentFacade` equals payment's own read** in every state (none, `PENDING`, `HELD`,
   `FROZEN`, `RELEASED`, and the payout status).
-- [x] **The hold notification is written once** however often the events repeat and however many owners reconcile.
+- [x] **The hold is published once** however often the events repeat and however many owners reconcile, and the notification
+  service writes its notifications once per escrow (EEC-107).
 - [x] **Messages survive a relay crash and a broker outage** and replay without effect (real broker).
 - [x] **The internal REST contract and the queue wiring** campaign and payment depend on are frozen and checked.
 
@@ -212,9 +214,14 @@ To do at every rollout (an operator step, with the exact SQL in the runbook; the
 
 Still open (not part of the cutover):
 
-- [ ] **The local notification write** (`PaymentServiceImpl.notify`) is a table write in payment's transaction, in the shared
-  database. It is exactly-once today. It must move to a `payment.escrow-held` consumer in the notification service when the
-  databases are split (P3); the test `theHoldNotificationIsWrittenOnceWhateverRepairsAndRedeliveriesFollow` is the one to keep.
+- [x] **The local notification write** (`PaymentServiceImpl.notify`) was a table write in payment's transaction, in the shared
+  database. EEC-107 moved it to a `payment.escrow-held` consumer in the notification service: payment only publishes the
+  event (`CutoverHazardsIT.theHoldIsPublishedOnceWhateverRepairsAndRedeliveriesFollow`), and the consumer writes the two
+  notifications once per escrow, whatever repairs and redeliveries follow
+  (`NotificationIT.theHoldNotificationIsWrittenOnceWhateverRepairsAndRedeliveriesFollow`). Holds payment notified itself
+  get no more: those before V21 through the migration on a populated database (`NotificationMigrationIT`), those of an
+  older payment still running during the rollout through their existing notifications
+  (`NotificationIT.aHoldAPaymentFromBeforeEec107AlreadyNotifiedGetsNoMore`).
 - [ ] **Campaign's `PaymentFacade` read** works because campaign and payment share a database. It is replaced by a call to
   payment's escrow API in P3; `campaignsReadOfTheEscrow...` becomes the contract test of that call.
 - [ ] **Behaviour that does not exist yet**: everything marked "not built" above, plus the pre-dispatch "alert after 10
