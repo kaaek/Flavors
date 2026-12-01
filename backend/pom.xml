@@ -134,17 +134,41 @@
             <artifactId>testcontainers-postgresql</artifactId>
             <scope>test</scope>
         </dependency>
-        <!-- A real RabbitMQ for the money-flow tests that must not use the in-process stand-in (race.MoneyFlowRabbitIT). -->
-        <dependency>
-            <groupId>org.testcontainers</groupId>
-            <artifactId>testcontainers-rabbitmq</artifactId>
-            <scope>test</scope>
-        </dependency>
     </dependencies>
 
     <build>
         <finalName>flavors</finalName>
         <plugins>
+            <!-- Thin artifacts used only by the payment service's campaign integration tests. -->
+            <plugin>
+                <artifactId>maven-jar-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>campaign-fixture</id>
+                        <phase>package</phase>
+                        <goals><goal>jar</goal></goals>
+                        <configuration>
+                            <classifier>campaign-fixture</classifier>
+                            <includes><include>com/flavors/**/*.class</include></includes>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>campaign-test-support</id>
+                        <phase>package</phase>
+                        <goals><goal>test-jar</goal></goals>
+                        <configuration>
+                            <classifier>campaign-test-support</classifier>
+                            <includes>
+                                <include>com/flavors/TestcontainersConfiguration.class</include>
+                                <include>com/flavors/proof/DbProofFacade*.class</include>
+                                <include>com/flavors/proof/FakeProofConfiguration*.class</include>
+                                <include>com/flavors/proof/TestProofSubmitter*.class</include>
+                                <include>com/flavors/support/**/*.class</include>
+                            </includes>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>

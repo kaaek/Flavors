@@ -15,26 +15,8 @@ import com.flavors.enums.Role;
 import com.flavors.payment.api.EscrowStatus;
 import com.flavors.payment.api.PaymentFacade;
 import com.flavors.payment.api.PaymentMonitoring;
-import com.flavors.payment.config.PaymentConfig;
-import com.flavors.payment.controller.AdminPayoutController;
-import com.flavors.payment.controller.BrandEscrowController;
-import com.flavors.payment.controller.BrandPaymentController;
-import com.flavors.payment.controller.CreatorEscrowController;
 import com.flavors.payment.controller.CreatorPaymentController;
-import com.flavors.payment.controller.DemoCheckoutController;
-import com.flavors.payment.controller.PaymentCallbackController;
-import com.flavors.payment.messaging.PaymentMessaging;
-import com.flavors.payment.provider.DemoPaymentProvider;
-import com.flavors.payment.provider.PaymentProvider;
-import com.flavors.payment.service.EscrowCommandService;
-import com.flavors.payment.service.EscrowPayoutService;
-import com.flavors.payment.service.EscrowRefundService;
 import com.flavors.payment.service.CreatorPaymentReadService;
-import com.flavors.payment.service.EscrowSettlementService;
-import com.flavors.payment.service.PaymentService;
-import com.flavors.payment.service.impl.EscrowPayoutJob;
-import com.flavors.payment.service.impl.EscrowRefundJob;
-import com.flavors.payment.service.impl.PaymentReconciliationJob;
 import com.flavors.platform.messaging.EventConsumer;
 import com.flavors.platform.messaging.testing.ContractCatalog;
 import com.flavors.platform.outbox.OutboxRelay;
@@ -54,23 +36,13 @@ import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.util.ClassUtils;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
-/**
- * EEC-95 payment cutover, the monolith's half: configured as in the compose and Kubernetes stacks
- * ({@code FLAVORS_PAYMENT_EXECUTION_ENABLED=false}) it owns <b>none</b> of the money execution, so the payment service is the
- * only process that does. The counterpart that proves the service owns all of it is {@code PaymentCutoverWiringIT} in
- * {@code services/payment}; the black-box check that the broker shows one consumer per payment queue is
- * {@code deploy/compose/e2e/race_contract_e2e.py} (case X1).
- *
- * <p>What stays is what campaign needs: the read side ({@code PaymentFacade}, {@code PaymentMonitoring}), the outbox relay
- * (the shared table also holds campaign's own commands and events until the databases are split), and campaign's own
- * consumers. Every other test of this module runs with the switch unset (on), which is the single-process monolith.
- */
+/** Checks the deployed backend without payment execution classes on its classpath. */
 @ActiveProfiles("test")
 @Import(TestcontainersConfiguration.class)
-@SpringBootTest(properties = {"flavors.payment.execution.enabled=false", "flavors.whish.mode=demo",
-        "flavors.payout.mode=simulated", "flavors.platform.outbox.relay-enabled=true"})
+@SpringBootTest(properties = {"flavors.payout.mode=simulated", "flavors.platform.outbox.relay-enabled=true"})
 @AutoConfigureMockMvc
 class PaymentCutoverBackendIT {
 
@@ -84,14 +56,26 @@ class PaymentCutoverBackendIT {
 
     @Test
     void theMonolithRegistersNoMoneyExecution() {
-        for (Class<?> component : new Class<?>[]{
-                BrandPaymentController.class, PaymentCallbackController.class, DemoCheckoutController.class,
-                AdminPayoutController.class, BrandEscrowController.class, CreatorEscrowController.class,
-                PaymentService.class, EscrowPayoutService.class, EscrowRefundService.class,
-                EscrowSettlementService.class, EscrowCommandService.class,
-                PaymentReconciliationJob.class, EscrowPayoutJob.class, EscrowRefundJob.class,
-                PaymentMessaging.class, PaymentConfig.class, PaymentProvider.class, DemoPaymentProvider.class}) {
-            assertThat(context.getBeansOfType(component)).as(component.getSimpleName()).isEmpty();
+        for (String component : List.of(
+                "com.flavors.payment.controller.BrandPaymentController",
+                "com.flavors.payment.controller.PaymentCallbackController",
+                "com.flavors.payment.controller.DemoCheckoutController",
+                "com.flavors.payment.controller.AdminPayoutController",
+                "com.flavors.payment.controller.BrandEscrowController",
+                "com.flavors.payment.controller.CreatorEscrowController",
+                "com.flavors.payment.service.PaymentService",
+                "com.flavors.payment.service.EscrowPayoutService",
+                "com.flavors.payment.service.EscrowRefundService",
+                "com.flavors.payment.service.EscrowSettlementService",
+                "com.flavors.payment.service.EscrowCommandService",
+                "com.flavors.payment.service.impl.PaymentReconciliationJob",
+                "com.flavors.payment.service.impl.EscrowPayoutJob",
+                "com.flavors.payment.service.impl.EscrowRefundJob",
+                "com.flavors.payment.messaging.PaymentMessaging",
+                "com.flavors.payment.config.PaymentConfig",
+                "com.flavors.payment.provider.PaymentProvider",
+                "com.flavors.payment.provider.DemoPaymentProvider")) {
+            assertThat(ClassUtils.isPresent(component, context.getClassLoader())).as(component).isFalse();
         }
     }
 
@@ -146,11 +130,11 @@ class PaymentCutoverBackendIT {
 
     /**
      * EEC-53: the creator's payment tracking reads campaign data in-process ({@code CreatorPaymentCampaigns}), so it is served
-     * by the monolith whatever the switch says, once, and the gateway and the Ingress route it to campaign. The payment
+     * by the monolith, and the gateway and the Ingress route it to campaign. The payment
      * service does not have it ({@code PaymentCutoverWiringIT}).
      */
     @Test
-    void theCreatorPaymentTrackingStaysInTheMonolithEvenWithPaymentExecutionOff() throws Exception {
+    void theCreatorPaymentTrackingStaysInTheMonolith() throws Exception {
         assertThat(context.getBeansOfType(CreatorPaymentController.class)).hasSize(1);
         assertThat(context.getBeansOfType(CreatorPaymentReadService.class)).hasSize(1);
         long[] ids = campaignOfNewCreator();

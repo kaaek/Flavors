@@ -217,16 +217,8 @@ services:
       # Campaign reads proof over the proof service's internal API (the screenshots are in that service now).
       FLAVORS_PROOF_URL: http://proof:8080
       FLAVORS_OFFER_URL: http://offer:8080
-      # EEC-95 payment cutover: the payment service executes every money action (Pay, checkout, callbacks, payouts,
-      # refunds, reconciliation, the payment queue consumers). The monolith keeps campaign's side and its read of the
-      # escrow. Setting this to true (and routing the gateway's `up_payment` back to backend, with `payment` stopped)
-      # is the rollback (docs/EEC-95-payment-cutover-runbook.md).
-      FLAVORS_PAYMENT_EXECUTION_ENABLED: "false"
-      # Not used by the monolith while execution is off. They stay equal to the payment service's so a rollback needs
-      # one switch and an owner never meets a payment another provider started.
-      WHISH_MODE: ${WHISH_MODE:-mock}
+      # Used by the campaign-owned creator payment read API.
       FLAVORS_PAYOUT_MODE: ${FLAVORS_PAYOUT_MODE:-disabled}
-      FLAVORS_APP_BASE_URL: ${FLAVORS_APP_BASE_URL:-http://localhost:5173}
       # Logins are JWTs from identity: its public keys, the issuer, and the internal API registration calls.
       FLAVORS_JWKS_URI: http://identity:8080/.well-known/jwks.json
       FLAVORS_JWT_ISSUER: http://identity:8080
@@ -412,7 +404,6 @@ services:
 
   # Payment (EEC-95 payment cutover): executes every money action. The gateway sends the public payment URLs here
   # (deploy/gateway/nginx.conf `up_payment`). Phase 1: it shares the monolith's database, whose Flyway owns the schema.
-  # It must run with the same WHISH_MODE and FLAVORS_PAYOUT_MODE as the monolith's (both read the variables below).
   payment:
     <<: *service-defaults
     image: flavors/payment:dev
@@ -432,7 +423,6 @@ services:
       PGPASSWORD: monolith-dev-pw
       FLAVORS_CAMPAIGN_URL: http://backend:8080
       FLAVORS_INTERNAL_KEY: dev-internal-key
-      FLAVORS_PAYMENT_EXECUTION_ENABLED: "true"
       WHISH_MODE: ${WHISH_MODE:-mock}
       FLAVORS_PAYOUT_MODE: ${FLAVORS_PAYOUT_MODE:-disabled}
       FLAVORS_APP_BASE_URL: ${FLAVORS_APP_BASE_URL:-http://localhost:5173}

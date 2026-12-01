@@ -3,7 +3,6 @@ package com.flavors.payment.mapper;
 import com.flavors.payment.dto.EscrowResponse;
 import com.flavors.payment.dto.EscrowResponse.MoneyOutcome;
 import com.flavors.payment.dto.EscrowResponse.SettlementStatus;
-import com.flavors.payment.provider.DemoPaymentProvider;
 import com.flavors.payment.repository.EscrowReadSnapshot;
 import org.springframework.stereotype.Component;
 
@@ -56,6 +55,6 @@ public class EscrowMapper {
                 refund == null ? null : refund.getAmountCents(),
                 refund != null && !refund.isConfirmed() && refund.getAttempts() > 0,
                 settlement == null ? null : settlement.isSettled() ? SettlementStatus.SETTLED : SettlementStatus.PENDING,
-                DemoPaymentProvider.NAME.equals(escrow.getProvider()));
+                "DEMO".equals(escrow.getProvider()));
     }
 }

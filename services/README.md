@@ -24,6 +24,8 @@ docker build -f services/_template/Dockerfile -t flavors-template .   # from the
 
 CI does the same in `.github/workflows/libs.yml`.
 
+The payment suite also needs backend's test fixture artifacts. See the [payment build and test commands](../docs/Microservices-Payment.md#where-the-tests-are).
+
 ## Create a service from the template
 
 1. Copy the directory: `cp -r services/_template services/<name>` (for example `services/brand`).

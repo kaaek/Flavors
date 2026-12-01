@@ -125,10 +125,10 @@ if it is not listed) and click the globe icon.
 > anyone log in as the admin.
 
 The demo payment page sends the browser back to `FLAVORS_APP_BASE_URL`, which is `http://flavors.local` in the base. To
-pay in the browser through the codespace, point it at the forwarded address (this restarts `backend` and `payment`):
+pay in the browser through the codespace, point it at the forwarded address (this restarts `payment`):
 
 ```bash
-kubectl -n flavors set env deployment/backend deployment/payment \
+kubectl -n flavors set env deployment/payment \
   FLAVORS_APP_BASE_URL="https://${CODESPACE_NAME}-8088.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}"
 ```
 

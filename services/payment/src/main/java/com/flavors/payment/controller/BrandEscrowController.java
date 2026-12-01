@@ -1,0 +1,27 @@
+package com.flavors.payment.controller;
+
+import com.flavors.dto.CurrentUser;
+import com.flavors.payment.dto.EscrowResponse;
+import com.flavors.payment.service.PaymentService;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/** The escrow status of a campaign owned by the signed-in brand (FR-F7.7). */
+@RestController
+@RequestMapping("/api/brand/campaigns/{campaignId}")
+public class BrandEscrowController {
+
+    private final PaymentService payments;
+
+    public BrandEscrowController(PaymentService payments) {
+        this.payments = payments;
+    }
+
+    @GetMapping("/escrow")
+    EscrowResponse escrow(@AuthenticationPrincipal CurrentUser user, @PathVariable long campaignId) {
+        return payments.getEscrowForBrand(user.getId(), campaignId);
+    }
+}

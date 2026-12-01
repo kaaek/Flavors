@@ -1,4 +1,4 @@
-# Payment service (EEC-104 staging, EEC-95 P2 cutover)
+# Payment service (EEC-95 P2 and EEC-109)
 
 `services/payment` is the owner of everything that moves or records money. Since the cutover it executes, from its own
 process, what the monolith (`backend`) used to execute: the Pay, demo checkout, provider callback and return routes, the
@@ -9,7 +9,7 @@ what payment writes. **Campaign decides, payment executes**: campaign keeps its 
 events, and its read of the escrow.
 
 [The cutover runbook](EEC-95-payment-cutover-runbook.md) has the drain queries (with the exact SQL), the order of the steps,
-the checks and the rollback. [The race tests page](EEC-95-race-tests.md) says which test proves which race and has the
+and the verification checks. [The race tests page](EEC-95-race-tests.md) says which test proves which race and has the
 cutover checklist and the result of the stack run.
 
 ## Who runs what
@@ -17,21 +17,16 @@ cutover checklist and the result of the stack run.
 | Component | `payment` service | `backend` (monolith) in the compose and Kubernetes stacks |
 |---|---|---|
 | Public URLs: pay (`/api/brand/campaigns/{id}/payment`), escrow reads (`/api/{brand,creator,admin}/campaigns/{id}/escrow`), provider callback, return and demo checkout (`/api/public/payments/**`), payout review (`/api/admin/payouts/**`) | serves them (the gateway and the Ingress route here) | none: 404 |
-| Provider adapters (Whish, demo, mock, disabled) and the payout provider | yes | none (only the `PayoutProvider` object that the read side asks whether payouts are available, see the creator payment tracking below) |
+| Provider adapters (Whish, demo, mock, disabled) and the payout provider | yes | none |
 | Jobs: payout, refund, reconciliation | yes | none |
 | Queue consumers `payment.commands`, `payment.events-in` | yes (one consumer per queue) | none |
 | Outbox relay | yes, for what payment writes | yes, for campaign's own commands and events (the table is shared until P3; one Postgres advisory lock lets one relay publish at a time, oldest row first) |
 | Campaign lifecycle, Timer B (`PaymentDeadlineExpirationJob`), Timer C, its commands and the consumers of payment's events | no | yes |
 | `PaymentFacade` and `PaymentMonitoring` (campaign's reads of the escrow, shared tables) | not used | yes, as before |
-| Creator payment tracking (EEC-53, `/api/creator/payments`, `CreatorPaymentController` and `CreatorPaymentReadService`) | **no**: it reads campaign data in-process (`CreatorPaymentCampaigns`), which the service cannot do yet | yes, whatever the switch says; the gateway and the Ingress route it to campaign. It needs `EscrowMapper` and the `PayoutProvider` of `PayoutConfig`, which therefore stay in the monolith (they execute nothing) |
+| Creator payment tracking (EEC-53, `/api/creator/payments`, `CreatorPaymentController` and `CreatorPaymentReadService`) | **no**: it reads campaign data in-process (`CreatorPaymentCampaigns`), which the service cannot do yet | yes. The gateway and the Ingress route it to campaign. The API reports payout capability from the configured payout mode. |
 
-The switch is `FLAVORS_PAYMENT_EXECUTION_ENABLED` (`flavors.payment.execution.enabled`). The service has it `true`, the
-monolith in the stacks `false`. Unset it is `true`, so a single-process monolith (Railway, `./mvnw spring-boot:run`, the
-saga tests) still executes payment itself. The payment sources are still one tree, `backend/src/main/java/com/flavors/payment`,
-compiled into both artifacts (`services/payment/pom.xml` copies them, so there is no second checked-in copy); the monolith's
-beans are switched off with `@ConditionalOnPaymentExecution`, and the service lists the beans it runs in
-`PaymentApplication`. Both builds use the same domain code, the same response mapper, payout configuration, JWT role
-rules and exception answers, and the same provider settings (below).
+The execution classes are compiled only from `services/payment/src/main/java`. Its Maven build still stages the
+shared schema mappings, mapper and common types from backend. `PaymentApplication` lists the service's execution beans.
 
 ## Configuration
 
@@ -40,21 +35,14 @@ them to a disposable database). It talks to campaign through campaign's publishe
 (`RestCampaignFacade`: payability, activation, release authorization, proof context) with `FLAVORS_CAMPAIGN_URL` and
 `FLAVORS_INTERNAL_KEY`; campaign unavailability yields a retryable 503 and payment writes nothing.
 
-| Variable | Meaning | Must be equal on `backend` and `payment` |
+| Variable | Meaning | Consumers |
 |---|---|---|
-| `WHISH_MODE` | `mock`, `demo`, `sandbox`, `live` or `disabled`. The service's default is `disabled` (fail closed), the monolith's `mock`: always set it | **yes** |
-| `FLAVORS_PAYOUT_MODE` | `disabled` (default) or `simulated` (needs the `dev`, `test` or `staging` profile) | **yes** |
-| `FLAVORS_APP_BASE_URL` | where the payer is sent back; the demo checkout builds its URL from it | **yes** |
-| `WHISH_BASE_URL`, `WHISH_CHANNEL`, `WHISH_SECRET`, `WHISH_WEBSITE_URL` | Whish credentials, `sandbox` or `live` only | payment only (the monolith does not execute) |
-| `FLAVORS_PAYMENT_EXECUTION_ENABLED` | the switch above | `true` on payment, `false` on the monolith |
+| `WHISH_MODE` | `mock`, `demo`, `sandbox`, `live` or `disabled`. The service defaults to `disabled` | payment |
+| `FLAVORS_PAYOUT_MODE` | `disabled` (default) or `simulated` (needs the `dev`, `test` or `staging` profile) | payment and backend (same value for the read API) |
+| `FLAVORS_APP_BASE_URL` | where the payer is sent back; the demo checkout builds its URL from it | payment |
+| `WHISH_BASE_URL`, `WHISH_CHANNEL`, `WHISH_SECRET`, `WHISH_WEBSITE_URL` | Whish credentials, `sandbox` or `live` only | payment |
 | `FLAVORS_OUTBOX_RELAY_ENABLED` | payment's outbox relay (default `true`) | n/a |
 | `FLAVORS_PAYOUT_PROCESSING_CRON`, `FLAVORS_PAYMENT_RECONCILIATION_CRON` | the job schedules; `-` pauses them (used while draining) | n/a |
-
-**Why equal.** An owner with another provider refuses to continue a payment the other one started (409, nothing changes:
-`CutoverHazardsIT`), and the in-memory demo checkout and the simulated payout ledger live in one process. In compose both
-services read the same shell variables; in Kubernetes `WHISH_MODE` and `FLAVORS_PAYOUT_MODE` come from the shared ConfigMap
-`flavors-config`. After the cutover the monolith ignores them (it executes nothing); they stay equal so that a rollback is
-one switch.
 
 ## Run the stack locally
 
@@ -80,9 +68,18 @@ runbook's order when you cut a live cluster over.
   `PaymentDemoIT` (demo checkout), `PaymentCutoverWiringIT` (everything is registered; every command has exactly one
   executor), `PaymentCutoverRabbitIT` (the service on Postgres and RabbitMQ: commands in, events out, replays),
   `RestCampaignFacadeTest`.
-* `backend`: the whole saga and race suite (T1 to T22) runs campaign and payment in one JVM with the switch unset;
-  `PaymentCutoverBackendIT` runs the monolith as it is deployed in the stacks (switch off).
-* `deploy/compose/e2e`: both processes on one broker (`race_contract_e2e.py`, `money_flow_e2e.py`).
+* `services/payment` also runs the migrated saga and race suite with real campaign fixtures. These fixtures are
+  test-scoped and used only by the saga tests that coordinate clocks, transactions and row locks in one JVM.
+* `backend`: `PaymentCutoverBackendIT` checks execution classes and routes are absent and campaign reads still work.
+* `e2e/run.py`: the full stack through Compose or Minikube, including both money flows and the race checks.
+
+Install the fixture artifacts before running payment's Maven suite from the repository root:
+
+```sh
+libs/mvnw -f libs/pom.xml -DskipTests install
+backend/mvnw -f backend/pom.xml -DskipTests install
+services/payment/mvnw -f services/payment/pom.xml verify
+```
 
 EEC-108 uses `escrow_refund_operation` for cancellation, missed proof deadlines, admin removal, dispute remainders
 and returns of paid charges that campaign refused. Payment writes one authorization per charge and `EscrowRefundJob`
@@ -98,5 +95,4 @@ the [drain runbook](EEC-95-payment-cutover-runbook.md) before stopping or moving
 ## Follow-ups (not in the cutover)
 
 Per-service databases and a limited database role for payment, the replacement of campaign's `PaymentFacade` read by a call
-to payment's API, and the hold notification moving to the notification service (all P3); deleting the payment
-executors' sources from `backend`.
+to payment's API (P3). The notification service owns the hold notification (EEC-107).

@@ -39,6 +39,7 @@ import org.springframework.amqp.core.Declarables;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
+import org.springframework.util.ClassUtils;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import com.flavors.campaign.api.CampaignFacade;
@@ -83,8 +84,8 @@ class PaymentCutoverWiringIT {
     @Test
     void theCreatorPaymentTrackingIsNotHereBecauseItReadsCampaignDataInProcess() {
         // EEC-53: served by the monolith (gateway and Ingress route /api/creator/payments to campaign) until P3.
-        assertThat(context.getBeansOfType(com.flavors.payment.controller.CreatorPaymentController.class)).isEmpty();
-        assertThat(context.getBeansOfType(com.flavors.payment.service.CreatorPaymentReadService.class)).isEmpty();
+        assertThat(ClassUtils.isPresent("com.flavors.payment.controller.CreatorPaymentController", context.getClassLoader())).isFalse();
+        assertThat(ClassUtils.isPresent("com.flavors.payment.service.CreatorPaymentReadService", context.getClassLoader())).isFalse();
     }
 
     @Test

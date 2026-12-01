@@ -125,14 +125,11 @@ python deploy/compose/e2e/race_contract_e2e.py --gateway http://localhost:8088 \
 python deploy/compose/e2e/money_flow_e2e.py --gateway http://localhost:8088
 ```
 
-Since the payment cutover `payment` is part of the default stack (`--profile payment` is still accepted), the gateway routes the
-public payment URLs to it, and `backend` runs with `FLAVORS_PAYMENT_EXECUTION_ENABLED=false`. The URLs are parameters: pass
-`--payment-url ''` for a stack where the monolith owns payment (the rollback, or a stack from before the cutover; X1 is then
-skipped), or point them at the deployments of another environment (`--exec-service` names a container in the same network from
-which the internal calls are made). The script reads the contract field lists from the frozen samples, so the in-process and the
-stack runs check the same contract.
+Payment is part of the default stack and owns the public payment URLs. The URL parameters can point to another
+deployment. `--exec-service` names a container in the network for internal calls. The scripts read the contract
+field lists from the frozen samples.
 
-**Result on this branch (2026-11-30, rerun after merging develop with EEC-53 and PR 68, payment owning every money action, demo gateway and simulated payouts):**
+**Payment cutover result (2026-11-30, rerun after merging develop with EEC-53 and PR 68, payment owning every money action, demo gateway and simulated payouts):**
 `race_contract_e2e.py`: C1, C2, X1, R1, R2, R3, R4 and D1 all **PASS**. X1 is new: the monolith answers 404 on the payment routes,
 and `rabbitmqctl list_queues name consumers` shows exactly one consumer on `payment.commands` and on `payment.events-in`. X1 also checks the creator payment tracking of EEC-53: the monolith serves `/api/creator/payments`, the payment service does not, and the gateway reaches the monolith's. R1 (eight
 concurrent callbacks hold once), R2 (Timer B in the monolith closes the attempt through a command that payment executes, and the
@@ -150,12 +147,10 @@ so its assertion was updated to the dispute (campaign `DISPUTED`, one `OPEN` dis
 no release operation), and `race_contract_e2e.py` C2 now compares the gateway with payment's own address (both are the payment
 service, the monolith serves no escrow read). Nothing in a Java test was loosened.
 
-**What still cannot run across processes, and why.** Holding a row lock or freezing a clock (everything in `LockChoreography`, the
-skewed-clock Timer B and Timer C runs), making campaign unreachable for a single call, making the payout provider die after
-accepting a transfer (`PayoutDispatchRecheckIT`, `CutoverHazardsIT`) and two payment owners with their own in-memory demo checkouts
-and payout ledger stay in-process: they need the single JVM that runs campaign and payment together, which the monolith's suite still
-does with the payment switch on. The cross-process counterpart that does not need the monolith is `services/payment`
-`PaymentCutoverRabbitIT` (payment as its own process on Postgres and RabbitMQ with campaign played over the contracts).
+**Saga test placement.** The payment module runs the migrated saga tests with test-scoped campaign fixtures to
+coordinate row locks, clocks, transaction rollback and fault injection. The original financial, audit, inbox and
+outbox assertions still apply. `PaymentCutoverRabbitIT` runs the standalone application on PostgreSQL and RabbitMQ
+against campaign's contracts. Compose and Minikube exercise the deployed HTTP and broker boundaries.
 
 ## Cutover checklist (payment changes owner)
 
@@ -182,16 +177,12 @@ What the tests prove (`CutoverHazardsIT`, `MoneyFlowRabbitIT`, `MoneyFlowReplayI
 
 Done by the payment cutover change (the payment service owns payment; see [the runbook](EEC-95-payment-cutover-runbook.md)):
 
-- [x] **Set the same `WHISH_MODE` and `FLAVORS_PAYOUT_MODE` on both deployments.** Compose reads one shell variable for both;
-  Kubernetes reads them from the shared ConfigMap (`FLAVORS_APP_BASE_URL` is set the same on both Deployments). Documented in
-  the runbook and in docs/Microservices-Payment.md.
-- [x] **Enable the payment queue consumers and the payout, refund and reconciliation jobs in one rollout with the route change,
-  and stop them in the monolith in the same step.** One switch, `FLAVORS_PAYMENT_EXECUTION_ENABLED`: the service has it on, the
-  monolith in the stacks off, and the gateway, the Ingress and the compose file change in the same commit. The monolith
-  registers none of the money beans with it off (`race/PaymentCutoverBackendIT`); the service registers all of them and every
-  command has exactly one executor (`PaymentCutoverWiringIT`, which took over `ContractWiringIT`'s check); the broker shows one
-  consumer per payment queue (`PaymentCutoverRabbitIT`, `race_contract_e2e.py` case X1). The queues are single-active-consumer
-  by design; no test runs two payment command consumers at once and none may be added.
+- [x] **Configure payment's provider and public app URL.** Share `FLAVORS_PAYOUT_MODE` with backend for the
+  creator payment read API.
+- [x] **Package execution in the payment service.** The backend classpath and route checks live in
+  `PaymentCutoverBackendIT`. `PaymentCutoverWiringIT` checks that every payment command has exactly one executor.
+  `PaymentCutoverRabbitIT` and stack case X1 check one consumer on each payment queue.
+
 - [x] **Run `race_contract_e2e.py` and the P2b end-to-end script against the stack with the consumers moved.** Result below.
 - [x] **Payment executes cancellation refunds.** Checked against the code on develop, not against this page's old text: the
   refund handler of the removal story (EEC-57, pull request 60) accepts `CANCELLED_BEFORE_WORK`, `NO_PROOF_BY_DEADLINE` and

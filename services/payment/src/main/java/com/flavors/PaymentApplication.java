@@ -33,9 +33,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 /**
  * The payment service (EEC-95 P2 cutover). It owns every money action: the Pay, demo checkout, callback and return
  * routes, the payout review route, the escrow reads, the payout, refund and reconciliation jobs, the payment queue
- * consumers ({@code payment.commands}, {@code payment.events-in}) and the outbox relay for what it writes. The monolith
- * runs with {@code flavors.payment.execution.enabled=false} and registers none of them
- * (docs/Microservices-Payment.md, docs/EEC-95-payment-cutover-runbook.md).
+ * consumers ({@code payment.commands}, {@code payment.events-in}) and the outbox relay for what it writes.
  *
  * <p>The beans are listed, not scanned, so a payment class never becomes a bean of this service by accident; the
  * wiring tests ({@code PaymentCutoverWiringIT}, {@code ContractWiringIT}) fail if a consumer or a job is missing.

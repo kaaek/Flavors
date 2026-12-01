@@ -416,19 +416,21 @@ To try it locally, set the cron to every minute: `FLAVORS_SOCIAL_REFRESH_CRON="0
 
 ## Whish Money payments (EEC-44)
 
+Run the standalone [payment service](Microservices-Payment.md) for checkout and execution. The Compose and
+Minikube stacks route payment URLs to it. Backend owns the campaign read APIs and Flyway migrations.
+
 Brands pay for accepted campaigns through Whish Money (collect only; the money is held as a Flavors ledger state, see
-[Architecture.md §17](Architecture.md#17-pay-and-hold-the-campaign-payment-uc-f71--built)). All of this comes from the environment and
-is never committed. Without it the default is the **mock**, which runs the whole flow inside Flavors with no network and no money.
+[Architecture.md §17](Architecture.md#17-pay-and-hold-the-campaign-payment-uc-f71--built)). Set provider options in
+the payment service's environment. Collection defaults to disabled. Compose defaults to the mock provider for development.
 
 | Variable | Used for | Default |
 |---|---|---|
-| `WHISH_MODE` | `mock` (no network and no money, dev and tests), `sandbox` or `live` (call Whish), `disabled` (no payments). Production runs `disabled` until it is set to `sandbox` or `live` | `mock` (`disabled` in prod) |
+| `WHISH_MODE` | `mock` or `demo` for development, `sandbox` or `live` for Whish, or `disabled` | `disabled` in the service, `mock` in Compose |
 | `WHISH_BASE_URL` | Whish API base, e.g. the sandbox `https://lb.sandbox.whish.money/itel-service/api` | (none, required for `sandbox`/`live`) |
 | `WHISH_CHANNEL` | Merchant channel, sent as the `channel` header | (none) |
 | `WHISH_SECRET` | Merchant secret, sent as the `secret` header. Never log or commit it | (none) |
 | `WHISH_WEBSITE_URL` | Merchant website, sent as the `websiteurl` header | (none) |
-| `FLAVORS_APP_BASE_URL` | The public address of this app. Whish calls the callback and redirects the payer here, so it must be a **public HTTPS** address (local development needs a tunnel) | `http://localhost:5173` |
-| `FLAVORS_PAYMENT_EXECUTION_ENABLED` | Whether this process executes money (the payment routes, jobs, command consumers and provider adapters). `true` for the single-process monolith (Railway, `./mvnw spring-boot:run`) and for `services/payment`; **`false` on the monolith in the compose and Kubernetes stacks**, where the payment service executes. `WHISH_MODE`, `FLAVORS_PAYOUT_MODE` and `FLAVORS_APP_BASE_URL` must be the same on both. See [the cutover runbook](EEC-95-payment-cutover-runbook.md) | `true` |
+| `FLAVORS_APP_BASE_URL` | Public app address for checkout and return. Whish requires a public HTTPS callback address | `http://localhost:8088` in the service |
 
 The paths of the Whish API (`/payment/whish` to create a payment, `/payment/collect/status` to check it) are set in the
 `flavors.whish.create-path` and `flavors.whish.status-path` properties.

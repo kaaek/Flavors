@@ -97,28 +97,10 @@ flavors:
     # The proof service (services/proof) owns proof submissions and screenshots; campaign reads them through its
     # internal API (never routed by the gateway).
     base-url: ${FLAVORS_PROOF_URL:http://proof:8080}
-  payment:
-    execution:
-      # EEC-95 payment cutover: does this process execute money (the payment routes, jobs, command consumers and
-      # provider adapters)? true here means the single-process monolith (Railway, local development, the saga tests).
-      # The compose and Kubernetes stacks set it to false: services/payment executes, and this process keeps campaign's
-      # side and its read of the escrow. docs/EEC-95-payment-cutover-runbook.md
-      enabled: ${FLAVORS_PAYMENT_EXECUTION_ENABLED:true}
   creator:
     base-url: ${FLAVORS_CREATOR_URL:http://creator:8080}
   offer:
     base-url: ${FLAVORS_OFFER_URL:http://offer:8080}
   payout:
-    # Independent of collection. Simulation requires explicit opt-in AND an active dev/test profile.
+    # Report configured payout capabilities in the creator payment read API.
     mode: ${FLAVORS_PAYOUT_MODE:disabled}
-  app:
-    base-url: ${FLAVORS_APP_BASE_URL:http://localhost:5173}
-  # Whish Money (EEC-44, docs/README.md). Credentials come from the environment only and are never committed.
-  # mock = no network and no money (default, dev and tests); sandbox | live = call Whish at WHISH_BASE_URL;
-  # disabled = no payments (production default until the merchant account is ready).
-  whish:
-    mode: ${WHISH_MODE:mock}
-    base-url: ${WHISH_BASE_URL:}
-    channel: ${WHISH_CHANNEL:}
-    secret: ${WHISH_SECRET:}
-    website-url: ${WHISH_WEBSITE_URL:}

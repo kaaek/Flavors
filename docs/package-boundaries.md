@@ -1,17 +1,15 @@
 # Package boundaries: campaign, proof and payment (EEC-95 P1f, updated for P2a and P2b)
 
-> **Payment cutover (EEC-95 P2):** [services/payment](Microservices-Payment.md) now executes every money action (routes, jobs,
-> command handlers, queue consumers, its outbox relay); the monolith in the compose and Kubernetes stacks runs with
-> `flavors.payment.execution.enabled=false` and registers none of them. The payment sources are still this one tree (compiled
-> into both artifacts, the monolith's saga suite runs campaign and payment in one JVM through it); `com.flavors.payment.api`
-> and its two read implementations (`PaymentFacadeImpl`, `PaymentMonitoringImpl`) are what campaign keeps. Campaign's
-> `PaymentFacade` escrow and payout reads still use the shared tables, and payment's direct notification writes participate
-> in its local payment transaction: both belong to P3 (per-service databases).
+> **Payment cutover (EEC-95 P2 and EEC-109):** [services/payment](Microservices-Payment.md) owns payment routes, jobs,
+> command handlers, queue consumers and the outbox relay for its writes. Backend keeps `PaymentFacadeImpl`,
+> `PaymentMonitoringImpl` and creator payment tracking on the shared schema. The notification service consumes
+> `payment.escrow-held` and writes the hold notifications. Payment execution and campaign tests with payment
+> executors live in the payment module.
 
 > **Update, P2b: the money flow between campaign, proof and payment is now commands and events, not facade calls in one
 > transaction** ([EEC-95-money-flow-design.md](EEC-95-money-flow-design.md), sagas S1 to S5). *Campaign decides, payment
 > executes*: campaign takes its decision under its own row lock and writes a command (or an event) to the transactional
-> outbox in the same transaction; RabbitMQ carries it; payment (still in this module, but reached only through the broker)
+> outbox in the same transaction; RabbitMQ carries it; payment
 > executes it under its own escrow lock and answers with events; campaign applies the outcome idempotently. What this changed:
 > `PaymentFacade` has no commands any more (two reads are left), `CampaignFacade` has no lock methods (reads, plus the
 > activation decision), `EscrowReleaseService` and its recovery job are gone, and **the allow-list of §3 shrank to one entry**
