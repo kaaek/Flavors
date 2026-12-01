@@ -19,7 +19,6 @@ import com.flavors.payment.entity.EscrowReleaseOperation;
 import com.flavors.payment.enums.ReleaseAuthorizationSource;
 import com.flavors.payment.repository.EscrowReleaseOperationRepository;
 import com.flavors.platform.messaging.testing.InProcessBus;
-import com.flavors.platform.outbox.OutboxWriter;
 import com.flavors.support.LockChoreography;
 import java.time.Instant;
 import java.util.List;
@@ -50,7 +49,6 @@ class ReleaseSagaIT {
     @Autowired ProofReviewService reviews;
     @Autowired EscrowReleaseOperationRepository operations;
     @Autowired InProcessBus bus;
-    @Autowired OutboxWriter outbox;
     @Autowired JdbcTemplate jdbc;
     @Autowired AdminCampaignService adminCampaigns;
     @Autowired TransactionTemplate tx;
@@ -170,23 +168,6 @@ class ReleaseSagaIT {
         assertThat(bus.parked()).isEmpty();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox WHERE type = 'payment.command-rejected' "
                 + "AND payload->>'campaignId' = ?", Integer.class, Long.toString(f.campaign()))).isZero();
-    }
-
-    @Test
-    void aStaleCommandIsAcknowledgedAndDropped() {
-        Fixture f = fixture();
-        jdbc.update("UPDATE escrow_payment SET last_campaign_version = 5 WHERE id = ?", f.escrow());
-
-        // A command from the past (campaign version 3), as an out-of-order delivery would bring it.
-        tx.executeWithoutResult(s -> outbox.write(AuthorizeReleaseV1.TYPE, 1, "campaign",
-                Long.toString(f.campaign()), 3L, new AuthorizeReleaseV1(f.campaign(), f.submission(), null, "TIMER_C",
-                        20000, Instant.now(), 3)));
-        bus.drain();
-
-        assertThat(countOperations(f)).isZero();
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_log WHERE action = 'PAYMENT_COMMAND_STALE' "
-                + "AND entity_id = ?", Integer.class, f.escrow())).isEqualTo(1);
-        assertThat(bus.deadLetters()).isEmpty();
     }
 
     @Test

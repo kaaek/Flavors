@@ -133,6 +133,10 @@ every command is applied once (inbox) and in order (campaign version).
 
 ## 3. Rollback
 
+Before retiring this procedure (EEC-109), verify the standalone payment rollout on Minikube using the route and queue
+checks in section 2. Check whether any deployment still needs monolith payment execution or this rollback procedure.
+The checked-in Railway workflow deploys a single app, so verify that deployment separately.
+
 Same drain and the same order, the other way: pause the jobs on `payment` (set the two crons to `-`) and drain; stop
 `payment` (`scale --replicas=0` / `docker compose stop payment`); on `backend` set `FLAVORS_PAYMENT_EXECUTION_ENABLED=true`
 (or unset it); point `up_payment` / the `payment` Service selector back at `backend`; verify one consumer on each queue and
