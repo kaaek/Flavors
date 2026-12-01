@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Race and contract checks on the docker compose stack (EEC-95 P2c): the black-box subset of the P2c suite.
 
-The in-process suite (backend `race.*IT`, `PaymentWindowRaceIT`, `ReviewDecisionRaceIT`, `CutoverHazardsIT`, the contract tests in
+The in-process suite (campaign `race.*IT`, `PaymentWindowRaceIT`, `ReviewDecisionRaceIT`, `CutoverHazardsIT`, the contract tests in
 libs/platform) holds database locks, controls clocks and injects faults inside the services. This script runs what can be done
 from outside, against whatever is deployed behind the URLs it is given, so it works for both topologies:
 
@@ -27,7 +27,7 @@ Usage:
     WHISH_MODE=demo FLAVORS_PAYOUT_MODE=simulated FLAVORS_APP_BASE_URL=http://localhost:8088 \\
         docker compose -f deploy/compose/docker-compose.yml --profile payment up -d --build
     deploy/compose/e2e/race_contract_e2e.py --gateway http://localhost:8088 \\
-        --campaign-url http://backend:8080 --payment-url http://payment:8080 --proof-url http://proof:8080
+        --campaign-url http://campaign:8080 --payment-url http://payment:8080 --proof-url http://proof:8080
 
 Calls to the internal URLs are made from inside the compose network (`docker compose exec <--exec-service>`, raw HTTP over bash
 /dev/tcp: the images carry no curl). Pass an empty `--payment-url` when the stack has no payment container: the cases that need it
@@ -407,10 +407,10 @@ def case_d1():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--gateway", default="http://localhost:8088")
-    parser.add_argument("--campaign-url", default="http://backend:8080", help="campaign's internal API, as seen from the compose network")
+    parser.add_argument("--campaign-url", default="http://campaign:8080", help="campaign's internal API, as seen from the compose network")
     parser.add_argument("--payment-url", default="http://payment:8080", help="the payment deployment; empty if the stack has none")
     parser.add_argument("--proof-url", default="http://proof:8080", help="the proof service (reachability check only)")
-    parser.add_argument("--exec-service", default="backend", help="container the in-network calls are made from")
+    parser.add_argument("--exec-service", default="campaign", help="container the in-network calls are made from")
     parser.add_argument("--internal-key", default=None,
                         help="default: dev-internal-key (compose), the flavors-secrets value (k8s)")
     parser.add_argument("--payout-wait", type=int, default=150)

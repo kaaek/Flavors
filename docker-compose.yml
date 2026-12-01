@@ -1,5 +1,5 @@
 # Local development database only. The app itself runs with ./mvnw spring-boot:run (docs/README.md).
-# The credentials match the defaults in backend/src/main/resources/application-dev.yml.
+# The credentials match the defaults in services/campaign/src/main/resources/application-dev.yml.
 services:
   db:
     image: postgres:17-alpine

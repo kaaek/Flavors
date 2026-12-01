@@ -66,6 +66,12 @@ export function NotificationBell({ role }: { role: BellRole }) {
         .catch(() => undefined)
     }
     if (notification.campaignId !== null) navigate(campaignPath(role, notification.campaignId))
+    else if (
+      role === 'CREATOR' &&
+      (notification.type === 'CREATOR_APPROVED' || notification.type === 'CREATOR_REJECTED')
+    ) {
+      navigate('/creator/status')
+    }
   }
 
   function readAll() {

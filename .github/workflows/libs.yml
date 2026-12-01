@@ -9,18 +9,26 @@ on:
     paths:
       - 'libs/**'
       - 'services/**'
-      # Extracted services use the shared test schema. Staged payment also compiles backend sources.
-      - 'backend/src/main/resources/db/migration/**'
-      - 'backend/src/main/java/com/flavors/**'
+      # Extracted services use the shared test schema. Payment also compiles campaign sources and uses its test fixtures.
+      - 'services/campaign/src/main/resources/db/migration/**'
+      - 'services/campaign/src/main/java/com/flavors/**'
+      - 'services/campaign/src/test/java/com/flavors/**'
+      - 'services/campaign/src/test/resources/**'
+      - 'services/campaign/src/main/resources/application*.yml'
+      - 'services/campaign/pom.xml'
       - '.github/workflows/libs.yml'
   push:
     branches: [develop]
     paths:
       - 'libs/**'
       - 'services/**'
-      # Extracted services use the shared test schema. Staged payment also compiles backend sources.
-      - 'backend/src/main/resources/db/migration/**'
-      - 'backend/src/main/java/com/flavors/**'
+      # Extracted services use the shared test schema. Payment also compiles campaign sources and uses its test fixtures.
+      - 'services/campaign/src/main/resources/db/migration/**'
+      - 'services/campaign/src/main/java/com/flavors/**'
+      - 'services/campaign/src/test/java/com/flavors/**'
+      - 'services/campaign/src/test/resources/**'
+      - 'services/campaign/src/main/resources/application*.yml'
+      - 'services/campaign/pom.xml'
       - '.github/workflows/libs.yml'
   workflow_call:
 
@@ -69,6 +77,10 @@ jobs:
       # No registry yet: each job installs the (already tested) libs into its own local repository.
       - run: ./mvnw -B -DskipTests install
         working-directory: libs
+      - name: Build the campaign fixtures used by payment
+        if: matrix.service == 'payment'
+        run: ./mvnw -B -DskipTests install
+        working-directory: services/campaign
       # The integration tests start Postgres and RabbitMQ through Testcontainers; GitHub's runners have Docker.
       - run: ./mvnw -B verify
         working-directory: services/${{ matrix.service }}

@@ -1,17 +1,15 @@
 # Package boundaries: campaign, proof and payment (EEC-95 P1f, updated for P2a and P2b)
 
-> **Payment cutover (EEC-95 P2):** [services/payment](Microservices-Payment.md) now executes every money action (routes, jobs,
-> command handlers, queue consumers, its outbox relay); the monolith in the compose and Kubernetes stacks runs with
-> `flavors.payment.execution.enabled=false` and registers none of them. The payment sources are still this one tree (compiled
-> into both artifacts, the monolith's saga suite runs campaign and payment in one JVM through it); `com.flavors.payment.api`
-> and its two read implementations (`PaymentFacadeImpl`, `PaymentMonitoringImpl`) are what campaign keeps. Campaign's
-> `PaymentFacade` escrow and payout reads still use the shared tables, and payment's direct notification writes participate
-> in its local payment transaction: both belong to P3 (per-service databases).
+> **Payment cutover (EEC-95 P2 and EEC-109):** [services/payment](Microservices-Payment.md) owns payment routes, jobs,
+> command handlers, queue consumers and the outbox relay for its writes. Backend keeps `PaymentFacadeImpl`,
+> `PaymentMonitoringImpl` and creator payment tracking on the shared schema. The notification service consumes
+> `payment.escrow-held` and writes the hold notifications. Payment execution and campaign tests with payment
+> executors live in the payment module.
 
 > **Update, P2b: the money flow between campaign, proof and payment is now commands and events, not facade calls in one
 > transaction** ([EEC-95-money-flow-design.md](EEC-95-money-flow-design.md), sagas S1 to S5). *Campaign decides, payment
 > executes*: campaign takes its decision under its own row lock and writes a command (or an event) to the transactional
-> outbox in the same transaction; RabbitMQ carries it; payment (still in this module, but reached only through the broker)
+> outbox in the same transaction; RabbitMQ carries it; payment
 > executes it under its own escrow lock and answers with events; campaign applies the outcome idempotently. What this changed:
 > `PaymentFacade` has no commands any more (two reads are left), `CampaignFacade` has no lock methods (reads, plus the
 > activation decision), `EscrowReleaseService` and its recovery job are gone, and **the allow-list of §3 shrank to one entry**
@@ -27,7 +25,7 @@
 > (`markProofSubmitted`), is now a proof-then-campaign HTTP call with a retry rule and a compensation; it is to be
 > replaced by the outbox event flow (saga S2) in P2b. §2 and `docs/Microservices-Proof.md` give the details.
 
-The part of the backend that stays in the monolith (`backend/`, package `com.flavors`) is split into three packages
+The campaign application (`services/campaign/`, package `com.flavors`) is split into three packages
 inside the same Maven module and the same Spring Boot application. Nothing changed for users: same endpoints, same
 database, same behaviour. The point is the next phase (P2): each package can then become its own service by a rename,
 because the lines between them are already drawn and tested.
@@ -194,7 +192,7 @@ operations alert on.
 
 ## 3. Known couplings (the allow-list)
 
-`backend/src/test/java/com/flavors/architecture/PackageBoundariesTest.java` fails the build when a class in `campaign`,
+`services/campaign/src/test/java/com/flavors/architecture/PackageBoundariesTest.java` fails the build when a class in `campaign`,
 `proof` or `payment` uses a non-`api` class of another one, when code outside the three does the same, or when an `api`
 package depends on its own package's internals. It also fails when a listed coupling disappears, so the lists below can
 only shrink. To remove a line, fix the code and delete the entry.
@@ -284,7 +282,7 @@ Creator's `SocialAccountController` uses an `HttpSession` for Instagram OAuth st
 
 ```
 ./mvnw -f libs/pom.xml install           # once, the shared libraries
-./mvnw test -Dtest=PackageBoundariesTest  # from backend/
+./mvnw test -Dtest=PackageBoundariesTest  # from services/campaign/
 ```
 
 A failure prints the offending class and the class it reached into. Fix it by using the facade; do not add to the

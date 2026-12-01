@@ -53,6 +53,7 @@ class ProofReviewReminder {
                           SELECT 1 FROM notification n
                           WHERE n.campaign_id = c.id AND n.type = 'PROOF_REVIEW_REMINDER'
                             AND n.created_at > c.proof_review_deadline - interval '5 days')
+                    FOR NO KEY UPDATE OF c SKIP LOCKED
                     """);
         });
         int count = written == null ? 0 : written;

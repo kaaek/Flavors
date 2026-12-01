@@ -1,7 +1,10 @@
 package com.flavors.notification;
 
-/** Delivers one email. Throws when the provider could not take it, so the dispatcher retries later. */
 interface NotificationEmailSender {
+    record Delivery(String key, String from, String to, String subject, String text) {}
 
-    void send(String to, String subject, String text);
+    /** The provider definitively rejected this request before accepting a delivery. */
+    class Rejected extends RuntimeException {}
+
+    void send(Delivery delivery);
 }

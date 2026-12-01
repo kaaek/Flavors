@@ -12,7 +12,9 @@ import com.flavors.mapper.CreatorReviewMapper;
 import com.flavors.repository.IdentityReviewReadRepository;
 import com.flavors.repository.CreatorProfileRepository;
 import com.flavors.repository.SocialAccountRepository;
+import com.flavors.contracts.events.v1.CreatorProfileReviewedV1;
 import com.flavors.platform.audit.AuditLogger;
+import com.flavors.platform.outbox.OutboxWriter;
 import com.flavors.service.CreatorReviewService;
 import java.text.Normalizer;
 import java.time.Instant;
@@ -30,14 +32,17 @@ public class CreatorReviewServiceImpl implements CreatorReviewService {
     private final IdentityReviewReadRepository users;
     private final CreatorReviewMapper mapper;
     private final AuditLogger auditLogger;
+    private final OutboxWriter outbox;
 
     public CreatorReviewServiceImpl(CreatorProfileRepository creators, SocialAccountRepository socialAccounts,
-                                    IdentityReviewReadRepository users, CreatorReviewMapper mapper, AuditLogger auditLogger) {
+                                    IdentityReviewReadRepository users, CreatorReviewMapper mapper, AuditLogger auditLogger,
+                                    OutboxWriter outbox) {
         this.creators = creators;
         this.socialAccounts = socialAccounts;
         this.users = users;
         this.mapper = mapper;
         this.auditLogger = auditLogger;
+        this.outbox = outbox;
     }
 
     @Override
@@ -68,6 +73,7 @@ public class CreatorReviewServiceImpl implements CreatorReviewService {
         creator.approve(adminId, slugFor(creator.getDisplayName(), creatorId), Instant.now());
         creators.save(creator);
         auditLogger.record("CREATOR_APPROVED", "app_user", creatorId, Map.of("adminId", adminId));
+        publishReview(creatorId, CreatorProfileReviewedV1.Decision.APPROVED);
         return toResponse(creator);
     }
 
@@ -83,6 +89,7 @@ public class CreatorReviewServiceImpl implements CreatorReviewService {
         creator.reject(adminId, reason.trim(), Instant.now());
         creators.save(creator);
         auditLogger.record("CREATOR_REJECTED", "app_user", creatorId, Map.of("adminId", adminId));
+        publishReview(creatorId, CreatorProfileReviewedV1.Decision.REJECTED);
         return toResponse(creator);
     }
 
@@ -115,4 +122,10 @@ public class CreatorReviewServiceImpl implements CreatorReviewService {
         }
         return words.isEmpty() ? "creator-" + creatorId : words + "-" + creatorId;
     }
+
+    private void publishReview(long creatorId, CreatorProfileReviewedV1.Decision decision) {
+        outbox.write(CreatorProfileReviewedV1.TYPE, CreatorProfileReviewedV1.VERSION,
+                "creator_profile", Long.toString(creatorId), null, new CreatorProfileReviewedV1(creatorId, decision));
+    }
+
 }

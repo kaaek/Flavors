@@ -64,21 +64,16 @@ flavors:
       issuer: ${FLAVORS_JWT_ISSUER:}
       access-cookie-name: ${FLAVORS_ACCESS_COOKIE:flavors_access}
   campaign:
-    base-url: ${FLAVORS_CAMPAIGN_URL:http://backend:8080}
+    base-url: ${FLAVORS_CAMPAIGN_URL:http://campaign:8080}
   internal:
     key: ${FLAVORS_INTERNAL_KEY:}
   app:
     base-url: ${FLAVORS_APP_BASE_URL:http://localhost:8088}
-  payment:
-    # This service owns payment execution (routes, jobs, queue consumers). The monolith runs the same switch off.
-    execution:
-      enabled: ${FLAVORS_PAYMENT_EXECUTION_ENABLED:true}
   payout:
-    # Must equal the monolith's during the cutover: an owner with another provider refuses to continue a payment the
-    # other one started (docs/EEC-95-payment-cutover-runbook.md).
+    # Campaign uses the same mode to report payout availability in the creator payment read API.
     mode: ${FLAVORS_PAYOUT_MODE:disabled}
   whish:
-    # Fails closed here (the monolith's own default is mock): set WHISH_MODE explicitly, the same as the monolith's.
+    # Payment collection defaults to disabled.
     mode: ${WHISH_MODE:disabled}
     base-url: ${WHISH_BASE_URL:}
     channel: ${WHISH_CHANNEL:}

@@ -1,14 +1,15 @@
 # Services
 
 One directory per domain service (identity, creator, brand, campaign, proof, payment, offer, notification;
-see EEC-95). Each is its **own Maven project**, with its **own Dockerfile**, **own database** and **own Flyway
-history**. `_template` is the starting point; it is a working service, not a stub.
+see EEC-95). Each is its own Maven project with a container build. The stack still uses shared PostgreSQL
+and campaign owns Flyway until the database split (EEC-106). `_template` is the starting point for new services.
 
 ```
 libs/platform    shared Spring Boot library: JWT, CSRF, errors, audit, idempotency, outbox/inbox, Money
 libs/contracts   versioned event and internal-API records (no framework dependency)
 services/_template
-services/identity   accounts, login, JWT issuing, refresh tokens (EEC-95 P1a; shares the monolith's database for now)
+services/identity   accounts, login, JWT issuing, refresh tokens (EEC-95 P1a; shares monolith-db)
+services/campaign   campaign API, proof decisions and shared Flyway migrations (EEC-112; root Dockerfile)
 ```
 
 ## Build and test locally
@@ -23,6 +24,8 @@ docker build -f services/_template/Dockerfile -t flavors-template .   # from the
 ```
 
 CI does the same in `.github/workflows/libs.yml`.
+
+The payment suite also needs campaign's test fixture artifacts. See the [payment build and test commands](../docs/Microservices-Payment.md#where-the-tests-are).
 
 ## Create a service from the template
 

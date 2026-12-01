@@ -1,11 +1,15 @@
 package com.flavors.notification;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.flavors.notification.NotificationEmailSender.Delivery;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -14,7 +18,9 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /** Emails for notifications (UC-F18.1): TC-F18.1.1 (email half), TC-F18.1.2 and EX-F18.1.3. */
 @SpringBootTest
@@ -27,14 +33,18 @@ class NotificationEmailIT {
     /** Records the emails and can be told to fail, like a provider that is down. */
     static class FakeEmailSender implements NotificationEmailSender {
         final List<Mail> sent = new CopyOnWriteArrayList<>();
+        final List<Delivery> attempts = new CopyOnWriteArrayList<>();
+        Consumer<Delivery> provider = delivery -> {};
         volatile boolean failing;
 
         @Override
-        public void send(String to, String subject, String text) {
+        public void send(Delivery delivery) {
+            attempts.add(delivery);
             if (failing) {
-                throw new IllegalStateException("provider is down");
+                throw new Rejected();
             }
-            sent.add(new Mail(to, subject, text));
+            sent.add(new Mail(delivery.to(), delivery.subject(), delivery.text()));
+            provider.accept(delivery);
         }
     }
 
@@ -56,6 +66,8 @@ class NotificationEmailIT {
         // Rows from other tests must not fill the batch or be emailed in these tests.
         jdbc.update("UPDATE notification SET email_status = 'SKIPPED' WHERE email_status = 'PENDING'");
         sender.sent.clear();
+        sender.attempts.clear();
+        sender.provider = delivery -> {};
         sender.failing = false;
     }
 
@@ -73,6 +85,20 @@ class NotificationEmailIT {
             assertThat(mail.text()).contains("Lara accepted your request for campaign Burger Launch.");
         });
         assertThat(state(id).get("email_status")).isEqualTo("SENT");
+    }
+
+    @Test
+    void profileReviewEmailLinksToTheCreatorStatusPage() {
+        long creator = user("CREATOR", uniqueEmail());
+        jdbc.update("""
+                INSERT INTO notification (user_id, type, message)
+                VALUES (?, 'CREATOR_APPROVED', 'Your creator profile was approved.'),
+                       (?, 'CREATOR_REJECTED', 'Your creator profile was rejected.')
+                """, creator, creator);
+
+        dispatcher.dispatchDue();
+
+        assertThat(sender.sent).hasSize(2).allSatisfy(mail -> assertThat(mail.text()).contains("/creator/status"));
     }
 
     @Test
@@ -126,6 +152,114 @@ class NotificationEmailIT {
         dispatcher.dispatchDue();
 
         assertThat(sender.sent).hasSize(2).allSatisfy(mail -> assertThat(mail.to()).isEqualTo(email));
+    }
+
+    @Test
+    void ambiguousRetryKeepsTheOriginalPayloadAndKey() {
+        long recipient = user("BRAND", uniqueEmail());
+        long id = notification(recipient, "Your campaign was accepted.");
+        sender.provider = delivery -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            jdbc.update("UPDATE notification SET read_at = now() WHERE id = ?", id);
+            throw new IllegalStateException("Provider accepted the request before the response timed out");
+        };
+        dispatcher.dispatchDue();
+        assertThat(state(id).get("email_status")).isEqualTo("PENDING");
+
+        sender.provider = delivery -> {};
+        jdbc.update("UPDATE app_user SET email = ? WHERE id = ?", uniqueEmail(), recipient);
+        jdbc.update("UPDATE notification SET email_next_attempt_at = now() WHERE id = ?", id);
+        dispatcher.dispatchDue();
+
+        assertThat(sender.attempts).hasSize(2);
+        assertThat(sender.attempts.getLast()).isEqualTo(sender.attempts.getFirst());
+        assertThat(state(id).get("email_status")).isEqualTo("SENT");
+    }
+
+    @Test
+    void activeLeaseExcludesASecondDispatchAndAnExpiredLeaseCanBeRecovered() {
+        long id = notification(user("BRAND", uniqueEmail()), "Your campaign was accepted.");
+        sender.provider = delivery -> {
+            CompletableFuture.runAsync(dispatcher::dispatchDue).join();
+            assertThat(sender.attempts).hasSize(1);
+            jdbc.update("""
+                    UPDATE notification SET email_lease_until = now(),
+                        email_next_attempt_at = now() + interval '1 hour' WHERE id = ?
+                    """, id);
+        };
+        dispatcher.dispatchDue();
+
+        assertThat(state(id).get("email_status")).isEqualTo("PENDING");
+        sender.provider = delivery -> {};
+        jdbc.update("UPDATE notification SET email_next_attempt_at = now() WHERE id = ?", id);
+        dispatcher.dispatchDue();
+        assertThat(sender.attempts).hasSize(2);
+        assertThat(sender.attempts.getLast()).isEqualTo(sender.attempts.getFirst());
+        assertThat(state(id).get("email_status")).isEqualTo("SENT");
+    }
+
+    @Test
+    void ambiguousDeliveryBeyondTheSafeWindowRequiresReconciliation() {
+        long id = notification(user("BRAND", uniqueEmail()), "Your campaign was accepted.");
+        sender.provider = delivery -> { throw new IllegalStateException("Provider response timed out"); };
+        dispatcher.dispatchDue();
+        jdbc.update("""
+                UPDATE notification SET email_next_attempt_at = now(),
+                    email_first_attempt_at = now() - interval '24 hours' WHERE id = ?
+                """, id);
+        long other = notification(user("BRAND", uniqueEmail()), "Independent due notification.");
+        sender.provider = delivery -> {};
+        dispatcher.dispatchDue();
+
+        assertThat(sender.attempts).hasSize(2)
+                .extracting(Delivery::key).doesNotHaveDuplicates();
+        assertThat(state(id).get("email_status")).isEqualTo("UNRESOLVED");
+        assertThat(state(other).get("email_status")).isEqualTo("SENT");
+        assertThat(jdbc.queryForObject("SELECT email_delivery_payload IS NULL FROM notification WHERE id = ?",
+                Boolean.class, id)).isTrue();
+    }
+
+    @Test
+    void aDefinitiveRejectionDoesNotEraseAnEarlierUncertainDelivery() {
+        long id = notification(user("BRAND", uniqueEmail()), "Your campaign was accepted.");
+        jdbc.update("UPDATE notification SET email_attempts = 1 WHERE id = ?", id);
+        sender.provider = delivery -> { throw new IllegalStateException("Provider response timed out"); };
+        dispatcher.dispatchDue();
+        jdbc.update("UPDATE notification SET email_next_attempt_at = now() WHERE id = ?", id);
+        sender.failing = true;
+        dispatcher.dispatchDue();
+
+        assertThat(state(id).get("email_status")).isEqualTo("UNRESOLVED");
+    }
+
+    @Test
+    void aFailedFinalizationLeavesARecoverableClaim() {
+        long id = notification(user("BRAND", uniqueEmail()), "Your campaign was accepted.");
+        jdbc.execute("""
+                CREATE FUNCTION fail_email_finalization() RETURNS trigger AS $$
+                BEGIN
+                    RAISE EXCEPTION 'test finalization failure';
+                END;
+                $$ LANGUAGE plpgsql
+                """);
+        try {
+            jdbc.execute("""
+                    CREATE TRIGGER fail_email_finalization BEFORE UPDATE OF email_status ON notification
+                    FOR EACH ROW WHEN (NEW.email_status = 'SENT')
+                    EXECUTE FUNCTION fail_email_finalization()
+                    """);
+
+            assertThatThrownBy(dispatcher::dispatchDue).isInstanceOf(DataAccessException.class);
+            assertThat(state(id).get("email_status")).isEqualTo("PENDING");
+        } finally {
+            jdbc.execute("DROP FUNCTION fail_email_finalization() CASCADE");
+        }
+        jdbc.update("UPDATE notification SET email_lease_until = now() WHERE id = ?", id);
+        dispatcher.dispatchDue();
+
+        assertThat(sender.attempts).hasSize(2);
+        assertThat(sender.attempts.getLast()).isEqualTo(sender.attempts.getFirst());
+        assertThat(state(id).get("email_status")).isEqualTo("SENT");
     }
 
     @Test

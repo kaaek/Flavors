@@ -4,13 +4,9 @@
 #   open http://localhost:8088                      # gateway (GATEWAY_PORT to change)
 #   open http://localhost:15672                     # RabbitMQ management UI (flavors / flavors-dev-pw)
 #
-# Always on: one Postgres per service (+ one for the monolith), RabbitMQ, the monolith (`backend`), `identity`
-# (since EEC-95 P1a: logins are JWTs it issues), `brand`, `proof`, `payment` (since the EEC-95 payment cutover: it
-# executes every money action and the gateway routes the public payment URLs to it), `offer`, `creator`,
-# `notification` (EEC-103: it consumes events and writes notifications; /api/notifications still goes to the
-# monolith until EEC-59 adds the read endpoints), `web`, `gateway`.
-# `campaign` is still a placeholder behind the `services` profile: the campaign core runs in `backend` until it is
-# extracted (EEC-112).
+# Campaign owns Flyway for the shared database (monolith-db). The other domain services
+# start after its migrations, and keep using the shared schema until EEC-106.
+# Notification consumes events; the notification API route stays on campaign until EEC-59.
 # Money-flow end-to-end run (EEC-95 P2b): bring the stack up with the demo gateway and simulated payouts, then
 #   WHISH_MODE=demo FLAVORS_PAYOUT_MODE=simulated FLAVORS_APP_BASE_URL=http://localhost:8088 \
 #     docker compose -f deploy/compose/docker-compose.yml up -d --build
@@ -197,8 +193,8 @@ services:
       retries: 10
     networks: [flavors]
 
-  # The monolith (campaign core, later). Serves every route until its services are cut out.
-  backend:
+  # Campaign runs the remaining API and applies the shared Flyway migrations.
+  campaign:
     build:
       context: ../..
       dockerfile: Dockerfile
@@ -217,16 +213,8 @@ services:
       # Campaign reads proof over the proof service's internal API (the screenshots are in that service now).
       FLAVORS_PROOF_URL: http://proof:8080
       FLAVORS_OFFER_URL: http://offer:8080
-      # EEC-95 payment cutover: the payment service executes every money action (Pay, checkout, callbacks, payouts,
-      # refunds, reconciliation, the payment queue consumers). The monolith keeps campaign's side and its read of the
-      # escrow. Setting this to true (and routing the gateway's `up_payment` back to backend, with `payment` stopped)
-      # is the rollback (docs/EEC-95-payment-cutover-runbook.md).
-      FLAVORS_PAYMENT_EXECUTION_ENABLED: "false"
-      # Not used by the monolith while execution is off. They stay equal to the payment service's so a rollback needs
-      # one switch and an owner never meets a payment another provider started.
-      WHISH_MODE: ${WHISH_MODE:-mock}
+      # Used by the campaign-owned creator payment read API.
       FLAVORS_PAYOUT_MODE: ${FLAVORS_PAYOUT_MODE:-disabled}
-      FLAVORS_APP_BASE_URL: ${FLAVORS_APP_BASE_URL:-http://localhost:5173}
       # Logins are JWTs from identity: its public keys, the issuer, and the internal API registration calls.
       FLAVORS_JWKS_URI: http://identity:8080/.well-known/jwks.json
       FLAVORS_JWT_ISSUER: http://identity:8080
@@ -236,7 +224,7 @@ services:
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_USERNAME: flavors
       SPRING_RABBITMQ_PASSWORD: flavors-dev-pw
-    # The image has no curl: a bash TCP request to the readiness probe. The monolith owns the shared schema,
+    # The image has no curl: a bash TCP request to the readiness probe. Campaign owns the shared schema,
     # so identity starts only once its Flyway migrations have run.
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health/readiness HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
@@ -263,7 +251,7 @@ services:
       - ../gateway/nginx.conf:/etc/nginx/nginx.conf:ro
       - ../gateway/flavors-proxy.conf:/etc/nginx/flavors-proxy.conf:ro
     depends_on:
-      backend: { condition: service_started }
+      campaign: { condition: service_started }
       identity: { condition: service_started }
       brand: { condition: service_started }
       proof: { condition: service_started }
@@ -284,7 +272,7 @@ services:
     depends_on:
       monolith-db: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
-      backend: { condition: service_healthy }
+      campaign: { condition: service_healthy }
     environment:
       <<: *service-env
       SPRING_DATASOURCE_URL: jdbc:postgresql://monolith-db:5432/monolith
@@ -317,7 +305,7 @@ services:
       dockerfile: services/creator/Dockerfile
     depends_on:
       monolith-db: { condition: service_healthy }
-      backend: { condition: service_healthy }
+      campaign: { condition: service_healthy }
       identity: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
     environment:
@@ -355,7 +343,7 @@ services:
       dockerfile: services/brand/Dockerfile
     depends_on:
       monolith-db: { condition: service_healthy }
-      backend: { condition: service_healthy }
+      campaign: { condition: service_healthy }
       identity: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
     environment:
@@ -368,24 +356,9 @@ services:
       FLAVORS_IDENTITY_URL: http://identity:8080
       FLAVORS_INTERNAL_KEY: dev-internal-key
 
-  campaign:
-    <<: *service-defaults
-    profiles: ["campaign", "services"]
-    image: flavors/campaign:dev
-    build:
-      context: ../../services/campaign      # does not exist yet (Phase 1)
-    depends_on:
-      campaign-db: { condition: service_healthy }
-      rabbitmq: { condition: service_healthy }
-    environment:
-      <<: *service-env
-      SPRING_DATASOURCE_URL: jdbc:postgresql://campaign-db:5432/campaign
-      SPRING_DATASOURCE_USERNAME: campaign
-      SPRING_DATASOURCE_PASSWORD: campaign-dev-pw
-
   # The proof service (EEC-95 P2a): delivery proof submission and screenshot storage. Phase 1 rule: it uses the SAME
   # database as the monolith (`monolith-db`), whose Flyway owns the schema, so `proof-db` above stays unused until the
-  # data-ownership phase. It calls campaign (the monolith) at FLAVORS_CAMPAIGN_URL and is called by it at
+  # data-ownership phase. It calls campaign at FLAVORS_CAMPAIGN_URL and is called by it at
   # FLAVORS_PROOF_URL, both with the shared internal key; /internal/** is never routed by the gateway.
   # Screenshots go to a directory in the container (dev profile); real environments set FLAVORS_PROOF_STORAGE_*.
   proof:
@@ -396,7 +369,7 @@ services:
       dockerfile: services/proof/Dockerfile
     depends_on:
       monolith-db: { condition: service_healthy }
-      backend: { condition: service_healthy }
+      campaign: { condition: service_healthy }
       identity: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
     environment:
@@ -406,13 +379,12 @@ services:
       PGDATABASE: monolith
       PGUSER: monolith
       PGPASSWORD: monolith-dev-pw
-      FLAVORS_CAMPAIGN_URL: http://backend:8080
+      FLAVORS_CAMPAIGN_URL: http://campaign:8080
       FLAVORS_INTERNAL_KEY: dev-internal-key
       FLAVORS_PROOF_STORAGE_PATH: /tmp/proof-files
 
   # Payment (EEC-95 payment cutover): executes every money action. The gateway sends the public payment URLs here
   # (deploy/gateway/nginx.conf `up_payment`). Phase 1: it shares the monolith's database, whose Flyway owns the schema.
-  # It must run with the same WHISH_MODE and FLAVORS_PAYOUT_MODE as the monolith's (both read the variables below).
   payment:
     <<: *service-defaults
     image: flavors/payment:dev
@@ -421,7 +393,7 @@ services:
       dockerfile: services/payment/Dockerfile
     depends_on:
       monolith-db: { condition: service_healthy }
-      backend: { condition: service_healthy }
+      campaign: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
     environment:
       <<: *service-env
@@ -430,9 +402,8 @@ services:
       PGDATABASE: monolith
       PGUSER: monolith
       PGPASSWORD: monolith-dev-pw
-      FLAVORS_CAMPAIGN_URL: http://backend:8080
+      FLAVORS_CAMPAIGN_URL: http://campaign:8080
       FLAVORS_INTERNAL_KEY: dev-internal-key
-      FLAVORS_PAYMENT_EXECUTION_ENABLED: "true"
       WHISH_MODE: ${WHISH_MODE:-mock}
       FLAVORS_PAYOUT_MODE: ${FLAVORS_PAYOUT_MODE:-disabled}
       FLAVORS_APP_BASE_URL: ${FLAVORS_APP_BASE_URL:-http://localhost:5173}
@@ -454,7 +425,7 @@ services:
       context: ../..
       dockerfile: services/offer/Dockerfile
     depends_on:
-      backend: { condition: service_healthy }
+      campaign: { condition: service_healthy }
       identity: { condition: service_healthy }
       monolith-db: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
@@ -478,12 +449,20 @@ services:
       context: ../..
       dockerfile: services/notification/Dockerfile
     depends_on:
-      backend: { condition: service_healthy }   # backend's Flyway creates the shared notification and inbox tables
+      campaign: { condition: service_healthy }   # campaign's Flyway creates the shared notification and inbox tables
       identity: { condition: service_healthy }
       monolith-db: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
     environment:
       <<: *service-env
+      FLAVORS_APP_BASE_URL: ${FLAVORS_APP_BASE_URL:-http://localhost:8088}
+      FLAVORS_MAIL_PROVIDER: ${FLAVORS_MAIL_PROVIDER:-log}
+      FLAVORS_MAIL_FROM: ${FLAVORS_MAIL_FROM:-no-reply@flavors.local}
+      FLAVORS_NOTIFICATION_EMAIL_NAMESPACE: ${FLAVORS_NOTIFICATION_EMAIL_NAMESPACE:-local}
+      FLAVORS_NOTIFICATION_EMAIL_SCHEDULING: ${FLAVORS_NOTIFICATION_EMAIL_SCHEDULING:-true}
+      FLAVORS_NOTIFICATION_EMAIL_RETRY_DELAY_SECONDS: ${FLAVORS_NOTIFICATION_EMAIL_RETRY_DELAY_SECONDS:-60}
+      FLAVORS_NOTIFICATION_REMINDERS_SCHEDULING: ${FLAVORS_NOTIFICATION_REMINDERS_SCHEDULING:-true}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
       PGHOST: monolith-db
       PGPORT: "5432"
       PGDATABASE: monolith

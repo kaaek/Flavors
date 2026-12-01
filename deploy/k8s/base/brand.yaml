@@ -83,7 +83,7 @@ metadata:
     flavors.io/tier: service
 spec:
   # STRANGLER: brand has shipped (EEC-95 Phase 1b), so this Service now selects the brand pods.
-  # To roll back, change the selector to `backend` (the monolith keeps no copy of these routes, so also revert the PR).
+  # To roll back, change the selector to `campaign` (the monolith keeps no copy of these routes, so also revert the PR).
   selector:
     app.kubernetes.io/name: brand
   ports:

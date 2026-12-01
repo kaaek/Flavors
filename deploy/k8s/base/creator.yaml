@@ -93,7 +93,7 @@ metadata:
     app.kubernetes.io/part-of: flavors
     flavors.io/tier: service
 spec:
-  # Local Phase 4A serves creator routes here while backend still has its handlers.
+  # Local Phase 4A serves creator routes here while campaign still has its handlers.
   selector:
     app.kubernetes.io/name: creator
   ports:

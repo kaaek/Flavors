@@ -67,6 +67,17 @@ beforeEach(() => {
 })
 
 describe('the notification bell', () => {
+  it.each(['CREATOR_APPROVED', 'CREATOR_REJECTED'])('opens profile status for %s', async (type) => {
+    const user = userEvent.setup()
+    const message = 'Your creator profile was reviewed.'
+    serverWith([{ ...accepted, campaignId: null, type, message }])
+    renderBell()
+    await user.click(await screen.findByRole('button', { name: /^Notifications/ }))
+    await user.click(await screen.findByText(message))
+    expect(screen.getByTestId('where')).toHaveTextContent('/creator/status')
+    expect(apiFetchMock).toHaveBeenCalledWith('/api/notifications/5/read', { method: 'POST' })
+  })
+
   it('shows how many notifications are unread', async () => {
     serverWith([accepted, released])
     renderBell()

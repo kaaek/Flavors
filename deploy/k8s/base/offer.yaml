@@ -30,7 +30,7 @@ spec:
             - configMapRef:
                 name: flavors-config
           env:
-            # Phase 1 uses the backend's shared schema. The reserved offer-db below is unused.
+            # Phase 1 uses the campaign's shared schema. The reserved offer-db below is unused.
             - name: PGHOST
               value: monolith-db
             - name: PGPORT

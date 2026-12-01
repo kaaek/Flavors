@@ -35,7 +35,7 @@ EECE 430 course project, Fall 2026–27. Three two-week sprints:
 Paths are relative to the repository root. Entries marked *(planned)* arrive with EEC-27 (project foundation).
 
 ```
-backend/      Spring Boot application (package com.flavors), Flyway migrations
+services/campaign/  Spring Boot campaign API (package com.flavors), shared Flyway migrations
 frontend/     React + TypeScript single-page app (Vite)
 docs/         This README and Architecture.md (design: schema, security, audit log, CI/CD)
 design/       Brand identity: logo, tokens, components, illustrations, style guide (open the .html files in a browser)
@@ -83,7 +83,7 @@ Start the database, then the backend, then the frontend (three terminals, from t
 
 ```bash
 docker compose up -d db                                   # Postgres on localhost:5432
-cd backend && SPRING_PROFILES_ACTIVE=dev ./mvnw spring-boot:run     # API on http://localhost:8080
+cd services/campaign && SPRING_PROFILES_ACTIVE=dev ./mvnw spring-boot:run     # API on http://localhost:8080
 cd frontend && npm install && npm run dev                 # app on http://localhost:5173
 ```
 
@@ -112,7 +112,7 @@ npm run build        # type-check + production build into frontend/dist
 ### Backend tests
 
 ```bash
-cd backend      # from the repository root
+cd services/campaign      # from the repository root
 ./mvnw verify    # unit tests + integration tests (*IT) against a throwaway Postgres
 ```
 
@@ -122,7 +122,7 @@ and back in. The first run downloads the `postgres:17-alpine` image.
 
 ### Run the backend without a local database
 
-`backend/src/test/java/com/flavors/TestFlavorsApplication.java` starts the app against a
+`services/campaign/src/test/java/com/flavors/TestFlavorsApplication.java` starts the app against a
 Testcontainers Postgres. Run its `main` from VS Code, or use `./mvnw spring-boot:test-run`.
 
 ### Offer claim keys (EEC-42)
@@ -135,6 +135,48 @@ Compose and the Kubernetes base (`flavors-secrets`: `offer-claim-encryption-key`
 throwaway values, so claiming works locally out of the box. Every real environment sets its own and keeps them
 stable: changing them makes earlier claims unreadable and unmatchable. Without the keys, new claims return 503
 while the other offer routes stay available. No new database migration is needed.
+
+### Upgrade the full Compose stack to campaign (EEC-112)
+
+This upgrade assumes [standalone payment is already in use](EEC-95-payment-cutover-runbook.md). Keep the same
+Compose project name and configuration so `monolith-db` keeps its `<project>_monolith-db` volume. `campaign-db`
+is reserved for the database split. Take a backup and schedule a maintenance window for the route change. If proof
+screenshots are stored in a container's local `/tmp/proof-files`, back them up before recreating `proof`.
+
+1. From the old checkout, stop the old `backend` service so the two workloads never run their consumers and jobs
+   together. Set `project` to the existing stack's project name (`flavors` by default).
+
+   ```bash
+   project=flavors
+   docker compose -p "$project" -f deploy/compose/docker-compose.yml stop backend
+   ```
+
+2. Switch to the EEC-112 release and bring up the stack under the same project name. Recreate the gateway so nginx
+   loads the new routing. Verify `/actuator/health` through the gateway and check that the existing data and Flyway
+   history are present in `monolith-db`.
+
+   ```bash
+   docker compose -p "$project" -f deploy/compose/docker-compose.yml up -d --build --wait
+   docker compose -p "$project" -f deploy/compose/docker-compose.yml up -d --no-deps --force-recreate gateway
+   docker compose -p "$project" -f deploy/compose/docker-compose.yml exec -T monolith-db \
+     psql -U monolith -d monolith -c 'SELECT version, success FROM flyway_schema_history ORDER BY installed_rank DESC LIMIT 1;'
+   ```
+
+3. Find the stopped container with both the project and service labels. Replace `BACKEND_CONTAINER_ID` with the
+   ID of the old `backend` container. Keep `monolith-db` and its named volume. Avoid `down --volumes` and orphan
+   pruning during the cutover, since other containers may share the project name.
+
+   ```bash
+   docker ps -a --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=backend"
+   docker rm BACKEND_CONTAINER_ID
+   ```
+
+For Kubernetes, see [upgrading an existing deployment](../deploy/k8s/README.md#upgrade-an-existing-deployment-eec-112).
+Run the [end-to-end suite](../e2e/README.md) on a disposable stack with demo payments and simulated payouts.
+
+The EEC-112 Compose upgrade test kept the same Postgres container and volume, the existing test record, and all 22
+Flyway entries after retiring `backend`. The renamed stack passed all 24 end-to-end checks, including both payment
+flows and all eight race and contract cases.
 
 ## Branch conventions
 
@@ -210,7 +252,7 @@ Controllers return DTOs, never entities. Tests go in the matching test package.
 ### JPA entities
 
 - Write entities only for the tables your story uses, in `com.flavors.entity` (enums in `com.flavors.enums`).
-  [`AppUser`](../backend/src/main/java/com/flavors/entity/AppUser.java) is the example to copy.
+  [`AppUser`](../services/campaign/src/main/java/com/flavors/entity/AppUser.java) is the example to copy.
 - Hibernate checks every entity against the schema at startup (`ddl-auto: validate`), and every integration
   test starts the app. **One entity that doesn't match its table breaks every test**, so run
   `./mvnw verify` before pushing.
@@ -234,14 +276,14 @@ Controllers return DTOs, never entities. Tests go in the matching test package.
 - **Controller tests** (`*Test`, fast, no database): `@WebMvcTest(YourController.class)` +
   `@Import(SecurityConfig.class)` (plus any mapper the controller uses: `@WebMvcTest` only loads the web layer), logging in with
   `.with(user(new CurrentUser(id, email, Role.BRAND, "x", true)))`. See
-  [`MeControllerTest`](../backend/src/test/java/com/flavors/controller/MeControllerTest.java).
+  [`MeControllerTest`](../services/identity/src/test/java/com/flavors/controller/MeControllerTest.java).
 - **POST/PUT/DELETE in tests** need the CSRF cookie and header, as in
-  [`RoleGuardTest`](../backend/src/test/java/com/flavors/config/RoleGuardTest.java)
+  [`RoleGuardTest`](../services/campaign/src/test/java/com/flavors/config/RoleGuardTest.java)
   (`.cookie(new Cookie("XSRF-TOKEN", t)).header("X-XSRF-TOKEN", t)`). Spring's `csrf().asHeader()` helper
   does **not** work with this setup.
 - **Database tests** (`*IT`): `@SpringBootTest` + `@Import(TestcontainersConfiguration.class)`. All tests share
   one database and nothing is rolled back, so give each test its own data (e.g. random emails) and never rely
-  on a table being empty. See the tests in `backend/src/test/java/com/flavors/db/`.
+  on a table being empty. See the tests in `services/campaign/src/test/java/com/flavors/db/`.
 
 ### Open decisions
 
@@ -416,19 +458,23 @@ To try it locally, set the cron to every minute: `FLAVORS_SOCIAL_REFRESH_CRON="0
 
 ## Whish Money payments (EEC-44)
 
+Run the standalone [payment service](Microservices-Payment.md) for checkout and execution. The Compose and
+Minikube stacks route payment URLs to it. Campaign owns its read APIs and the shared Flyway migrations.
+Railway environments serving payment need a standalone payment deployment and routing for these URLs.
+See the [payment deployment runbook](EEC-95-payment-cutover-runbook.md).
+
 Brands pay for accepted campaigns through Whish Money (collect only; the money is held as a Flavors ledger state, see
-[Architecture.md §17](Architecture.md#17-pay-and-hold-the-campaign-payment-uc-f71--built)). All of this comes from the environment and
-is never committed. Without it the default is the **mock**, which runs the whole flow inside Flavors with no network and no money.
+[Architecture.md §17](Architecture.md#17-pay-and-hold-the-campaign-payment-uc-f71--built)). Set provider options in
+the payment service's environment. Collection defaults to disabled. Compose defaults to the mock provider for development.
 
 | Variable | Used for | Default |
 |---|---|---|
-| `WHISH_MODE` | `mock` (no network and no money, dev and tests), `sandbox` or `live` (call Whish), `disabled` (no payments). Production runs `disabled` until it is set to `sandbox` or `live` | `mock` (`disabled` in prod) |
+| `WHISH_MODE` | `mock` or `demo` for development, `sandbox` or `live` for Whish, or `disabled` | `disabled` in the service, `mock` in Compose |
 | `WHISH_BASE_URL` | Whish API base, e.g. the sandbox `https://lb.sandbox.whish.money/itel-service/api` | (none, required for `sandbox`/`live`) |
 | `WHISH_CHANNEL` | Merchant channel, sent as the `channel` header | (none) |
 | `WHISH_SECRET` | Merchant secret, sent as the `secret` header. Never log or commit it | (none) |
 | `WHISH_WEBSITE_URL` | Merchant website, sent as the `websiteurl` header | (none) |
-| `FLAVORS_APP_BASE_URL` | The public address of this app. Whish calls the callback and redirects the payer here, so it must be a **public HTTPS** address (local development needs a tunnel) | `http://localhost:5173` |
-| `FLAVORS_PAYMENT_EXECUTION_ENABLED` | Whether this process executes money (the payment routes, jobs, command consumers and provider adapters). `true` for the single-process monolith (Railway, `./mvnw spring-boot:run`) and for `services/payment`; **`false` on the monolith in the compose and Kubernetes stacks**, where the payment service executes. `WHISH_MODE`, `FLAVORS_PAYOUT_MODE` and `FLAVORS_APP_BASE_URL` must be the same on both. See [the cutover runbook](EEC-95-payment-cutover-runbook.md) | `true` |
+| `FLAVORS_APP_BASE_URL` | Public app address for checkout and return. Whish requires a public HTTPS callback address | `http://localhost:8088` in the service |
 
 The paths of the Whish API (`/payment/whish` to create a payment, `/payment/collect/status` to check it) are set in the
 `flavors.whish.create-path` and `flavors.whish.status-path` properties.

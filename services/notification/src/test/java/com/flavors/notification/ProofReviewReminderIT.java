@@ -3,12 +3,15 @@ package com.flavors.notification;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** TC-F18.1.4 (day 3): a brand that has not reviewed by day 3 gets one reminder. */
 @SpringBootTest
@@ -17,6 +20,7 @@ class ProofReviewReminderIT {
 
     @Autowired JdbcTemplate jdbc;
     @Autowired ProofReviewReminder reminder;
+    @Autowired TransactionTemplate transaction;
 
     private long brand;
     private long creator;
@@ -74,6 +78,19 @@ class ProofReviewReminderIT {
 
         reminder.remindDue();
 
+        assertThat(reminders(campaign)).isZero();
+    }
+
+    @Test
+    void aDecisionHoldingTheCampaignLockPreventsAStaleReminder() {
+        long campaign = campaignWithDeadlineIn("1 day");
+
+        transaction.executeWithoutResult(status -> {
+            jdbc.update("UPDATE campaign SET proof_review_deadline = NULL WHERE id = ?", campaign);
+            CompletableFuture.supplyAsync(reminder::remindDue).orTimeout(5, TimeUnit.SECONDS).join();
+            assertThat(reminders(campaign)).isZero();
+        });
+        reminder.remindDue();
         assertThat(reminders(campaign)).isZero();
     }
 

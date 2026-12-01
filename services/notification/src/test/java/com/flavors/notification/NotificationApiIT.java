@@ -1,7 +1,6 @@
 package com.flavors.notification;
 
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -11,6 +10,8 @@ import com.flavors.platform.security.CurrentUser;
 import com.flavors.platform.security.Role;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import jakarta.servlet.http.Cookie;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -55,7 +56,7 @@ class NotificationApiIT {
         mvc.perform(get("/api/notifications/unread-count").with(login(user, Role.CREATOR)))
                 .andExpect(jsonPath("$.count").value(2));
 
-        mvc.perform(post("/api/notifications/" + first + "/read").with(login(user, Role.CREATOR)).with(csrf()))
+        mvc.perform(spaPost("/api/notifications/" + first + "/read").with(login(user, Role.CREATOR)))
                 .andExpect(status().isNoContent());
 
         mvc.perform(get("/api/notifications/unread-count").with(login(user, Role.CREATOR)))
@@ -68,7 +69,7 @@ class NotificationApiIT {
         notification(user, "ESCROW_HELD", "one", "2 hours");
         notification(user, "ESCROW_HELD", "two", "1 hour");
 
-        mvc.perform(post("/api/notifications/read-all").with(login(user, Role.BRAND)).with(csrf()))
+        mvc.perform(spaPost("/api/notifications/read-all").with(login(user, Role.BRAND)))
                 .andExpect(status().isNoContent());
 
         mvc.perform(get("/api/notifications/unread-count").with(login(user, Role.BRAND)))
@@ -81,13 +82,17 @@ class NotificationApiIT {
         long intruder = user("CREATOR");
         long id = notification(owner, "ESCROW_HELD", "private", "1 hour");
 
-        mvc.perform(post("/api/notifications/" + id + "/read").with(login(intruder, Role.CREATOR)).with(csrf()))
+        mvc.perform(spaPost("/api/notifications/" + id + "/read").with(login(intruder, Role.CREATOR)))
                 .andExpect(status().isNotFound());
     }
 
     @Test
     void anonymousCallersAreRefused() throws Exception {
         mvc.perform(get("/api/notifications")).andExpect(status().isUnauthorized());
+    }
+
+    private static MockHttpServletRequestBuilder spaPost(String path) {
+        return post(path).cookie(new Cookie("XSRF-TOKEN", "token")).header("X-XSRF-TOKEN", "token");
     }
 
     private RequestPostProcessor login(long userId, Role role) {

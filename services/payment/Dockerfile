@@ -5,13 +5,13 @@
 FROM eclipse-temurin:25-jdk AS build
 WORKDIR /build
 COPY libs/ libs/
-COPY backend/src/main/java/ backend/src/main/java/
+COPY services/campaign/src/main/java/ services/campaign/src/main/java/
 COPY services/payment/.mvn/ services/payment/.mvn/
 COPY services/payment/mvnw services/payment/pom.xml services/payment/
 COPY services/payment/src/ services/payment/src/
 # Tests run in CI (and need Docker), so they are skipped when building the image.
 RUN libs/mvnw -B -q -f libs/pom.xml install -DskipTests \
- && services/payment/mvnw -B -q -f services/payment/pom.xml -DskipTests package
+ && services/payment/mvnw -B -q -f services/payment/pom.xml -Dmaven.test.skip=true -DskipCampaignTestFixtures package
 
 # --- Stage 2: the image that actually runs -----------------------------------------------
 FROM eclipse-temurin:25-jre

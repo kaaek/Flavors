@@ -11,13 +11,13 @@
 | What | Command (from the repository root) | Needs |
 |---|---|---|
 | Contract tests (`libs/platform`) | `cd libs && ./mvnw -pl platform -am test -Dtest=ContractCompatibilityTest` | nothing |
-| In-process race, contract and cutover tests | `cd libs && ./mvnw install -DskipTests && cd ../backend && ./mvnw verify` | Docker (Testcontainers: Postgres, and RabbitMQ for `MoneyFlowRabbitIT`) |
+| In-process race, contract and cutover tests | `cd libs && ./mvnw install -DskipTests && cd ../services/campaign && ./mvnw verify` | Docker (Testcontainers: Postgres) |
 | Proof-side replay | `cd services/proof && ./mvnw verify` | Docker |
-| Payment service (cutover wiring, the service on Postgres and RabbitMQ) | `cd libs && ./mvnw install -DskipTests && cd ../services/payment && ./mvnw verify` | Docker (Postgres and RabbitMQ) |
+| Payment service (cutover wiring, the service on Postgres and RabbitMQ) | `cd libs && ./mvnw install -DskipTests && cd ../services/campaign && ./mvnw install -DskipTests && cd ../payment && ./mvnw verify` | Docker (Postgres and RabbitMQ) |
 | Black-box run on the compose stack | see "On the compose stack" below | the stack up, Docker |
 
 The tests wait for conditions and never for time. Races are made deterministic with `LockChoreography`
-(`backend/src/test/java/com/flavors/support`): the test holds the row lock the production code serializes on, starts the
+(`services/campaign/src/test/java/com/flavors/support`): the test holds the row lock the production code serializes on, starts the
 competitors one at a time and waits until the database shows each one blocked, then lets go, so "A before B" and "B before A"
 are both reproduced exactly. Where the boundary is a deadline, the competitor that must see it passed runs with a clock a
 few days ahead (the same classes, their package-private clock constructor).
@@ -26,7 +26,8 @@ few days ahead (the same classes, their package-private clock constructor).
 
 Legend: **P2b** = already covered by a P2b test, **P2c** = covered or extended by a test added here, **not built** = the
 behaviour the test needs does not exist in the code yet (no code is invented for a test), with the story that builds it.
-Test classes are in `backend/src/test/java/com/flavors/` unless a module is named.
+Tests are under `src/test/java/com/flavors/` in the relevant service. The migrated payment saga and race tests
+are in `services/payment`, including `MoneyFlowReplayIT`, `MoneyFlowRabbitIT` and `DisputeSettlementIT`.
 
 | Test | Release blocker | Status | Where |
 |---|---|---|---|
@@ -43,7 +44,7 @@ Test classes are in `backend/src/test/java/com/flavors/` unless a module is name
 | T11 after authorization, cancel, dispute or removal gives 409 and no command | yes | **pass** for cancellation and dispute guards. The EEC-57 removal-versus-approval race verifies that only one can succeed and authorize money movement | `ReleaseSagaIT`, `EscrowFreezingIT`, `PayoutDispatchRecheckIT`, `CancellationRaceIT`, `race/DisputeSettlementIT` |
 | T12 `AuthorizeRelease` before the hold is retried, not lost | yes | **pass** | P2b `ReleaseSagaIT`, `EscrowFreezingIT` |
 | T13 duplicates and replays have no second effect | yes | **pass**, now for every message of three whole sagas, in order and newest first, on the in-process bus and on a real broker | P2b `ReleaseSagaIT`, `EscrowFreezingIT`, `EscrowCommandServiceImplTest`, `libs/platform` `MessagingIT`; P2c `race/MoneyFlowReplayIT`, `race/MoneyFlowRabbitIT`, `services/proof` `ProofSubmissionReplayIT`; stack case R3 |
-| T14 out-of-order commands (`SettleDispute` before `FreezeEscrow`) | yes | **pass** (EEC-54): a `SettleDispute` that overtakes its `FreezeEscrow` applies from `HELD` (it freezes the escrow itself, in the same transaction), and the late freeze, which is not newer, is dropped and audited; the final escrow is `FROZEN` with the settlement authorized once. A command that is not newer than the escrow's last version is dropped and audited (unit), and replays newest first are harmless | P2b `EscrowCommandServiceImplTest`; P2c `MoneyFlowReplayIT`; EEC-54 `race/DisputeSettlementIT` |
+| T14 out-of-order commands (`SettleDispute` before `FreezeEscrow`) | yes | **pass** (EEC-54): a `SettleDispute` that overtakes its `FreezeEscrow` applies from `HELD` (it freezes the escrow itself, in the same transaction), and the late freeze, which is not newer, is dropped and audited; the final escrow is `FROZEN` with the settlement authorized once. A command that is not newer than the escrow's last version is dropped and audited (unit). Standalone payment drops and audits a stale release command delivered over RabbitMQ. Replays newest first are harmless. | `services/payment` `EscrowCommandServiceImplTest`, `PaymentCutoverRabbitIT`; P2c `MoneyFlowReplayIT`; EEC-54 `race/DisputeSettlementIT` |
 | T15 pre-dispatch check false or unreachable: no `submit`, retried later | yes | **pass**. Checks 1–9 raise no alert. Check 10 raises the shared stuck-operation alert (ERROR log and audit) and flags the payout in the admin payment-monitoring view. Later failures within a day add no alert. A valid check that prepares dispatch resets the streak for any later retry | `EscrowPayoutIT`, `PayoutDispatchRecheckIT` |
 | T16 `payout-confirmed` twice and after `status-changed`: `COMPLETED` once | yes | **pass** | P2b `campaign/messaging/CampaignEventHandlersIT`; P2c `MoneyFlowReplayIT`, `MoneyFlowRabbitIT` |
 | T17 provider `CONFIRMED` is recorded even if campaign disagrees later | yes | **pass** | P2b `EscrowPayoutIT`; P2c `PayoutDispatchRecheckIT` (rejection and freeze during the transfer) |
@@ -121,18 +122,15 @@ the reviewer sees it. `ContractCatalog` finds contracts by scanning, so a new re
 WHISH_MODE=demo FLAVORS_PAYOUT_MODE=simulated FLAVORS_APP_BASE_URL=http://localhost:8088 \
   docker compose -f deploy/compose/docker-compose.yml --profile payment up -d --build
 python deploy/compose/e2e/race_contract_e2e.py --gateway http://localhost:8088 \
-  --campaign-url http://backend:8080 --payment-url http://payment:8080 --proof-url http://proof:8080
+  --campaign-url http://campaign:8080 --payment-url http://payment:8080 --proof-url http://proof:8080
 python deploy/compose/e2e/money_flow_e2e.py --gateway http://localhost:8088
 ```
 
-Since the payment cutover `payment` is part of the default stack (`--profile payment` is still accepted), the gateway routes the
-public payment URLs to it, and `backend` runs with `FLAVORS_PAYMENT_EXECUTION_ENABLED=false`. The URLs are parameters: pass
-`--payment-url ''` for a stack where the monolith owns payment (the rollback, or a stack from before the cutover; X1 is then
-skipped), or point them at the deployments of another environment (`--exec-service` names a container in the same network from
-which the internal calls are made). The script reads the contract field lists from the frozen samples, so the in-process and the
-stack runs check the same contract.
+Payment is part of the default stack and owns the public payment URLs. The URL parameters can point to another
+deployment. `--exec-service` names a container in the network for internal calls. The scripts read the contract
+field lists from the frozen samples.
 
-**Result on this branch (2026-11-30, rerun after merging develop with EEC-53 and PR 68, payment owning every money action, demo gateway and simulated payouts):**
+**Payment cutover result (2026-11-30, rerun after merging develop with EEC-53 and PR 68, payment owning every money action, demo gateway and simulated payouts):**
 `race_contract_e2e.py`: C1, C2, X1, R1, R2, R3, R4 and D1 all **PASS**. X1 is new: the monolith answers 404 on the payment routes,
 and `rabbitmqctl list_queues name consumers` shows exactly one consumer on `payment.commands` and on `payment.events-in`. X1 also checks the creator payment tracking of EEC-53: the monolith serves `/api/creator/payments`, the payment service does not, and the gateway reaches the monolith's. R1 (eight
 concurrent callbacks hold once), R2 (Timer B in the monolith closes the attempt through a command that payment executes, and the
@@ -150,12 +148,10 @@ so its assertion was updated to the dispute (campaign `DISPUTED`, one `OPEN` dis
 no release operation), and `race_contract_e2e.py` C2 now compares the gateway with payment's own address (both are the payment
 service, the monolith serves no escrow read). Nothing in a Java test was loosened.
 
-**What still cannot run across processes, and why.** Holding a row lock or freezing a clock (everything in `LockChoreography`, the
-skewed-clock Timer B and Timer C runs), making campaign unreachable for a single call, making the payout provider die after
-accepting a transfer (`PayoutDispatchRecheckIT`, `CutoverHazardsIT`) and two payment owners with their own in-memory demo checkouts
-and payout ledger stay in-process: they need the single JVM that runs campaign and payment together, which the monolith's suite still
-does with the payment switch on. The cross-process counterpart that does not need the monolith is `services/payment`
-`PaymentCutoverRabbitIT` (payment as its own process on Postgres and RabbitMQ with campaign played over the contracts).
+**Saga test placement.** The payment module runs the migrated saga tests with test-scoped campaign fixtures to
+coordinate row locks, clocks, transaction rollback and fault injection. The original financial, audit, inbox and
+outbox assertions still apply. `PaymentCutoverRabbitIT` runs the standalone application on PostgreSQL and RabbitMQ
+against campaign's contracts. Compose and Minikube exercise the deployed HTTP and broker boundaries.
 
 ## Cutover checklist (payment changes owner)
 
@@ -182,16 +178,12 @@ What the tests prove (`CutoverHazardsIT`, `MoneyFlowRabbitIT`, `MoneyFlowReplayI
 
 Done by the payment cutover change (the payment service owns payment; see [the runbook](EEC-95-payment-cutover-runbook.md)):
 
-- [x] **Set the same `WHISH_MODE` and `FLAVORS_PAYOUT_MODE` on both deployments.** Compose reads one shell variable for both;
-  Kubernetes reads them from the shared ConfigMap (`FLAVORS_APP_BASE_URL` is set the same on both Deployments). Documented in
-  the runbook and in docs/Microservices-Payment.md.
-- [x] **Enable the payment queue consumers and the payout, refund and reconciliation jobs in one rollout with the route change,
-  and stop them in the monolith in the same step.** One switch, `FLAVORS_PAYMENT_EXECUTION_ENABLED`: the service has it on, the
-  monolith in the stacks off, and the gateway, the Ingress and the compose file change in the same commit. The monolith
-  registers none of the money beans with it off (`race/PaymentCutoverBackendIT`); the service registers all of them and every
-  command has exactly one executor (`PaymentCutoverWiringIT`, which took over `ContractWiringIT`'s check); the broker shows one
-  consumer per payment queue (`PaymentCutoverRabbitIT`, `race_contract_e2e.py` case X1). The queues are single-active-consumer
-  by design; no test runs two payment command consumers at once and none may be added.
+- [x] **Configure payment's provider and public app URL.** Share `FLAVORS_PAYOUT_MODE` with campaign for the
+  creator payment read API.
+- [x] **Package execution in the payment service.** The campaign classpath and route checks live in
+  `PaymentCutoverBackendIT`. `PaymentCutoverWiringIT` checks that every payment command has exactly one executor.
+  `PaymentCutoverRabbitIT` and stack case X1 check one consumer on each payment queue.
+
 - [x] **Run `race_contract_e2e.py` and the P2b end-to-end script against the stack with the consumers moved.** Result below.
 - [x] **Payment executes cancellation refunds.** Checked against the code on develop, not against this page's old text: the
   refund handler of the removal story (EEC-57, pull request 60) accepts `CANCELLED_BEFORE_WORK`, `NO_PROOF_BY_DEADLINE` and

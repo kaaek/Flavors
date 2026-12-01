@@ -3,7 +3,7 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <!-- Same Spring Boot and Java versions as backend/pom.xml and libs/pom.xml. -->
+    <!-- Same Spring Boot and Java versions as services/campaign/pom.xml and libs/pom.xml. -->
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
@@ -101,9 +101,8 @@
     <build>
         <finalName>service</finalName>
         <plugins>
-            <!-- Compile the exact same payment domain sources the monolith has (one tree, no second copy). The monolith
-                 runs them only when flavors.payment.execution.enabled is true; this service always does. Moving the
-                 sources here and out of backend waits for the split databases (P3): the monolith's saga tests need them. -->
+            <!-- Share the schema mappings and common types while campaign reads the same database. Payment execution
+                 is compiled only from this service's own source directory. -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-resources-plugin</artifactId>
@@ -116,9 +115,16 @@
                             <outputDirectory>${project.build.directory}/generated-sources/payment</outputDirectory>
                             <resources>
                                 <resource>
-                                    <directory>${project.basedir}/../../backend/src/main/java</directory>
+                                    <directory>${project.basedir}/../campaign/src/main/java</directory>
                                     <includes>
-                                        <include>com/flavors/payment/**/*.java</include>
+                                        <include>com/flavors/payment/api/EscrowStatus.java</include>
+                                        <include>com/flavors/payment/api/PayoutStatus.java</include>
+                                        <include>com/flavors/payment/config/PayoutMode.java</include>
+                                        <include>com/flavors/payment/dto/EscrowResponse.java</include>
+                                        <include>com/flavors/payment/entity/*.java</include>
+                                        <include>com/flavors/payment/enums/*.java</include>
+                                        <include>com/flavors/payment/mapper/EscrowMapper.java</include>
+                                        <include>com/flavors/payment/repository/*.java</include>
                                         <include>com/flavors/campaign/api/*.java</include>
                                         <include>com/flavors/dto/CurrentUser.java</include>
                                         <include>com/flavors/enums/Role.java</include>
@@ -133,7 +139,6 @@
                                         <include>com/flavors/exception/CampaignNotFoundException.java</include>
                                         <include>com/flavors/exception/CampaignResponseStateException.java</include>
                                         <include>com/flavors/exception/IdempotencyConflictException.java</include>
-                                        <include>com/flavors/exception/Payment*Exception.java</include>
                                         <include>com/flavors/exception/ValidationFailedException.java</include>
                                     </includes>
                                 </resource>
@@ -168,4 +173,81 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!-- This test-only profile can be disabled when packaging the runtime image. -->
+        <profile>
+            <id>campaign-test-fixtures</id>
+            <activation>
+                <property><name>!skipCampaignTestFixtures</name></property>
+            </activation>
+            <dependencies>
+                <dependency>
+                    <groupId>com.flavors</groupId>
+                    <artifactId>flavors</artifactId>
+                    <version>${project.version}</version>
+                    <classifier>campaign-fixture</classifier>
+                    <scope>test</scope>
+                </dependency>
+                <dependency>
+                    <groupId>com.flavors</groupId>
+                    <artifactId>flavors</artifactId>
+                    <version>${project.version}</version>
+                    <classifier>campaign-test-support</classifier>
+                    <scope>test</scope>
+                </dependency>
+            </dependencies>
+            <build>
+                <testResources>
+                    <testResource><directory>src/test/resources</directory></testResource>
+                    <testResource>
+                        <directory>../campaign/src/main/resources</directory>
+                        <targetPath>campaign-saga</targetPath>
+                        <includes><include>application*.yml</include></includes>
+                    </testResource>
+                    <testResource>
+                        <directory>../campaign/src/test/resources</directory>
+                        <targetPath>campaign-saga</targetPath>
+                        <includes><include>application.properties</include></includes>
+                    </testResource>
+                </testResources>
+                <plugins>
+                    <plugin>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <configuration>
+                            <classpathDependencyExcludes>
+                                <classpathDependencyExclude>com.flavors:flavors</classpathDependencyExclude>
+                            </classpathDependencyExcludes>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <artifactId>maven-failsafe-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>default</id>
+                                <configuration>
+                                    <!-- Select classes before discovery, which can load campaign types before tag filtering. -->
+                                    <includes><include>**/payment/staging/*IT.java</include></includes>
+                                    <classpathDependencyExcludes>
+                                        <classpathDependencyExclude>com.flavors:flavors</classpathDependencyExclude>
+                                    </classpathDependencyExcludes>
+                                    <summaryFiles>
+                                        <summaryFile>${project.build.directory}/failsafe-reports/campaign-payment-summary.xml</summaryFile>
+                                    </summaryFiles>
+                                </configuration>
+                            </execution>
+                            <execution>
+                                <id>campaign-payment</id>
+                                <goals><goal>integration-test</goal></goals>
+                                <configuration>
+                                    <groups>campaign-payment</groups>
+                                    <summaryFile>${project.build.directory}/failsafe-reports/campaign-payment-summary.xml</summaryFile>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

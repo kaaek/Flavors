@@ -13,7 +13,7 @@ class LoggingEmailSender implements NotificationEmailSender {
     private static final Logger log = LoggerFactory.getLogger(LoggingEmailSender.class);
 
     @Override
-    public void send(String to, String subject, String text) {
-        log.info("EMAIL (log provider, nothing sent) to={} subject={}\n{}", to, subject, text);
+    public void send(Delivery delivery) {
+        log.info("Notification email accepted by local log provider");
     }
 }

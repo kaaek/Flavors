@@ -28,7 +28,7 @@ routes them to campaign. The monolith no longer has a copy of the proof controll
 image validation or their tests, so exactly one copy is live.
 
 The same rules as the brand service apply to the database (same Postgres database as the monolith, Flyway off in the
-service, schema changes as new versioned migrations in `backend/src/main/resources/db/migration`), to authentication
+service, schema changes as new versioned migrations in `services/campaign/src/main/resources/db/migration`), to authentication
 (JWT resource server from `libs/platform`) and to the tests (they build the monolith's schema with its own migrations;
 CI runs them whenever a migration changes). See `docs/Microservices-Brand.md`.
 
@@ -108,7 +108,7 @@ insert) is part of P3a, per-service roles and grants, together with the schema s
 | `FLAVORS_INTERNAL_KEY` | proof, campaign | shared key of the internal APIs; empty means they answer 503, never open |
 | `FLAVORS_PROOF_SUBMIT_WAIT` | proof | how long the creator's "send proof" request waits for campaign's answer (ISO-8601, default `PT3S`) |
 | `RABBITMQ_*` / `SPRING_RABBITMQ_*` | proof, campaign | the broker (compose: `rabbitmq`); **required since P2b**: without it the submit is stored and its event waits in the outbox |
-| `FLAVORS_CAMPAIGN_URL` | proof | campaign's base URL (default `http://backend:8080`; campaign is still the monolith) |
+| `FLAVORS_CAMPAIGN_URL` | proof | campaign's base URL (default `http://campaign:8080`) |
 | `FLAVORS_PROOF_URL` | monolith | proof's base URL (default `http://proof:8080`) |
 | `FLAVORS_PROOF_STORAGE_TYPE`, `_PATH`, `_BUCKET`, `_ENDPOINT`, `_REGION`, `_ACCESS_KEY`, `_SECRET_KEY` | proof only | screenshot storage, moved here from the monolith |
 | `FLAVORS_PROOF_RECONCILE_INTERVAL`, `_GRACE` | proof | the auditor's schedule (ISO-8601 durations) |
