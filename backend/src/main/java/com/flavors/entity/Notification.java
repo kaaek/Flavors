@@ -38,6 +38,15 @@ public class Notification {
     public static final String DISPUTE_EVIDENCE_ADDED = "DISPUTE_EVIDENCE_ADDED";
     /** The admin decided the dispute (both sides, FR-F8.5). */
     public static final String DISPUTE_DECIDED = "DISPUTE_DECIDED";
+        /** The brand approved the proof (the creator, FR-F18.1). */
+    public static final String PROOF_APPROVED = "PROOF_APPROVED";
+    /** The brand rejected the proof and a dispute opened (the creator, FR-F18.1). */
+    public static final String PROOF_REJECTED = "PROOF_REJECTED";
+    /** The brand asked for corrections (the creator, FR-F18.1). */
+    public static final String PROOF_CORRECTIONS_REQUESTED = "PROOF_CORRECTIONS_REQUESTED";
+    /** The payment reached the creator (both sides, FR-F18.1). */
+    public static final String PAYMENT_RELEASED = "PAYMENT_RELEASED";
+    
     /** The money of the decision moved and the campaign is complete (both sides, FR-F8.6). */
     public static final String DISPUTE_SETTLED = "DISPUTE_SETTLED";
     @Id
