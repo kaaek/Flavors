@@ -719,7 +719,8 @@ refund transaction and the resulting escrow state.
   lock as EEC-43, `findByIdForUpdate`): `ACTIVATED`, `ALREADY_ACTIVATED` (idempotent per charge) or `REFUSED` (not awaiting payment,
   window closed, another charge already activated it, amount mismatch). Payment then records the answer once on the charge
   (`payment_transaction.activation_outcome`, V15), under its own lock on the escrow row. `ACTIVATED` marks the attempt `SUCCEEDED`,
-  the escrow `HELD` (`held_at`), and notifies both sides (`ESCROW_HELD`, event `payment.escrow-held`); campaign has become `ACTIVE`
+  the escrow `HELD` (`held_at`) and publishes `payment.escrow-held`, from which the notification service tells both sides
+  (`ESCROW_HELD`, EEC-107); campaign has become `ACTIVE`
   and wrote `campaign.activated`, which also lets payment repair a hold whose commit was lost. If campaign does not answer, the
   charge stays `PENDING`, the callback still answers 200, the return page says "pending" and the sweep asks again. `FAILED` marks the attempt `FAILED` and leaves the campaign `AWAITING_PAYMENT` (EX-F7.1.1: the brand retries with
   a new key). A repeat or a concurrent answer finds the payment already recorded and changes nothing (TC-F7.1.4, EX-F7.1.3).
@@ -1673,10 +1674,24 @@ notification for the brand. RabbitMQ redeliveries are deduplicated in the shared
 (like offer's), so an event published before notification first starts, or while it is down, waits in the queue
 instead of being dropped (`MoneyFlowRabbitIT.aProofSubmittedWhileNotificationIsOfflineWaitsInTheNotificationQueue`).
 
-Campaign and payment keep writing their existing notifications in their own transactions, through
-`NotificationWritePort` (the same repository implements it, so nothing they write changes). Moving each
-writer to an event is later work: "payment held" first (EEC-107), then the rest of the campaign
-notifications (EEC-59).
+Campaign keeps writing its existing notifications in its own transactions, through `NotificationWritePort`
+(the same repository implements it, so nothing it writes changes). EEC-59 moves those writers to events.
+
+**"Payment held" (EEC-107).** Payment no longer writes a notification: it only publishes `payment.escrow-held`,
+which carries no names or user ids (a money contract: campaign decides, payment executes). The notification
+service keeps its own copy of each campaign in `notification_campaign` (V21: campaign id, brand and creator
+user ids, name), fed by `campaign.status-changed` with the campaign version, so a late older event never
+overwrites a newer row; it was bootstrapped from `campaign` once, like `offer_campaign_status`. When
+`payment.escrow-held` arrives it joins it with the copy and writes `ESCROW_HELD` for the brand and the creator
+with the same text payment used. `notification_escrow_held` (V21) claims the escrow id first, so repairs that
+republish the hold and redeliveries write nothing more; escrows held before EEC-107 were recorded there by the
+migration, because payment had already notified them, and a hold whose campaign already has `ESCROW_HELD`
+notifications (an older payment still running during the rollout writes them with the event) gets no more. The
+rollout order for the notification service is in `docs/EEC-95-payment-cutover-runbook.md`. If the copy has no
+row yet, the handler throws `RetryLaterException` and the message comes back through the retry queues instead
+of a notification without names. Payment declares `notification.events-in` too (like campaign), so a hold published before notification
+first starts waits in the queue. No contract changed, and no runtime call to campaign is needed. EEC-59 reuses
+the copy.
 
 ## 28. Brand campaign performance and ROI (UC-F13.1, EEC-51)
 
@@ -1740,3 +1755,19 @@ The shared internal key guards the two new reads, as it does the EEC-52 ones. Ca
   (key guard, JSON); `OfferClaimServiceTest` (the mask, an unreadable number); creator `InternalCreatorAnalyticsIT`
   (freshness with and without a disconnected account); and the frozen contract samples for `RedemptionDetails`,
   `BranchTotal`, `RedemptionRow` and `EngagementFreshness`.
+
+## 29. Money-flow safeguards (EEC-110)
+
+- Payment records consecutive rejected or unavailable pre-dispatch authorization checks per payout operation. From ten
+  the shared `StuckOperationAlert` (EEC-108) logs an ERROR line and an audit event, at most once a day, and the admin
+  payment-monitoring view flags the payout for manual review. A valid check that prepares dispatch resets the streak. The existing provider retry, query, and lease behavior applies.
+- Campaign Timers B and C each take a distinct PostgreSQL transaction-level advisory lock for the scheduled batch.
+  The lock holder borrows a connection until the batch ends. Per-campaign work uses its own transactions and row-lock
+  rechecks. Allow pool capacity for both the lock holder and the job work.
+- The campaign consistency job runs at 03:00 Asia/Beirut by default (`flavors.escrow.consistency-cron` and
+  `flavors.escrow.consistency-zone`). It compares bounded batches of campaign facts and `PaymentMonitoring` snapshots
+  within repeatable-read transactions in the shared database. It reports expired campaigns with held, frozen or released
+  escrow and contradictions with a recorded final money outcome. Missing escrow is a contradiction for a recorded final
+  outcome. A split requires a settled partial decision in payment. Earlier activation, freeze, payout and refund states
+  can legitimately lag across domains, and the design specifies no lag deadline. Each reported campaign produces an ERROR log
+  line, an audit and an in-app alert for every active admin per scan. Financial records are read-only for this job.

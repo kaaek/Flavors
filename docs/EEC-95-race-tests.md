@@ -44,19 +44,19 @@ Test classes are in `backend/src/test/java/com/flavors/` unless a module is name
 | T12 `AuthorizeRelease` before the hold is retried, not lost | yes | **pass** | P2b `ReleaseSagaIT`, `EscrowFreezingIT` |
 | T13 duplicates and replays have no second effect | yes | **pass**, now for every message of three whole sagas, in order and newest first, on the in-process bus and on a real broker | P2b `ReleaseSagaIT`, `EscrowFreezingIT`, `EscrowCommandServiceImplTest`, `libs/platform` `MessagingIT`; P2c `race/MoneyFlowReplayIT`, `race/MoneyFlowRabbitIT`, `services/proof` `ProofSubmissionReplayIT`; stack case R3 |
 | T14 out-of-order commands (`SettleDispute` before `FreezeEscrow`) | yes | **pass** (EEC-54): a `SettleDispute` that overtakes its `FreezeEscrow` applies from `HELD` (it freezes the escrow itself, in the same transaction), and the late freeze, which is not newer, is dropped and audited; the final escrow is `FROZEN` with the settlement authorized once. A command that is not newer than the escrow's last version is dropped and audited (unit), and replays newest first are harmless | P2b `EscrowCommandServiceImplTest`; P2c `MoneyFlowReplayIT`; EEC-54 `race/DisputeSettlementIT` |
-| T15 pre-dispatch check false or unreachable: no `submit`, retried later | yes | **pass**. The "alert after 10 tries" is **not built** (a warning is logged each time) | P2b `payment/service/impl/EscrowPayoutIT`; P2c `race/PayoutDispatchRecheckIT` (campaign unreachable 12 times, then back) |
+| T15 pre-dispatch check false or unreachable: no `submit`, retried later | yes | **pass**. Checks 1–9 raise no alert. Check 10 raises the shared stuck-operation alert (ERROR log and audit) and flags the payout in the admin payment-monitoring view. Later failures within a day add no alert. A valid check that prepares dispatch resets the streak for any later retry | `EscrowPayoutIT`, `PayoutDispatchRecheckIT` |
 | T16 `payout-confirmed` twice and after `status-changed`: `COMPLETED` once | yes | **pass** | P2b `campaign/messaging/CampaignEventHandlersIT`; P2c `MoneyFlowReplayIT`, `MoneyFlowRabbitIT` |
 | T17 provider `CONFIRMED` is recorded even if campaign disagrees later | yes | **pass** | P2b `EscrowPayoutIT`; P2c `PayoutDispatchRecheckIT` (rejection and freeze during the transfer) |
 | T18 proof submit and cancel in either order | yes | **pass**: the proof half (replay, refusal and compensation) passes. Cancel (EEC-55): *cancel, then submission* passes (the submission is refused, the campaign stays `CANCELLED`). *Submission, then cancel* gives `DISPUTED` with the cancellation recorded `WORK_STARTED` / `DISPUTE_OPENED` (EEC-54) | P2b `services/proof` `ProofSubmissionSagaIT`; P2c `ProofSubmissionReplayIT`; EEC-55 `CampaignCancellationServiceIT` (updated by EEC-54) |
 | T19 two admins decide a dispute | yes | **pass** (EEC-54): both queue on the campaign lock; the first decides, the second sees it and gets a 409; one `SettleDispute`; the same percent again is a retried call and returns the decision. A forged second command for another percent is rejected by payment (`DIFFERENT_SETTLEMENT_EXISTS`) | `race/DisputeSettlementIT` |
 | T20 60% split settles once | yes | **pass** (EEC-54): 20,000 cents at 60% is share 12,000, fee 1,800, net 10,200, refund 8,000. The payout and the refund confirm at the same moment from two threads and the escrow settles once: one `DISPUTE_SETTLED` audit row, one `payment.dispute-settled`, escrow `RELEASED` with the cents adding up, campaign `COMPLETED` / `SPLIT`. Running both again changes nothing | `race/DisputeSettlementIT`; `payment/entity/EscrowDisputeSettlementTest` (the arithmetic, including HALF_UP on odd cents) |
 | T21 0% and 100% splits | yes | **pass** (EEC-54): 0% creates no release operation, refunds the whole escrow, escrow `REFUNDED`, `money_outcome = REFUNDED`; 100% creates no refund, releases the whole escrow less the 15% fee, `RELEASED` | `race/DisputeSettlementIT` |
-| T22 two campaign replicas, Timer B and Timer C | yes | **pass** for "one effect per campaign" (the row lock rechecks). The per-job advisory lock that keeps a second runner from even starting is **not built** (efficiency only; the design's "one runner per tick") | P2b `EscrowReleaseTimerCIT`; P2c `PaymentWindowRaceIT` (two Timer B runners) |
+| T22 two campaign replicas, Timer B and Timer C | yes | **pass**. Each timer excludes a concurrent runner while the other timer can run. The advisory lock is released on success and failure, and the campaign row-lock rechecks still allow only one effect | `CampaignJobLockIT`, `EscrowReleaseTimerCIT`, `PaymentWindowRaceIT` |
 | T23 removal during release or dispute settlement | no | **pass**. Release-first and dispute-reserved paths exclude a competing refund operation. Removal first excludes release and reserves one refund. | `DisputeSettlementIT`, `ReleaseSagaIT` |
 | T24 removal of an active campaign | no | **pass**. One demo refund is authorized and then confirmed. The actor and reason are audited, campaign records its outcome and notifies both parties once, and offer updates storefront and claim eligibility on the status event. Replays preserve those effects. | `AdminRemovalRefundSagaIT`, `services/offer OfferServiceImplIT` |
 | T25 cancel before work, full refund | no | **pass**. The demo worker confirms the held refund once and campaign applies the event once. Standalone payment executes each of the three held refund reasons over RabbitMQ. | `CampaignCancellationServiceIT`, `services/payment PaymentCutoverRabbitIT` |
 | T26 `money_outcome` set after a refund or split | no | **pass** for release, cancellation refund, removal refund, and the three dispute outcomes | `CampaignEventHandlersIT`, `CampaignCancellationServiceIT`, `AdminRemovalRefundSagaIT`, `race/DisputeSettlementIT` |
-| T27 nightly cross-check of campaign and escrow | no | **not built** (no job, no admin alert) | none |
+| T27 nightly cross-check of campaign and escrow | no | **pass**. An expired campaign with held escrow and a recorded release with missing escrow each write an audit and admin alert. Consistent rows and legitimate saga lag produce no alerts. Mismatched financial rows stay as they were | `CampaignEscrowConsistencyIT` |
 | T28 broker down, outbox drains in order | no | **pass** | P2b `libs/platform` `MessagingIT`; P2c `MoneyFlowRabbitIT` (an approval while the broker is paused), stack case R4 |
 
 EEC-108 adds durable refused-charge operations and moves all held refunds to the existing worker.
@@ -162,7 +162,8 @@ does with the payment switch on. The cross-process counterpart that does not nee
 What the tests prove (`CutoverHazardsIT`, `MoneyFlowRabbitIT`, `MoneyFlowReplayIT`):
 
 - [x] **No double charge, no double hold.** Whichever owner confirms a charge, or both at once, the escrow is held once: one
-  charge, one `ESCROW_HELD` audit row, one `payment.escrow-held`, two notifications.
+  charge, one `ESCROW_HELD` audit row, one `payment.escrow-held` (the notification service turns it into the two
+  notifications, EEC-107).
 - [x] **Open demo checkouts do not vanish and do not double.** A checkout only the old process knows stays `PENDING` for the
   new owner (not failed, not held). The payer's next Pay click re-registers the same reference with the new owner: same
   charge, no second one.
@@ -174,7 +175,8 @@ What the tests prove (`CutoverHazardsIT`, `MoneyFlowRabbitIT`, `MoneyFlowReplayI
   operation `UNKNOWN`, flagged for review after ten questions, escrow still `HELD`.
 - [x] **Campaign's escrow read through `PaymentFacade` equals payment's own read** in every state (none, `PENDING`, `HELD`,
   `FROZEN`, `RELEASED`, and the payout status).
-- [x] **The hold notification is written once** however often the events repeat and however many owners reconcile.
+- [x] **The hold is published once** however often the events repeat and however many owners reconcile, and the notification
+  service writes its notifications once per escrow (EEC-107).
 - [x] **Messages survive a relay crash and a broker outage** and replay without effect (real broker).
 - [x] **The internal REST contract and the queue wiring** campaign and payment depend on are frozen and checked.
 
@@ -212,10 +214,14 @@ To do at every rollout (an operator step, with the exact SQL in the runbook; the
 
 Still open (not part of the cutover):
 
-- [ ] **The local notification write** (`PaymentServiceImpl.notify`) is a table write in payment's transaction, in the shared
-  database. It is exactly-once today. It must move to a `payment.escrow-held` consumer in the notification service when the
-  databases are split (P3); the test `theHoldNotificationIsWrittenOnceWhateverRepairsAndRedeliveriesFollow` is the one to keep.
+- [x] **The local notification write** (`PaymentServiceImpl.notify`) was a table write in payment's transaction, in the shared
+  database. EEC-107 moved it to a `payment.escrow-held` consumer in the notification service: payment only publishes the
+  event (`CutoverHazardsIT.theHoldIsPublishedOnceWhateverRepairsAndRedeliveriesFollow`), and the consumer writes the two
+  notifications once per escrow, whatever repairs and redeliveries follow
+  (`NotificationIT.theHoldNotificationIsWrittenOnceWhateverRepairsAndRedeliveriesFollow`). Holds payment notified itself
+  get no more: those before V21 through the migration on a populated database (`NotificationMigrationIT`), those of an
+  older payment still running during the rollout through their existing notifications
+  (`NotificationIT.aHoldAPaymentFromBeforeEec107AlreadyNotifiedGetsNoMore`).
 - [ ] **Campaign's `PaymentFacade` read** works because campaign and payment share a database. It is replaced by a call to
   payment's escrow API in P3; `campaignsReadOfTheEscrow...` becomes the contract test of that call.
-- [ ] **Behaviour that does not exist yet**: everything marked "not built" above, plus the pre-dispatch "alert after 10
-  tries" and the per-job advisory lock for Timers B and C.
+- [ ] **Behaviour that does not exist yet**: everything marked "not built" above.

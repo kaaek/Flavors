@@ -2,6 +2,7 @@ package com.flavors.platform.messaging;
 
 import com.flavors.contracts.Exchanges;
 import com.flavors.contracts.events.v1.CampaignStatusChangedV1;
+import com.flavors.contracts.events.v1.PaymentEscrowHeldV1;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -53,11 +54,12 @@ public class MessagingTopology {
     }
 
     /**
-     * Both campaign and notification declare this durable subscription (EEC-103), so a campaign event committed while
-     * notification is offline, or before it first starts, waits in the queue instead of being dropped.
+     * Campaign, payment and notification all declare this durable subscription (EEC-103, EEC-107), so an event committed
+     * while notification is offline, or before it first starts, waits in the queue instead of being dropped.
      */
     public Declarables notificationEventsQueue() {
-        return consumerQueue(NOTIFICATION_EVENTS_QUEUE, Exchanges.EVENTS, false, CampaignStatusChangedV1.TYPE);
+        return consumerQueue(NOTIFICATION_EVENTS_QUEUE, Exchanges.EVENTS, false, CampaignStatusChangedV1.TYPE,
+                PaymentEscrowHeldV1.TYPE);
     }
 
     /**

@@ -98,6 +98,5 @@ the [drain runbook](EEC-95-payment-cutover-runbook.md) before stopping or moving
 ## Follow-ups (not in the cutover)
 
 Per-service databases and a limited database role for payment, the replacement of campaign's `PaymentFacade` read by a call
-to payment's API, and the hold notification moving to the notification service (all P3). Other follow-ups are the
-"alert after 10 tries" of the pre-dispatch check, a per-job advisory lock for Timers B and C, and deleting the payment
+to payment's API, and the hold notification moving to the notification service (all P3); deleting the payment
 executors' sources from `backend`.

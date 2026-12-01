@@ -159,8 +159,9 @@ class PaymentSagaIT {
         assertThat(audits("CAMPAIGN_ACTIVATED", f)).isEqualTo(1);
         assertThat(events("payment.escrow-held", f)).isEqualTo(1);
         assertThat(events("campaign.activated", f)).isEqualTo(1);
+        // EEC-107: the notification service writes the two notifications from payment.escrow-held, not payment.
         assertThat(jdbc.queryForObject("SELECT count(*) FROM notification WHERE campaign_id = ? AND type = 'ESCROW_HELD'",
-                Integer.class, f.campaign())).isEqualTo(2);
+                Integer.class, f.campaign())).isZero();
         assertThat(chargeOutcome(reference)).isEqualTo("ACTIVATED:");
     }
 

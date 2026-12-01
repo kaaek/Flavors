@@ -32,6 +32,11 @@ Usage:
 Calls to the internal URLs are made from inside the compose network (`docker compose exec <--exec-service>`, raw HTTP over bash
 /dev/tcp: the images carry no curl). Pass an empty `--payment-url` when the stack has no payment container: the cases that need it
 are then reported as SKIPPED with the reason. Standard library only; run from the repository root.
+
+--target k8s (EEC-105) runs against Minikube (deploy/k8s): the in-network calls, SQL and rabbitmqctl go through `kubectl exec`
+in namespace flavors (the Service names are the same as the compose service names), the internal key is read from the
+flavors-secrets Secret unless --internal-key is given, and R4 stops the RabbitMQ application (`rabbitmqctl stop_app`, then
+`start_app`) because Kubernetes has no `pause`: the broker is away either way, which is what R4 is about.
 """
 import argparse
 import concurrent.futures
@@ -82,7 +87,7 @@ class Internal:
             headers += ["Content-Type: application/json", f"Content-Length: {len(payload.encode())}"]
         request = "\r\n".join(headers) + "\r\n\r\n" + payload
         script = f'exec 3<>/dev/tcp/{parsed.hostname}/{parsed.port or 80}; printf %s "$REQ" >&3; cat <&3'
-        out = subprocess.run(COMPOSE + ["exec", "-T", "-e", f"REQ={request}", self.exec_service, "bash", "-c", script],
+        out = subprocess.run(base.exec_command(self.exec_service, ["bash", "-c", script], env={"REQ": request}),
                              capture_output=True, text=True, timeout=60)
         raw = out.stdout.replace("\r\n", "\n")
         match = re.match(r"HTTP/1\.[01] (\d+)", raw)
@@ -179,7 +184,7 @@ def case_c2(args, internal, brand, creator, brand_id, creator_id):
 # ---- X1 ----------------------------------------------------------------------------------------------------------------------
 
 def consumers_of(queue):
-    out = subprocess.run(COMPOSE + ["exec", "-T", "rabbitmq", "rabbitmqctl", "list_queues", "-q", "name", "consumers"],
+    out = subprocess.run(base.exec_command("rabbitmq", ["rabbitmqctl", "list_queues", "-q", "name", "consumers"]),
                          capture_output=True, text=True)
     for line in out.stdout.splitlines():
         parts = line.split()
@@ -242,7 +247,7 @@ def snapshot(campaign):
 
 
 def queue_depths(args):
-    out = subprocess.run(COMPOSE + ["exec", "-T", "rabbitmq", "rabbitmqctl", "list_queues", "-q", "name", "messages"],
+    out = subprocess.run(base.exec_command("rabbitmq", ["rabbitmqctl", "list_queues", "-q", "name", "messages"]),
                          capture_output=True, text=True)
     depths = {}
     for line in out.stdout.splitlines():
@@ -354,13 +359,23 @@ def case_r3(args, brand, creator, brand_id, creator_id):
     record("R3 T13/T16 whole-outbox replay changes nothing", "PASS", f"(campaign {campaign})")
 
 
+def broker_away(away):
+    """Takes the broker away (True) or brings it back (False): `docker compose pause`, or on Kubernetes, which cannot pause a
+    container, stopping the RabbitMQ application inside its pod (the pod stays up; every connection is closed)."""
+    if base.TARGET == "k8s":
+        command = base.exec_command("rabbitmq", ["rabbitmqctl", "stop_app" if away else "start_app"])
+    else:
+        command = COMPOSE + ["pause" if away else "unpause", "rabbitmq"]
+    subprocess.run(command, check=True, capture_output=True)
+
+
 def case_r4(args, brand, creator, brand_id, creator_id):
     campaign = fresh_paid_campaign(args, brand, brand_id, creator_id)
     base.submit_proof(creator, campaign)
     base.wait_for("campaign PROOF_SUBMITTED", lambda: base.campaign_status(campaign) == "PROOF_SUBMITTED", 40)
     quiet(args)
     submission = submission_of(campaign)
-    subprocess.run(COMPOSE + ["pause", "rabbitmq"], check=True, capture_output=True)
+    broker_away(True)
     try:
         brand.json("POST", f"/api/brand/campaigns/{campaign}/proof/{submission}/review", {"decision": "APPROVED"})
         pending = base.psql(f"SELECT count(*) FROM outbox WHERE type = 'payment.cmd.authorize-release' "
@@ -370,7 +385,7 @@ def case_r4(args, brand, creator, brand_id, creator_id):
         assert base.psql(f"SELECT count(*) FROM escrow_release_operation o JOIN escrow_payment e ON e.id = o.escrow_id "
                          f"WHERE e.campaign_id = {campaign}") == "0"
     finally:
-        subprocess.run(COMPOSE + ["unpause", "rabbitmq"], check=True, capture_output=True)
+        broker_away(False)
     base.wait_for("campaign COMPLETED after the broker is back",
                   lambda: base.campaign_status(campaign) == "COMPLETED" and base.escrow_status(campaign) == "RELEASED",
                   args.payout_wait + 60, interval=5)
@@ -396,13 +411,18 @@ def main():
     parser.add_argument("--payment-url", default="http://payment:8080", help="the payment deployment; empty if the stack has none")
     parser.add_argument("--proof-url", default="http://proof:8080", help="the proof service (reachability check only)")
     parser.add_argument("--exec-service", default="backend", help="container the in-network calls are made from")
-    parser.add_argument("--internal-key", default="dev-internal-key")
+    parser.add_argument("--internal-key", default=None,
+                        help="default: dev-internal-key (compose), the flavors-secrets value (k8s)")
     parser.add_argument("--payout-wait", type=int, default=150)
     parser.add_argument("--skip-timer-b", action="store_true", help="skip R2 (it waits for the minute-by-minute Timer B)")
+    parser.add_argument("--target", choices=("compose", "k8s"), default="compose",
+                        help="where the in-network calls, SQL and rabbitmqctl run: docker compose exec, or kubectl exec")
     args = parser.parse_args()
-    internal = Internal(args.exec_service, args.internal_key)
+    base.TARGET = args.target
+    key = args.internal_key or (base.k8s_secret("internal-api-key") if args.target == "k8s" else "dev-internal-key")
+    internal = Internal(args.exec_service, key)
 
-    print(f"== Target: gateway {args.gateway}; campaign {args.campaign_url}; payment {args.payment_url or '(monolith)'}; proof {args.proof_url}")
+    print(f"== Target ({args.target}): gateway {args.gateway}; campaign {args.campaign_url}; payment {args.payment_url or '(monolith)'}; proof {args.proof_url}")
     brand, brand_id = base.register(args.gateway, "brand")
     creator, creator_id = base.register(args.gateway, "creator")
     print("== C1 campaign internal API contract")

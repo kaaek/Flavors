@@ -13,18 +13,22 @@ public class PaymentDeadlineExpirationJob {
     private static final Logger LOGGER = LoggerFactory.getLogger(PaymentDeadlineExpirationJob.class);
 
     private final PaymentWindowService paymentWindows;
+    private final CampaignJobLock jobLock;
 
-    public PaymentDeadlineExpirationJob(PaymentWindowService paymentWindows) {
+    public PaymentDeadlineExpirationJob(PaymentWindowService paymentWindows, CampaignJobLock jobLock) {
         this.paymentWindows = paymentWindows;
+        this.jobLock = jobLock;
     }
 
     @Scheduled(
             cron = "${flavors.payment.deadline-expiration-cron:0 * * * * *}",
             zone = "${flavors.payment.deadline-expiration-zone:Asia/Beirut}")
     public void expireOverduePayments() {
-        int expired = paymentWindows.expireOverduePayments();
-        if (expired > 0) {
-            LOGGER.info("Payment deadline expiration completed: {} campaigns expired.", expired);
-        }
+        jobLock.run(CampaignJobLock.PAYMENT_DEADLINE, () -> {
+            int expired = paymentWindows.expireOverduePayments();
+            if (expired > 0) {
+                LOGGER.info("Payment deadline expiration completed: {} campaigns expired.", expired);
+            }
+        });
     }
 }

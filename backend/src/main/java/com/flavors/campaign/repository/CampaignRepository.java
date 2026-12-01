@@ -36,6 +36,20 @@ public interface CampaignRepository extends JpaRepository<Campaign, Long> {
     List<Long> findAwaitingPaymentIds(@Param("beforeId") Long beforeId, Pageable limit);
 
     @Query("""
+            select c.id as id, c.status as status, c.moneyOutcome as moneyOutcome
+            from Campaign c
+            where c.id > :afterId and (c.status = 'EXPIRED' or c.moneyOutcome is not null)
+            order by c.id
+            """)
+    List<EscrowConsistencyFacts> findEscrowConsistencyFacts(@Param("afterId") long afterId, Pageable limit);
+
+    interface EscrowConsistencyFacts {
+        long getId();
+        CampaignStatus getStatus();
+        MoneyOutcome getMoneyOutcome();
+    }
+
+    @Query("""
             select c.id as id, c.name as name, c.status as status, c.moneyOutcome as moneyOutcome,
                    c.brandId as brandId, c.creatorId as creatorId, c.agreedPriceCents as agreedPriceCents,
                    d.status as disputeStatus, ca.outcome as cancellationOutcome

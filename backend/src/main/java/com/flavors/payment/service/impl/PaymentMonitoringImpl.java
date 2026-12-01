@@ -32,6 +32,8 @@ public class PaymentMonitoringImpl implements PaymentMonitoring {
                    (e.held_at is not null or exists (select 1 from payment_transaction t
                        where t.escrow_id = e.id and t.type = 'CHARGE' and t.status = 'SUCCEEDED')) as charge_succeeded,
                    p.status as payout_status, p.retryable, p.needs_review_at,
+                   case when p.status = 'AUTHORIZED' or (p.status = 'FAILED' and p.retryable)
+                       then p.authorization_check_failures end as payout_check_failures,
                    p.creator_net_cents as payout_amount,
                    case when p.status = 'CONFIRMED' then p.creator_net_cents else e.creator_net_cents end as paid_out,
                    r.authorized_count, r.confirmed_count, r.authorized_cents, r.confirmed_cents, r.retry_pending,
@@ -141,8 +143,15 @@ public class PaymentMonitoringImpl implements PaymentMonitoring {
         return new PaymentSnapshot(rs.getLong("id"), EscrowStatus.valueOf(rs.getString("status")),
                 rs.getLong("amount_cents"), rs.getString("latest_charge_status"), rs.getBoolean("charge_succeeded"),
                 payoutStatus == null ? null : PayoutStatus.valueOf(payoutStatus), rs.getBoolean("retryable"),
-                rs.getTimestamp("needs_review_at") != null, rs.getObject("payout_amount", Long.class),
+                needsReview(rs), rs.getObject("payout_amount", Long.class),
                 rs.getLong("paid_out"), refunds, rs.getLong("refunded_cents"), settlement);
+    }
+
+    /** Parked for manual review, or stuck at the pre-dispatch check (StuckOperationAlert, EEC-110 T15). */
+    private static boolean needsReview(ResultSet rs) throws SQLException {
+        Integer checkFailures = rs.getObject("payout_check_failures", Integer.class);
+        return rs.getTimestamp("needs_review_at") != null
+                || (checkFailures != null && StuckOperationAlert.isStuck(checkFailures, false));
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {
