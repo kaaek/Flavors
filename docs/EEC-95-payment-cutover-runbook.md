@@ -169,9 +169,8 @@ instance may run once backend has applied V21:
 1. Stop the notification service and wait until `notification.events-in` has no consumer
    (`kubectl scale deployment/notification --replicas=0`, or `docker compose stop notification`;
    `rabbitmqctl list_queues name consumers`). Its events wait in the queue: notifications are late, not lost.
-2. Deploy backend (it applies V21) and payment, in either order. An older payment may still hold escrows meanwhile: it
-   writes their notifications itself, and the new consumer writes no more for a campaign that already has them.
-3. Start the new notification service and let `notification.events-in` drain.
+2. Deploy backend first and verify that Flyway has successfully applied V21 before enabling any updated payment writer. An older payment may still hold escrows meanwhile: it writes their notifications itself, and the new consumer writes no more for a campaign that already has them.
+3. Deploy the updated payment service, then start the new notification service and let notification.events-in drain.
 4. Check that nothing sits in `notification.events-in.dlq`, and that every held escrow is notified:
 
 ```sql
@@ -196,7 +195,7 @@ WHERE notification_campaign.campaign_version < EXCLUDED.campaign_version;
 
 then republish the holds it dead-lettered from the outbox (`UPDATE outbox SET published_at = NULL WHERE type =
 'payment.escrow-held' AND created_at >= <V21's installed_on>`): every consumer ignores a hold it has already handled, so
-the replay only writes the missing notifications. Then purge `notification.events-in.dlq`.
+the replay only writes the missing notifications. Inspect `notification.events-in.dlq` and verify that the replay successfully recovered the affected hold events. Remove only confirmed recovered messages using a controlled recovery procedure. Preserve unrelated or unresolved dead-lettered events for investigation; never purge the entire queue unconditionally.
 
 ## Not done here (follow-ups)
 
