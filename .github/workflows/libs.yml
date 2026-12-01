@@ -12,6 +12,10 @@ on:
       # Extracted services use the shared test schema. Staged payment also compiles backend sources.
       - 'backend/src/main/resources/db/migration/**'
       - 'backend/src/main/java/com/flavors/**'
+      - 'backend/src/test/java/com/flavors/**'
+      - 'backend/src/test/resources/**'
+      - 'backend/src/main/resources/application*.yml'
+      - 'backend/pom.xml'
       - '.github/workflows/libs.yml'
   push:
     branches: [develop]
@@ -21,6 +25,10 @@ on:
       # Extracted services use the shared test schema. Staged payment also compiles backend sources.
       - 'backend/src/main/resources/db/migration/**'
       - 'backend/src/main/java/com/flavors/**'
+      - 'backend/src/test/java/com/flavors/**'
+      - 'backend/src/test/resources/**'
+      - 'backend/src/main/resources/application*.yml'
+      - 'backend/pom.xml'
       - '.github/workflows/libs.yml'
   workflow_call:
 
@@ -69,6 +77,10 @@ jobs:
       # No registry yet: each job installs the (already tested) libs into its own local repository.
       - run: ./mvnw -B -DskipTests install
         working-directory: libs
+      - name: Build the campaign fixtures used by payment
+        if: matrix.service == 'payment'
+        run: ./mvnw -B -DskipTests install
+        working-directory: backend
       # The integration tests start Postgres and RabbitMQ through Testcontainers; GitHub's runners have Docker.
       - run: ./mvnw -B verify
         working-directory: services/${{ matrix.service }}

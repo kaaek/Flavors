@@ -1440,11 +1440,9 @@ and provides no edit endpoint for submitted reviews.
 
 `services/payment` executes every money action from its own process: the Pay, demo checkout, callback and return routes, the
 payout review route, the escrow reads on the public URLs, the payout, dispute refund and reconciliation jobs, the
-`payment.commands` and `payment.events-in` consumers and the outbox relay for what it writes. It builds the payment domain
-sources of the monolith (one tree, no second copy), uses the monolith's PostgreSQL schema with Flyway off, and reads campaign
-through campaign's internal HTTP contract. The monolith in the compose and Kubernetes stacks runs with
-`FLAVORS_PAYMENT_EXECUTION_ENABLED=false`, registers none of those beans, and keeps campaign's decisions, timers, commands and
-its read of the escrow (`PaymentFacade`). The gateway and the Ingress route the unchanged public payment URLs to the service.
+`payment.commands` and `payment.events-in` consumers and the outbox relay for what it writes. Its execution sources live in `services/payment`. It validates the shared PostgreSQL schema with Flyway off and reads
+campaign through the internal HTTP contract. Backend owns the schema migrations, decisions, timers, commands and
+the shared-schema escrow reads (`PaymentFacade` and `PaymentMonitoring`). The gateway and the Ingress route the unchanged public payment URLs to the service.
 The creator's payment tracking (EEC-53, `/api/creator/payments`) reads campaign data in-process and stays in the monolith: the
 gateway and the Ingress route it to campaign, and moving it to the payment service needs the bounded campaign metadata contract
 or a `campaign_ref` replica (including campaigns awaiting their first payment), which belongs to P3.

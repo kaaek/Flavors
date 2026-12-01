@@ -207,6 +207,26 @@ class PaymentCutoverRabbitIT {
         assertThat(deadLetters()).isEmpty();
     }
 
+    @Test
+    void aStaleReleaseCommandIsAcknowledgedAndDropped() {
+        Fixture f = fixture();
+        heldEscrow(f, 20_000);
+        long escrow = jdbc.queryForObject("SELECT id FROM escrow_payment WHERE campaign_id = ?", Long.class, f.campaign());
+        long submission = jdbc.queryForObject("INSERT INTO proof_submission (campaign_id, round, status, submitted_at) "
+                + "VALUES (?, 1, 'SUBMITTED', now()) RETURNING id", Long.class, f.campaign());
+        jdbc.update("UPDATE escrow_payment SET last_campaign_version = 5 WHERE id = ?", escrow);
+
+        send(AuthorizeReleaseV1.TYPE, AuthorizeReleaseV1.VERSION, f.campaign(), 3,
+                new AuthorizeReleaseV1(f.campaign(), submission, null, "TIMER_C", 20_000, Instant.now(), 3));
+
+        String staleAudit = "SELECT count(*) FROM audit_log WHERE action = 'PAYMENT_COMMAND_STALE' AND entity_id = ?";
+        until(() -> count(staleAudit, escrow) == 1, "payment audits the stale command");
+        quiet();
+        assertThat(count("SELECT count(*) FROM escrow_release_operation WHERE escrow_id = ?", escrow)).isZero();
+        assertThat(count(staleAudit, escrow)).isEqualTo(1);
+        assertThat(deadLetters()).isEmpty();
+    }
+
     // ---- every refund reason campaign sends is executed by payment's handler ------------------------------------------
 
     @ParameterizedTest

@@ -19,7 +19,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
  * The answers the monolith's {@code GlobalExceptionHandler} gave for payment's exceptions, with the same statuses,
  * titles and details, so the frontend sees no difference when the public payment URLs move to this service.
  */
-@RestControllerAdvice
+@RestControllerAdvice(basePackages = "com.flavors.payment.controller")
 public class PaymentExceptionHandler {
 
     @ExceptionHandler(CampaignNotFoundException.class)

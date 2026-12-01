@@ -47,12 +47,7 @@ spec:
               valueFrom:
                 secretKeyRef: { name: flavors-secrets, key: internal-api-key }
             # EEC-95 payment cutover: this service executes every money action, the monolith runs with it off.
-            # WHISH_MODE and FLAVORS_PAYOUT_MODE come from the shared ConfigMap, so the monolith
-            # and this service can never differ.
-            - name: FLAVORS_PAYMENT_EXECUTION_ENABLED
-              value: "true"
-            # The payer is sent back to the app at this address (the demo checkout builds its URL from it). Same value on
-            # both deployments; the monolith reads it only while payment execution is on.
+            # Public app address used by the demo checkout and return.
             - name: FLAVORS_APP_BASE_URL
               value: http://flavors.local
             # Whish credentials, needed only when WHISH_MODE is sandbox or live (not set in the template Secret).

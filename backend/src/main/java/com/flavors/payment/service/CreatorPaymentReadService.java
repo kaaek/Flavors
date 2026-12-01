@@ -4,16 +4,17 @@ import com.flavors.campaign.api.CreatorPaymentCampaign;
 import com.flavors.campaign.api.CreatorPaymentCampaigns;
 import com.flavors.exception.CampaignNotFoundException;
 import com.flavors.exception.ValidationFailedException;
+import com.flavors.payment.config.PayoutMode;
 import com.flavors.payment.dto.CreatorPaymentResponse;
 import com.flavors.payment.dto.CreatorPaymentsPage;
 import com.flavors.payment.dto.EscrowResponse;
 import com.flavors.payment.mapper.EscrowMapper;
-import com.flavors.payment.provider.PayoutProvider;
 import com.flavors.payment.repository.EscrowPaymentRepository;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,14 +27,14 @@ public class CreatorPaymentReadService {
     private final CreatorPaymentCampaigns campaigns;
     private final EscrowPaymentRepository escrows;
     private final EscrowMapper mapper;
-    private final PayoutProvider payouts;
+    private final boolean simulatedPayouts;
 
     public CreatorPaymentReadService(CreatorPaymentCampaigns campaigns, EscrowPaymentRepository escrows,
-                                     EscrowMapper mapper, PayoutProvider payouts) {
+                                     EscrowMapper mapper, Environment environment) {
         this.campaigns = campaigns;
         this.escrows = escrows;
         this.mapper = mapper;
-        this.payouts = payouts;
+        this.simulatedPayouts = PayoutMode.configured(environment) == PayoutMode.SIMULATED;
     }
 
     public CreatorPaymentsPage list(long creatorId, int page, int size) {
@@ -63,7 +64,7 @@ public class CreatorPaymentReadService {
             return Map.of();
         }
         return escrows.readForCreator(creatorId, campaignIds).stream()
-                .map(snapshot -> mapper.toResponse(snapshot, payouts.available(), payouts.simulated()))
+                .map(snapshot -> mapper.toResponse(snapshot, simulatedPayouts, simulatedPayouts))
                 .collect(Collectors.toMap(EscrowResponse::campaignId, escrow -> escrow));
     }
 
