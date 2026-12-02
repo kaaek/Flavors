@@ -2,6 +2,7 @@ package com.flavors.repository;
 
 import com.flavors.dto.CreatorSearchCriteria;
 import com.flavors.dto.CreatorSearchFacets;
+import com.flavors.platform.analytics.Roi;
 import com.flavors.util.SearchText;
 import java.util.ArrayList;
 import java.util.List;
@@ -19,6 +20,47 @@ public class CreatorSearchRepository {
 
     /** word_similarity() at or above this counts as a typo-tolerant match ("burgr", "beyrout"). */
     private static final double FUZZY_THRESHOLD = 0.3;
+
+    /**
+     * The creator's results over all their COMPLETED campaigns (only completed campaigns count, as for
+     * portfolios and reviews): redemptions, the bills before discount, and the parts of the cost. This
+     * reads campaign, dispute and redemption rows on the shared database, the temporary read listed for
+     * creator discovery in docs/Architecture.md. The refund per campaign mirrors {@link Roi#refundedCents}.
+     * Sums are cast back to bigint because sum(bigint) is numeric.
+     */
+    private static final String PREVIOUS_RESULTS = """
+                    SELECT count(*) AS campaigns,
+                           COALESCE(sum(k.redemptions), 0)::bigint AS redemptions,
+                           COALESCE(sum(k.revenue), 0)::bigint AS revenue_cents,
+                           COALESCE(sum(k.agreed), 0)::bigint AS agreed_cents,
+                           COALESCE(sum(k.refunded), 0)::bigint AS refunded_cents,
+                           COALESCE(sum(k.discount), 0)::bigint AS discount_cents
+                    FROM (
+                        SELECT COALESCE(c.agreed_price_cents, 0) AS agreed,
+                               CASE WHEN c.money_outcome = 'REFUNDED' THEN COALESCE(c.agreed_price_cents, 0)
+                                    WHEN c.money_outcome = 'SPLIT' AND d.creator_share_percent IS NOT NULL
+                                        THEN COALESCE(c.agreed_price_cents, 0) - round(
+                                            COALESCE(c.agreed_price_cents, 0) * d.creator_share_percent / 100.0)
+                                    ELSE 0 END AS refunded,
+                               r.n AS redemptions, COALESCE(r.bills, 0) AS revenue,
+                               COALESCE(r.discounts, 0) AS discount
+                        FROM campaign c
+                        LEFT JOIN dispute d ON d.campaign_id = c.id
+                        LEFT JOIN LATERAL (
+                            SELECT count(*) AS n, sum(x.bill_cents) AS bills, sum(x.discount_cents) AS discounts
+                            FROM redemption x WHERE x.campaign_id = c.id
+                        ) r ON TRUE
+                        WHERE c.creator_id = cp.user_id AND c.status = 'COMPLETED'
+                    ) k""";
+
+    /** {@link Roi#campaignPercent} has a value: a redemption, and not everything refunded. */
+    private static final String ROI_PRESENT = "pr.redemptions > 0"
+            + " AND NOT (pr.refunded_cents > 0 AND pr.refunded_cents >= pr.agreed_cents)"
+            + " AND (pr.agreed_cents - pr.refunded_cents + pr.discount_cents) > 0";
+
+    /** {@link Roi#percent} in SQL, rounded half up to one decimal like it, so the filter matches what is shown. */
+    private static final String ROI_PERCENT = "round((pr.revenue_cents - (pr.agreed_cents - pr.refunded_cents"
+            + " + pr.discount_cents)) * 100.0 / (pr.agreed_cents - pr.refunded_cents + pr.discount_cents), 1)";
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -82,10 +124,14 @@ public class CreatorSearchRepository {
             where.append(" AND cp.price_min_cents <= :maxPrice");
             params.addValue("maxPrice", c.maxPriceCents());
         }
-        // No campaign data exists yet, so ROI and redemptions are unknown for everyone; a filter on
-        // them can't be satisfied and excludes every creator (until the campaign stories land).
-        if (c.minRoi() != null || c.minRedemptions() != null) {
-            where.append(" AND FALSE");
+        // FR-F2.5: a creator with no completed campaign has no figures and is left out by either filter.
+        if (c.minRedemptions() != null) {
+            where.append(" AND pr.campaigns > 0 AND pr.redemptions >= :minRedemptions");
+            params.addValue("minRedemptions", c.minRedemptions());
+        }
+        if (c.minRoi() != null) {
+            where.append(" AND ").append(ROI_PRESENT).append(" AND ").append(ROI_PERCENT).append(" >= :minRoi");
+            params.addValue("minRoi", c.minRoi());
         }
 
         String from = """
@@ -98,6 +144,8 @@ public class CreatorSearchRepository {
                     ORDER BY s.followers DESC NULLS LAST, s.id
                     LIMIT 1
                 ) sa ON TRUE
+                LEFT JOIN LATERAL (""" + PREVIOUS_RESULTS + """
+                ) pr ON TRUE
                 LEFT JOIN saved_creator sv ON sv.creator_id = cp.user_id AND sv.brand_id = :brandId
                 WHERE\s""" + where;
         params.addValue("brandId", brandId);
@@ -112,7 +160,8 @@ public class CreatorSearchRepository {
         List<CreatorSearchRow> rows = jdbc.query("""
                 SELECT cp.user_id, cp.display_name, cp.food_category, cp.location, sa.platform,
                        sa.followers, sa.engagement_rate, cp.price_min_cents, cp.price_max_cents,
-                       cp.storefront_slug, (sv.creator_id IS NOT NULL) AS saved
+                       cp.storefront_slug, (sv.creator_id IS NOT NULL) AS saved, pr.campaigns,
+                       pr.redemptions, pr.revenue_cents, pr.agreed_cents, pr.refunded_cents, pr.discount_cents
                 """ + from + " ORDER BY " + order + " LIMIT :limit OFFSET :offset", params,
                 (rs, n) -> new CreatorSearchRow(
                         rs.getLong("user_id"),
@@ -125,7 +174,10 @@ public class CreatorSearchRepository {
                         rs.getLong("price_min_cents"),
                         rs.getLong("price_max_cents"),
                         rs.getString("storefront_slug"),
-                        rs.getBoolean("saved")));
+                        rs.getBoolean("saved"),
+                        rs.getLong("campaigns") == 0 ? null : new CreatorSearchRow.PreviousResults(
+                                rs.getLong("redemptions"), rs.getLong("revenue_cents"), rs.getLong("agreed_cents"),
+                                rs.getLong("refunded_cents"), rs.getLong("discount_cents"))));
         return new SearchPageRows<>(rows, total == null ? 0 : total);
     }
 

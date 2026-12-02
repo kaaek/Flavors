@@ -14,5 +14,14 @@ public record CreatorSearchRow(
         long priceMinCents,
         long priceMaxCents,
         String storefrontSlug,
-        boolean saved) {
+        boolean saved,
+        PreviousResults previous) {
+
+    /**
+     * Totals over the creator's completed campaigns, in cents; null for a creator with none
+     * (FR-F2.5: shown as '—').
+     */
+    public record PreviousResults(long redemptions, long revenueCents, long agreedCents, long refundedCents,
+                                  long discountCents) {
+    }
 }

@@ -59,7 +59,7 @@ const filterLabels: Record<Exclude<keyof Form, 'q' | 'page'>, string> = {
   minEngagement: 'Min engagement %',
   minPrice: 'Min price $',
   maxPrice: 'Max price $',
-  minRoi: 'Min ROI',
+  minRoi: 'Min ROI (%)',
   minRedemptions: 'Min redemptions',
 }
 type FilterKey = keyof typeof filterLabels
@@ -323,7 +323,7 @@ export function CreatorSearchPage() {
                     <td>{count(item.followers)}</td>
                     <td>{item.engagementRate === null ? dash : `${item.engagementRate}%`}</td>
                     <td>{priceRange(item)}</td>
-                    <td>{item.roi === null ? dash : item.roi}</td>
+                    <td>{item.roi === null ? dash : `${item.roi}%`}</td>
                     <td>{count(item.redemptions)}</td>
                     <td>
                       <div className="fl-row">

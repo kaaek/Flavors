@@ -168,12 +168,12 @@ class CreatorSearchRepositoryIT {
     }
 
     @Test
-    void roiAndRedemptionFiltersExcludeEveryone() {
+    void roiAndRedemptionFiltersLeaveOutCreatorsWithoutACompletedCampaign() { // FR-F2.5
         String town = unique();
         creator("A", "Burgers", town, 1000, 5000, "APPROVED", null);
 
-        assertThat(ids(criteria().location(town).minRoi(BigDecimal.ONE).build())).isEmpty();
-        assertThat(ids(criteria().location(town).minRedemptions(1L).build())).isEmpty();
+        assertThat(ids(criteria().location(town).minRoi(BigDecimal.ZERO).build())).isEmpty();
+        assertThat(ids(criteria().location(town).minRedemptions(0L).build())).isEmpty();
     }
 
     @Test

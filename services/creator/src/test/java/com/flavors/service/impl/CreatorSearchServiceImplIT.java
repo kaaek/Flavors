@@ -172,12 +172,72 @@ class CreatorSearchServiceImplIT {
     }
 
     @Test
-    void roiAndRedemptionFiltersExcludeEveryone() {
+    void roiAndRedemptionFiltersLeaveOutCreatorsWithoutACompletedCampaign() { // FR-F2.5
         String town = unique();
         creator("A", "Burgers", town, 1000, 5000, "APPROVED", null);
 
-        assertThat(ids(criteria().location(town).minRoi(BigDecimal.ONE).build())).isEmpty();
-        assertThat(ids(criteria().location(town).minRedemptions(1L).build())).isEmpty();
+        assertThat(ids(criteria().location(town).minRoi(BigDecimal.ZERO).build())).isEmpty();
+        assertThat(ids(criteria().location(town).minRedemptions(0L).build())).isEmpty();
+    }
+
+    // ---- previous results (EEC-39, FR-F2.2, FR-F2.3, FR-F2.5) ------------------------------------
+
+    @Test
+    void completedCampaignsGiveThePreviousRoiAndRedemptions() { // FR-F2.3
+        String town = unique();
+        long brand = brand();
+        long maya = creator("Maya", "Burgers", town, 1000, 5000, "APPROVED", null);
+        long none = creator("None", "Burgers", town, 1000, 5000, "APPROVED", null);
+        long done = campaign(brand, maya, "COMPLETED", 10_000, null);
+        redeem(brand, maya, done, 20_000, 2_000);
+        redeem(brand, maya, done, 20_000, 2_000);
+        // A campaign that has not completed does not count yet.
+        long running = campaign(brand, maya, "ACTIVE", 10_000, null);
+        redeem(brand, maya, running, 90_000, 0);
+
+        List<CreatorSearchResult> items = service.search(brand(), criteria().location(town).build()).items();
+
+        // Revenue 40,000 against cost 10,000 + 4,000 in discounts: (40,000 - 14,000) / 14,000 = 185.7%.
+        assertThat(items).filteredOn(i -> i.creatorId() == maya).singleElement().satisfies(item -> {
+            assertThat(item.redemptions()).isEqualTo(2L);
+            assertThat(item.roi()).isEqualByComparingTo("185.7");
+        });
+        assertThat(items).filteredOn(i -> i.creatorId() == none).singleElement().satisfies(item -> {
+            assertThat(item.redemptions()).isNull();
+            assertThat(item.roi()).isNull();
+        });
+    }
+
+    @Test
+    void roiAndRedemptionFiltersUseCompletedCampaigns() { // FR-F2.2, FR-F2.5
+        String town = unique();
+        long brand = brand();
+        long good = creator("Good", "Burgers", town, 1000, 5000, "APPROVED", null);
+        long loss = creator("Loss", "Burgers", town, 1000, 5000, "APPROVED", null);
+        long quiet = creator("Quiet", "Burgers", town, 1000, 5000, "APPROVED", null);
+        long refunded = creator("Refunded", "Burgers", town, 1000, 5000, "APPROVED", null);
+        long none = creator("None", "Burgers", town, 1000, 5000, "APPROVED", null);
+        long g = campaign(brand, good, "COMPLETED", 10_000, null);
+        redeem(brand, good, g, 20_000, 2_000);
+        redeem(brand, good, g, 20_000, 2_000);
+        long l = campaign(brand, loss, "COMPLETED", 50_000, null);
+        redeem(brand, loss, l, 10_000, 1_000);
+        campaign(brand, quiet, "COMPLETED", 10_000, null);
+        long r = campaign(brand, refunded, "COMPLETED", 10_000, "REFUNDED");
+        redeem(brand, refunded, r, 20_000, 2_000);
+
+        // 0 keeps everyone with a completed campaign, even with no redemption, and leaves out the rest.
+        assertThat(ids(criteria().location(town).minRedemptions(0L).build()))
+                .containsExactlyInAnyOrder(good, loss, quiet, refunded).doesNotContain(none);
+        assertThat(ids(criteria().location(town).minRedemptions(2L).build())).containsExactly(good);
+        // ROI needs a redemption and something the brand paid: the quiet and refunded creators show '—'.
+        assertThat(ids(criteria().location(town).minRoi(BigDecimal.ZERO).build())).containsExactly(good);
+        // The filter compares the same rounded figure the result shows (185.7).
+        assertThat(ids(criteria().location(town).minRoi(new BigDecimal("185.7")).build())).containsExactly(good);
+        assertThat(ids(criteria().location(town).minRoi(new BigDecimal("185.75")).build())).isEmpty();
+        assertThat(service.search(brand, criteria().location(town).minRedemptions(0L).build()).items())
+                .filteredOn(i -> i.creatorId() == refunded || i.creatorId() == quiet)
+                .allSatisfy(item -> assertThat(item.roi()).isNull());
     }
 
     @Test
@@ -274,6 +334,39 @@ class CreatorSearchServiceImplIT {
                 INSERT INTO social_account (creator_id, platform, external_id, status, followers, engagement_rate)
                 VALUES (?, ?, ?, ?, ?, ?::numeric)
                 """, creatorId, platform, UUID.randomUUID().toString(), status, followers, engagement);
+    }
+
+    private long campaign(long brand, long creator, String status, long agreedCents, String moneyOutcome) {
+        return jdbc.queryForObject("""
+                INSERT INTO campaign (brand_id, creator_id, name, status, price_offered_cents, agreed_price_cents,
+                                      start_date, last_posting_date, money_outcome)
+                VALUES (?, ?, 'Summer burgers', ?, ?, ?, current_date - 10, current_date - 3, ?)
+                RETURNING id
+                """, Long.class, brand, creator, status, agreedCents, agreedCents, moneyOutcome);
+    }
+
+    /** A redemption at the till: the bill before the discount, and the discount given. */
+    private void redeem(long brand, long creator, long campaign, long billCents, long discountCents) {
+        long offer = jdbc.queryForObject("""
+                INSERT INTO offer (campaign_id, discount_percent, expires_at)
+                VALUES (?, 10, now() + interval '30 days')
+                ON CONFLICT (campaign_id) DO UPDATE SET discount_percent = EXCLUDED.discount_percent
+                RETURNING id
+                """, Long.class, campaign);
+        long branch = jdbc.queryForObject(
+                "INSERT INTO branch (brand_id, name, location) VALUES (?, 'Hamra', 'Beirut') RETURNING id",
+                Long.class, brand);
+        long claim = jdbc.queryForObject("""
+                INSERT INTO offer_claim (offer_id, phone_enc, phone_hash, consent_at, qr_token, status)
+                VALUES (?, ?, ?, now(), ?, 'REDEEMED')
+                RETURNING id
+                """, Long.class, offer, new byte[] {1}, UUID.randomUUID().toString().replace("-", ""),
+                UUID.randomUUID().toString().replace("-", ""));
+        jdbc.update("""
+                INSERT INTO redemption (claim_id, offer_id, campaign_id, creator_id, brand_id, branch_id,
+                                        bill_cents, discount_cents)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """, claim, offer, campaign, creator, brand, branch, billCents, discountCents);
     }
 
     private static Builder criteria() {
