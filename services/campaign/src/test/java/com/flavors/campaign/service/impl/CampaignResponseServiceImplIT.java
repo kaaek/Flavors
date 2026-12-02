@@ -14,6 +14,9 @@ import com.flavors.exception.SocialAccountDisconnectedException;
 import com.flavors.exception.ValidationFailedException;
 import com.flavors.repository.AppUserRepository;
 import com.flavors.campaign.service.CampaignResponseService;
+import com.flavors.campaign.api.CampaignFacade;
+import com.flavors.campaign.service.AdminCampaignService;
+import com.flavors.campaign.service.CampaignCancellationService;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -27,6 +30,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -47,6 +52,15 @@ class CampaignResponseServiceImplIT {
 
     @Autowired
     CampaignResponseService service;
+
+    @Autowired
+    CampaignFacade campaignFacade;
+
+    @Autowired
+    CampaignCancellationService cancellations;
+
+    @Autowired
+    AdminCampaignService adminCampaigns;
 
     @Autowired
     AppUserRepository users;
@@ -99,7 +113,12 @@ class CampaignResponseServiceImplIT {
     }
 
     private void makeOverdue(long campaign) {
-        jdbc.update("UPDATE campaign SET response_deadline = now() - interval '1 minute' WHERE id = ?", campaign);
+        jdbc.update("""
+                UPDATE campaign SET
+                    response_deadline = now() - interval '1 minute',
+                    brand_response_deadline = now() - interval '1 minute'
+                WHERE id = ?
+                """, campaign);
     }
 
     private String statusOf(long campaign) {
@@ -196,7 +215,7 @@ class CampaignResponseServiceImplIT {
 
     // TC-F4.1.4
     @Test
-    void anApprovedCounterOfferAwaitsPaymentAtTheNewPriceAndDeliverables() {
+    void confirmationMakesAnApprovedCounterOfferPayableAtTheAgreedTerms() {
         long brand = newBrand();
         long lara = newCreator();
         long campaign = openRequest(brand, lara);
@@ -209,7 +228,22 @@ class CampaignResponseServiceImplIT {
 
         service.approveCounterOffer(brand, campaign);
 
+        assertThat(statusOf(campaign)).isEqualTo("AWAITING_CREATOR_RECONFIRMATION");
+        assertThat(campaignFacade.payability(brand, campaign, Instant.now()).payable()).isFalse();
+        assertThat(campaignFacade.activate(campaign, Long.MAX_VALUE, 65_000L).reason())
+                .isEqualTo("NOT_AWAITING_PAYMENT");
+        assertThat(jdbc.queryForMap("SELECT accepted_at, payment_deadline FROM campaign WHERE id = ?", campaign))
+                .containsEntry("accepted_at", null).containsEntry("payment_deadline", null);
+        service.confirmCounterOffer(lara, campaign);
+
         assertThat(statusOf(campaign)).isEqualTo("AWAITING_PAYMENT");
+        assertThat(campaignFacade.payability(brand, campaign, Instant.now()).payable()).isTrue();
+        assertThat(jdbc.queryForObject("""
+                SELECT payment_deadline = accepted_at + interval '72 hours' FROM campaign WHERE id = ?
+                """, Boolean.class, campaign)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM escrow_payment WHERE campaign_id = ?", Long.class, campaign))
+                .isZero();
+        assertThat(auditCount("COUNTER_OFFER_CONFIRMED", campaign)).isEqualTo(1);
         assertThat(agreedPriceOf(campaign)).isEqualTo(65_000L);
         List<Map<String, Object>> deliverables = jdbc.queryForList(
                 "SELECT platform, type, count FROM campaign_deliverable WHERE campaign_id = ?", campaign);
@@ -220,6 +254,56 @@ class CampaignResponseServiceImplIT {
         assertThat(auditCount("COUNTER_OFFER_SUBMITTED", campaign)).isEqualTo(1);
         assertThat(auditCount("COUNTER_OFFER_APPROVED", campaign)).isEqualTo(1);
         assertThat(notificationCount(lara, campaign, "COUNTER_OFFER_APPROVED")).isEqualTo(1);
+    }
+
+    @Test
+    void silenceAfterApprovalExpiresWithoutStartingPayment() {
+        long brand = newBrand();
+        long creator = newCreator();
+        long campaign = openRequest(brand, creator);
+        service.submitCounterOffer(creator, campaign, new CounterOfferRequest(65_000L, null));
+        service.approveCounterOffer(brand, campaign);
+        jdbc.update("UPDATE campaign SET reconfirmation_deadline = now() - interval '1 second' WHERE id = ?", campaign);
+
+        service.expireOverdueCampaignResponses();
+        assertThat(statusOf(campaign)).isEqualTo("EXPIRED");
+        assertThatThrownBy(() -> service.confirmCounterOffer(creator, campaign))
+                .isInstanceOf(CampaignResponseStateException.class);
+        assertThat(campaignFacade.payability(brand, campaign, Instant.now()).payable()).isFalse();
+        assertThat(notificationCount(creator, campaign, "CAMPAIGN_RESPONSE_EXPIRED")).isEqualTo(1);
+        assertThat(notificationCount(brand, campaign, "CAMPAIGN_RESPONSE_EXPIRED")).isEqualTo(1);
+    }
+
+    @Test
+    void onlyTheAssignedCreatorCanConfirmOrRefuseAndAnEarlierDraftIsPrivate() {
+        long brand = newBrand();
+        long creator = newCreator();
+        long otherCreator = newCreator();
+        long campaign = openRequest(brand, creator);
+        jdbc.update("UPDATE campaign SET status = 'DRAFT' WHERE id = ?", campaign);
+        assertThatThrownBy(() -> service.confirmCounterOffer(creator, campaign))
+                .isInstanceOf(CampaignNotFoundException.class);
+        assertThatThrownBy(() -> service.refuseCounterOffer(creator, campaign))
+                .isInstanceOf(CampaignNotFoundException.class);
+
+        jdbc.update("UPDATE campaign SET status = 'AWAITING_CREATOR_RESPONSE' WHERE id = ?", campaign);
+        service.submitCounterOffer(creator, campaign, new CounterOfferRequest(65_000L, null));
+        service.approveCounterOffer(brand, campaign);
+        assertThatThrownBy(() -> service.confirmCounterOffer(otherCreator, campaign))
+                .isInstanceOf(CampaignNotFoundException.class);
+        assertThatThrownBy(() -> service.refuseCounterOffer(otherCreator, campaign))
+                .isInstanceOf(CampaignNotFoundException.class);
+        assertThatThrownBy(() -> service.submitCounterOffer(creator, campaign, new CounterOfferRequest(70_000L, null)))
+                .isInstanceOf(CampaignResponseStateException.class);
+
+        service.refuseCounterOffer(creator, campaign);
+        assertThat(statusOf(campaign)).isEqualTo("DECLINED");
+        assertThat(agreedPriceOf(campaign)).isEqualTo(65_000L);
+        assertThat(campaignFacade.payability(brand, campaign, Instant.now()).payable()).isFalse();
+        assertThat(auditCount("COUNTER_OFFER_CONFIRMED", campaign)).isZero();
+        assertThat(auditCount("COUNTER_OFFER_REFUSED", campaign)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM escrow_payment WHERE campaign_id = ?", Long.class, campaign))
+                .isZero();
     }
 
     // TC-F4.1.5
@@ -406,6 +490,98 @@ class CampaignResponseServiceImplIT {
 
     // ---- two calls on the same campaign at once: exactly one wins, and the final state agrees with it ----
 
+    @ParameterizedTest
+    @ValueSource(strings = {"approve", "decline", "confirm"})
+    void aLateDecisionCannotBeatExpiry(String action) throws Exception {
+        long brand = newBrand();
+        long creator = newCreator();
+        long campaign = openRequest(brand, creator);
+        service.submitCounterOffer(creator, campaign, new CounterOfferRequest(65_000L, null));
+        if (action.equals("confirm")) {
+            service.approveCounterOffer(brand, campaign);
+            jdbc.update("UPDATE campaign SET reconfirmation_deadline = ? WHERE id = ?",
+                    Timestamp.from(Instant.now().minusSeconds(1)), campaign);
+        } else {
+            jdbc.update("UPDATE campaign SET brand_response_deadline = ? WHERE id = ?",
+                    Timestamp.from(Instant.now().minusSeconds(1)), campaign);
+        }
+        Runnable decision = switch (action) {
+            case "approve" -> () -> service.approveCounterOffer(brand, campaign);
+            case "decline" -> () -> service.declineCounterOffer(brand, campaign);
+            default -> () -> service.confirmCounterOffer(creator, campaign);
+        };
+
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            CountDownLatch start = new CountDownLatch(1);
+            var decisionResult = pool.submit(attempt(start, decision));
+            var expiry = pool.submit(attempt(start, service::expireOverdueCampaignResponses));
+            start.countDown();
+            assertThat(decisionResult.get(30, TimeUnit.SECONDS)).isFalse();
+            expiry.get(30, TimeUnit.SECONDS);
+        }
+        assertThat(statusOf(campaign)).isEqualTo("EXPIRED");
+        assertThat(auditCount("CAMPAIGN_RESPONSE_EXPIRED", campaign)).isEqualTo(1);
+        assertThat(auditCount("COUNTER_OFFER_CONFIRMED", campaign)).isZero();
+        assertThat(auditCount("COUNTER_OFFER_DECLINED", campaign)).isZero();
+        assertThat(auditCount("COUNTER_OFFER_APPROVED", campaign)).isEqualTo(action.equals("confirm") ? 1 : 0);
+        assertThat(campaignFacade.payability(brand, campaign, Instant.now()).payable()).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"CANCELLED", "REMOVED"})
+    void confirmationAndCampaignClosureSerializeOnTheSameRow(String terminalStatus) throws Exception {
+        long brand = newBrand();
+        long creator = newCreator();
+        long campaign = openRequest(brand, creator);
+        service.submitCounterOffer(creator, campaign, new CounterOfferRequest(65_000L, null));
+        service.approveCounterOffer(brand, campaign);
+        long admin = users.save(new AppUser(UUID.randomUUID() + "@test.local", "{noop}hash", Role.ADMIN)).getId();
+        Runnable close = terminalStatus.equals("CANCELLED")
+                ? () -> cancellations.cancel(CampaignCancellationService.Side.BRAND, brand, campaign,
+                        UUID.randomUUID().toString())
+                : () -> adminCampaigns.remove(campaign, admin, "Removed during negotiation");
+
+        boolean confirmed;
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            CountDownLatch start = new CountDownLatch(1);
+            var confirm = pool.submit(attempt(start, () -> service.confirmCounterOffer(creator, campaign)));
+            var closure = pool.submit(attempt(start, close));
+            start.countDown();
+            confirmed = confirm.get(30, TimeUnit.SECONDS);
+            assertThat(closure.get(30, TimeUnit.SECONDS)).isTrue();
+        }
+        assertThat(statusOf(campaign)).isEqualTo(terminalStatus);
+        assertThat(auditCount("COUNTER_OFFER_CONFIRMED", campaign)).isEqualTo(confirmed ? 1 : 0);
+        assertThat(notificationCount(brand, campaign, "CAMPAIGN_ACCEPTED")).isEqualTo(confirmed ? 1 : 0);
+        assertThat(campaignFacade.payability(brand, campaign, Instant.now()).payable()).isFalse();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM escrow_payment WHERE campaign_id = ?", Long.class, campaign))
+                .isZero();
+    }
+
+    @Test
+    void concurrentConfirmationsStartTimerBOnce() throws Exception {
+        long brand = newBrand();
+        long creator = newCreator();
+        long campaign = openRequest(brand, creator);
+        service.submitCounterOffer(creator, campaign, new CounterOfferRequest(65_000L, null));
+        service.approveCounterOffer(brand, campaign);
+
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            CountDownLatch start = new CountDownLatch(1);
+            var first = pool.submit(attempt(start, () -> service.confirmCounterOffer(creator, campaign)));
+            var second = pool.submit(attempt(start, () -> service.confirmCounterOffer(creator, campaign)));
+            start.countDown();
+            assertThat(first.get(30, TimeUnit.SECONDS) ^ second.get(30, TimeUnit.SECONDS)).isTrue();
+        }
+        assertThat(statusOf(campaign)).isEqualTo("AWAITING_PAYMENT");
+        assertThat(auditCount("COUNTER_OFFER_CONFIRMED", campaign)).isEqualTo(1);
+        assertThat(notificationCount(brand, campaign, "CAMPAIGN_ACCEPTED")).isEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT message FROM notification
+                WHERE user_id = ? AND campaign_id = ? AND type = 'CAMPAIGN_ACCEPTED'
+                """, String.class, brand, campaign)).contains("Payment is now available.");
+    }
+
     /** Runs the call when the start signal comes; true if it went through, false if the campaign refused it. */
     private static Callable<Boolean> attempt(CountDownLatch start, Runnable call) {
         return () -> {
@@ -461,7 +637,7 @@ class CampaignResponseServiceImplIT {
                 boolean declined = decline.get(30, TimeUnit.SECONDS);
 
                 assertThat(approved ^ declined).as("exactly one of approve and decline goes through").isTrue();
-                assertThat(statusOf(campaign)).isEqualTo(approved ? "AWAITING_PAYMENT" : "DECLINED");
+                assertThat(statusOf(campaign)).isEqualTo(approved ? "AWAITING_CREATOR_RECONFIRMATION" : "DECLINED");
                 // The creator is told about the decision that really happened, and only that one.
                 assertThat(notificationCount(lara, campaign, "COUNTER_OFFER_DECLINED")).isEqualTo(declined ? 1 : 0);
                 assertThat(notificationCount(lara, campaign, "COUNTER_OFFER_APPROVED")).isEqualTo(approved ? 1 : 0);

@@ -72,6 +72,28 @@ class RestCampaignFacadeTest {
     }
 
     @Test
+    void mapsAnUnconfirmedCampaignToNonPayableAndRefusedActivation() {
+        answer("payability", 200, """
+                {"payable":false,"status":"AWAITING_CREATOR_RECONFIRMATION","agreedPriceCents":20003,
+                 "paymentDeadline":null,"brandId":7,"creatorId":9,"name":"Lunch","campaignVersion":11}
+                """);
+        answer("activation", 200, """
+                {"outcome":"REFUSED","reason":"NOT_AWAITING_PAYMENT",
+                 "status":"AWAITING_CREATOR_RECONFIRMATION","campaignVersion":11}
+                """);
+
+        var state = campaigns.payability(7, 42, Instant.EPOCH);
+        assertThat(state.status()).isEqualTo(CampaignStatus.AWAITING_CREATOR_RECONFIRMATION);
+        assertThat(state.payable()).isFalse();
+        assertThat(state.paymentDeadline()).isNull();
+
+        var activation = campaigns.activate(42, 10, 20003);
+        assertThat(activation.outcome()).isEqualTo(ActivationResult.Outcome.REFUSED);
+        assertThat(activation.reason()).isEqualTo("NOT_AWAITING_PAYMENT");
+        assertThat(activation.status()).isEqualTo(CampaignStatus.AWAITING_CREATOR_RECONFIRMATION);
+    }
+
+    @Test
     void distinguishesMissingCampaignsFromUnavailableDecisions() {
         answer("payability", 404, "");
         answer("activation", 200, "");

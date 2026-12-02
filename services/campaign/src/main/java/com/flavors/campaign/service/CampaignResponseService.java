@@ -24,5 +24,9 @@ public interface CampaignResponseService {
 
     void declineCounterOffer(Long brandId, Long campaignId);
 
+    void confirmCounterOffer(Long creatorId, Long campaignId);
+
+    void refuseCounterOffer(Long creatorId, Long campaignId);
+
     int expireOverdueCampaignResponses();
 }

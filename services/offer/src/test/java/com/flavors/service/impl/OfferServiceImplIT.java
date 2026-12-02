@@ -258,7 +258,8 @@ class OfferServiceImplIT {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"ACTIVE", "COMPLETED", "CANCELLED", "REJECTED", "DISPUTED", "EXPIRED", "DECLINED"})
+    @ValueSource(strings = {"ACTIVE", "COMPLETED", "CANCELLED", "REJECTED", "DISPUTED", "EXPIRED", "DECLINED",
+            "AWAITING_CREATOR_RECONFIRMATION"})
     void ineligibleCampaignsRejectNewAndUpdatedSuggestions(String campaignStatus) throws Exception {
         long creator = creator();
         Brand brand = brand();
@@ -278,6 +279,8 @@ class OfferServiceImplIT {
         mvc.perform(suggestionPut(path, token, body)).andExpect(status().isConflict());
         assertThat(suggestionCount(campaign)).isEqualTo(1);
         mvc.perform(get(path).header("Authorization", token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.text").value("Original text"));
+        mvc.perform(get(suggestionPath("brand", campaign)).header("Authorization", bearer(brand.id(), "BRAND")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.text").value("Original text"));
     }
 
@@ -588,6 +591,27 @@ class OfferServiceImplIT {
             assertThat(offer.discountPercent()).isEqualTo(22);
             assertThat(offer.editable()).isFalse();
         });
+    }
+
+    @Test
+    void creatorReconfirmationBlocksCreationAndKeepsExistingOffersReadOnly() {
+        Brand brand = brand("Hamra");
+        long creator = creator();
+        long existing = draft(brand, creator);
+        long missing = draft(brand, creator);
+        service.save(brand.id, existing, minimal(20));
+        setStatus(existing, "AWAITING_CREATOR_RECONFIRMATION");
+        setStatus(missing, "AWAITING_CREATOR_RECONFIRMATION");
+
+        assertThatThrownBy(() -> service.save(brand.id, existing, minimal(50))).isInstanceOf(OfferLockedException.class);
+        assertThatThrownBy(() -> service.save(brand.id, missing, minimal(50))).isInstanceOf(OfferLockedException.class);
+        assertThat(service.get(brand.id, missing)).isEmpty();
+        assertThat(service.get(brand.id, existing)).hasValueSatisfying(offer -> {
+            assertThat(offer.discountPercent()).isEqualTo(20);
+            assertThat(offer.editable()).isFalse();
+            assertThat(offer.state()).isEqualTo(OfferState.NOT_LIVE_YET);
+        });
+        assertThat(service.listLiveForCreator(creator)).isEmpty();
     }
 
     @Test

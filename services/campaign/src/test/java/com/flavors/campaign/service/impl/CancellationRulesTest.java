@@ -22,7 +22,9 @@ class CancellationRulesTest {
     private static final LocalDate TODAY = LocalDate.parse("2026-12-10");
 
     @ParameterizedTest
-    @EnumSource(value = CampaignStatus.class, names = {"DRAFT", "AWAITING_CREATOR_RESPONSE", "COUNTERED"})
+    @EnumSource(value = CampaignStatus.class, names = {
+            "DRAFT", "AWAITING_CREATOR_RESPONSE", "COUNTERED", "AWAITING_CREATOR_RECONFIRMATION"
+    })
     void theBrandCancelsFreelyBeforeTheCreatorAcceptsAndIsNotCharged(CampaignStatus status) { // FR-F9.1, EX-F9.1.1
         Plan plan = CancellationRules.plan(campaign(status, "2026-12-20", "2026-12-30"), Side.BRAND, TODAY);
 
@@ -35,7 +37,9 @@ class CancellationRulesTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = CampaignStatus.class, names = {"AWAITING_CREATOR_RESPONSE", "COUNTERED"})
+    @EnumSource(value = CampaignStatus.class, names = {
+            "AWAITING_CREATOR_RESPONSE", "COUNTERED", "AWAITING_CREATOR_RECONFIRMATION"
+    })
     void theCreatorCannotCancelARequestSheHasNotAcceptedYet(CampaignStatus status) {
         Plan plan = CancellationRules.plan(campaign(status, "2026-12-20", "2026-12-30"), Side.CREATOR, TODAY);
 

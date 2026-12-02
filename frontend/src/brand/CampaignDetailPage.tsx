@@ -18,6 +18,7 @@ import { showsDispute } from '../api/disputes'
 import { DisputePanel } from '../dispute/DisputePanel'
 import { Icon } from '../layout/Icon'
 import { useFetchWith } from '../layout/useFetch'
+import { deadlineElapsed, useDeadlineElapsed } from '../lib/useDeadlineElapsed'
 import { LOCALE } from '../lib/locale'
 import { formatUSD } from '../lib/money'
 import { redirectTo } from '../lib/redirect'
@@ -54,7 +55,12 @@ function CampaignDetail({ campaignId }: { campaignId: number }) {
   const [decisionError, setDecisionError] = useState<string | null>(null)
   const [isDeciding, setIsDeciding] = useState(false)
 
-  const campaignStatus = result.status === 'ready' ? result.data.status : null
+  const [campaignOverride, setCampaignOverride] = useState<Campaign | null>(null)
+  const override = campaignOverride?.id === campaignId ? campaignOverride : null
+  const current = override ?? (result.status === 'ready' ? result.data : null)
+  const campaignStatus = current?.status
+  const brandDeadline = campaignStatus === 'COUNTERED' ? current?.brandResponseDeadline : null
+  const brandWindowClosed = useDeadlineElapsed(brandDeadline)
 
   useEffect(() => {
     if (campaignStatus !== 'COUNTERED') {
@@ -87,7 +93,6 @@ function CampaignDetail({ campaignId }: { campaignId: number }) {
       cancelled = true
     }
   }, [campaignId, campaignStatus])
-  const [campaignOverride, setCampaignOverride] = useState<Campaign | null>(null)
   const refreshCampaign = useCallback(() => {
     void getCampaign(campaignId)
       .then(setCampaignOverride)
@@ -95,22 +100,35 @@ function CampaignDetail({ campaignId }: { campaignId: number }) {
   }, [campaignId])
   const [paying, setPaying] = useState(false)
   const [payError, setPayError] = useState<string | null>(null)
-  // An override belongs to the campaign it was loaded for: after opening another campaign, or when a late answer
-  // about the previous one arrives, it no longer applies.
-  const override = campaignOverride?.id === campaignId ? campaignOverride : null
-  const current = override ?? (result.status === 'ready' ? result.data : null)
-  const awaitingPayment = current ? isAwaitingPayment(current.status) : false
+  const shouldRefresh = current
+    ? isAwaitingPayment(current.status) ||
+      current.status === 'AWAITING_CREATOR_RESPONSE' ||
+      current.status === 'COUNTERED' ||
+      current.status === 'AWAITING_CREATOR_RECONFIRMATION'
+    : false
 
   // The provider's answer can arrive after this page opened, so the escrow is checked again every 30 seconds.
   useEffect(() => {
-    if (!awaitingPayment) return
+    if (!shouldRefresh || isDeciding) return
+    let cancelled = false
+    let pending = false
     const timer = window.setInterval(() => {
+      if (pending) return
+      pending = true
       getCampaign(campaignId)
-        .then(setCampaignOverride)
+        .then((fresh) => {
+          if (!cancelled) setCampaignOverride(fresh)
+        })
         .catch(() => undefined)
+        .finally(() => {
+          pending = false
+        })
     }, 30_000)
-    return () => window.clearInterval(timer)
-  }, [awaitingPayment, campaignId])
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [shouldRefresh, campaignStatus, isDeciding, campaignId])
 
   /** Starts the hosted payment with a new key per click, then sends the payer to the provider's page. */
   async function pay() {
@@ -136,6 +154,7 @@ function CampaignDetail({ campaignId }: { campaignId: number }) {
   }
 
   async function decideCounterOffer(action: 'approve' | 'decline') {
+    if (isDeciding || !current || deadlineElapsed(brandDeadline)) return
     setIsDeciding(true)
     setDecisionError(null)
 
@@ -146,6 +165,10 @@ function CampaignDetail({ campaignId }: { campaignId: number }) {
         await declineCounterOffer(campaignId)
       }
 
+      setCampaignOverride({
+        ...current,
+        status: action === 'approve' ? 'AWAITING_CREATOR_RECONFIRMATION' : 'DECLINED',
+      })
       const updatedCampaign = await getCampaign(campaignId)
       setCampaignOverride(updatedCampaign)
       setCounterOffer(null)
@@ -155,6 +178,7 @@ function CampaignDetail({ campaignId }: { campaignId: number }) {
           ? (error.problem.errors?.reason ?? error.message)
           : 'Could not process the counter-offer. Please try again.',
       )
+      if (error instanceof ApiError && error.status === 409) refreshCampaign()
     } finally {
       setIsDeciding(false)
     }
@@ -264,10 +288,26 @@ function CampaignDetail({ campaignId }: { campaignId: number }) {
           </div>
         </section>
       )}
+      {campaign.status === 'AWAITING_CREATOR_RECONFIRMATION' && (
+        <section className="fl-card fl-section fl-stack">
+          <h2>Waiting for creator re-confirmation</h2>
+          <p>You can pay after the creator confirms the approved terms.</p>
+          {campaign.reconfirmationDeadline && (
+            <p>
+              Creator re-confirmation due {when.format(new Date(campaign.reconfirmationDeadline))}
+            </p>
+          )}
+        </section>
+      )}
+
       {campaign.status === 'COUNTERED' && (
         <section className="fl-card fl-section fl-stack">
           <h2 className="fl-card__title">Creator counter-offer</h2>
 
+          {campaign.brandResponseDeadline && (
+            <p>Respond by {when.format(new Date(campaign.brandResponseDeadline))}</p>
+          )}
+          {brandWindowClosed && <p>The brand response deadline has passed.</p>}
           {counterOfferLoading && <p>Loading counter-offer...</p>}
 
           {counterOfferError && (
@@ -303,7 +343,7 @@ function CampaignDetail({ campaignId }: { campaignId: number }) {
                 <button
                   className="fl-btn fl-btn--primary"
                   type="button"
-                  disabled={isDeciding}
+                  disabled={isDeciding || brandWindowClosed}
                   onClick={() => void decideCounterOffer('approve')}
                 >
                   {isDeciding ? 'Processing...' : 'Approve counter-offer'}
@@ -312,7 +352,7 @@ function CampaignDetail({ campaignId }: { campaignId: number }) {
                 <button
                   className="fl-btn fl-btn--outline"
                   type="button"
-                  disabled={isDeciding}
+                  disabled={isDeciding || brandWindowClosed}
                   onClick={() => void decideCounterOffer('decline')}
                 >
                   {isDeciding ? 'Processing...' : 'Decline counter-offer'}

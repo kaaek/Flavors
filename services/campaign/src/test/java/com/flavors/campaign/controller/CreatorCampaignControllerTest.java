@@ -84,6 +84,8 @@ void aCreatorCanViewTheirCampaignDetails() throws Exception {
                     false,
                     null,
                     null,
+                    null,
+                    null,
                     60000L,
                     null,
                     null,

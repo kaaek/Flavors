@@ -54,6 +54,7 @@ public final class CampaignTestFactory {
 
         ReflectionTestUtils.setField(
                 campaign, "status", CampaignStatus.COUNTERED);
+        ReflectionTestUtils.setField(campaign, "brandResponseDeadline", campaign.getResponseDeadline());
 
         return campaign;
     }

@@ -151,9 +151,17 @@ public interface CampaignRepository extends JpaRepository<Campaign, Long> {
             + "order by c.paymentDeadline")
     List<Long> findOverduePaymentIds(@Param("status") CampaignStatus status, @Param("now") Instant now);
 
-    /** Timer A: the ids of requests in these statuses whose response deadline has passed, oldest first. */
-    @Query("select c.id from Campaign c where c.status in :statuses and c.responseDeadline <= :now "
-            + "order by c.responseDeadline")
+    /** Timer A: the ids of requests whose current phase deadline has passed. */
+    @Query("""
+            select c.id from Campaign c where c.status in :statuses and (
+                (c.status = com.flavors.campaign.api.CampaignStatus.AWAITING_CREATOR_RESPONSE
+                    and c.responseDeadline <= :now) or
+                (c.status = com.flavors.campaign.api.CampaignStatus.COUNTERED
+                    and c.brandResponseDeadline <= :now) or
+                (c.status = com.flavors.campaign.api.CampaignStatus.AWAITING_CREATOR_RECONFIRMATION
+                    and c.reconfirmationDeadline <= :now)
+            )
+            """)
     List<Long> findOverdueResponseIds(@Param("statuses") Collection<CampaignStatus> statuses,
                                       @Param("now") Instant now);
 

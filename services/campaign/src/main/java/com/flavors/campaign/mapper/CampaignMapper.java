@@ -37,6 +37,8 @@ public class CampaignMapper {
                 campaign.isScreenshotsRequired(),
                 campaign.getSentAt(),
                 campaign.getResponseDeadline(),
+                campaign.getBrandResponseDeadline(),
+                campaign.getReconfirmationDeadline(),
                 campaign.getAgreedPriceCents(),
                 campaign.getPaymentDeadline(),
                 campaign.getAcceptedAt(),

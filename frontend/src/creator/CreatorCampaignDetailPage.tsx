@@ -4,6 +4,8 @@ import { OfferSuggestionSection } from '../campaigns/OfferSuggestionSection'
 import { Link, useParams } from 'react-router-dom'
 import {
   acceptCreatorCampaign,
+  confirmCreatorCounterOffer,
+  refuseCreatorCounterOffer,
   rejectCreatorCampaign,
   submitCreatorCounterOffer,
   getCreatorCampaign,
@@ -16,6 +18,7 @@ import {
 import { ApiError } from '../api/client'
 import { Icon } from '../layout/Icon'
 import { useFetchWith } from '../layout/useFetch'
+import { deadlineElapsed, useDeadlineElapsed } from '../lib/useDeadlineElapsed'
 import { LOCALE } from '../lib/locale'
 import { formatUSD } from '../lib/money'
 import { parseUSDToCents } from '../lib/moneyInput'
@@ -86,36 +89,65 @@ function CreatorCampaignDetail({ campaignId }: { campaignId: number }) {
       .catch(() => undefined)
   }, [campaignId])
   const current = refreshed ?? (result.status === 'ready' ? result.data : null)
-  const awaitingPayment = current ? isAwaitingPayment(statusOverride ?? current.status) : false
+  const phase = statusOverride ?? current?.status
+  const reconfirmationDeadline =
+    phase === 'AWAITING_CREATOR_RECONFIRMATION' ? current?.reconfirmationDeadline : null
+  const reconfirmationClosed = useDeadlineElapsed(reconfirmationDeadline)
+  const shouldRefresh =
+    phase === 'COUNTERED' ||
+    phase === 'AWAITING_CREATOR_RECONFIRMATION' ||
+    (phase !== undefined && isAwaitingPayment(phase))
   useEffect(() => {
-    if (!awaitingPayment) return
+    if (!shouldRefresh || busy) return
+    let cancelled = false
+    let pending = false
     const timer = window.setInterval(() => {
+      if (pending) return
+      pending = true
       getCreatorCampaign(campaignId)
         .then((fresh) => {
-          setRefreshed(fresh)
-          setStatusOverride(null)
+          if (!cancelled) {
+            setRefreshed(fresh)
+            setStatusOverride(null)
+          }
         })
         .catch(() => undefined)
+        .finally(() => {
+          pending = false
+        })
     }, 30_000)
-    return () => window.clearInterval(timer)
-  }, [awaitingPayment, campaignId])
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [shouldRefresh, phase, busy, campaignId])
 
-  async function respond(action: 'accept' | 'reject') {
+  async function respond(action: 'accept' | 'reject' | 'confirm' | 'refuse') {
+    if (busy) return
+    if ((action === 'confirm' || action === 'refuse') && deadlineElapsed(reconfirmationDeadline))
+      return
     setBusy(true)
     setError(null)
     setMessage(null)
 
     try {
-      if (action === 'accept') {
-        await acceptCreatorCampaign(campaignId)
+      if (action === 'accept' || action === 'confirm') {
+        if (action === 'confirm') await confirmCreatorCounterOffer(campaignId)
+        else await acceptCreatorCampaign(campaignId)
         setStatusOverride('AWAITING_PAYMENT')
-        setMessage('Campaign accepted successfully.')
+        setMessage(
+          action === 'confirm' ? 'Approved terms confirmed.' : 'Campaign accepted successfully.',
+        )
         void getCreatorCampaign(campaignId)
           .then((fresh) => {
             setRefreshed(fresh)
             setStatusOverride(null)
           })
           .catch(() => undefined)
+      } else if (action === 'refuse') {
+        await refuseCreatorCounterOffer(campaignId)
+        setStatusOverride('DECLINED')
+        setMessage('Approved terms declined.')
       } else {
         await rejectCreatorCampaign(campaignId)
         setStatusOverride('REJECTED')
@@ -123,6 +155,7 @@ function CreatorCampaignDetail({ campaignId }: { campaignId: number }) {
       }
     } catch (e) {
       setError(messageOf(e))
+      if (e instanceof ApiError && e.status === 409) refreshCampaign()
     } finally {
       setBusy(false)
     }
@@ -170,6 +203,7 @@ function CreatorCampaignDetail({ campaignId }: { campaignId: number }) {
       })
 
       setStatusOverride('COUNTERED')
+      refreshCampaign()
       setMessage('Your counter-offer was submitted successfully.')
       setPrice('')
       setChangeDeliverables(false)
@@ -368,6 +402,45 @@ function CreatorCampaignDetail({ campaignId }: { campaignId: number }) {
           refreshKey={`${campaign.status}:${campaign.updatedAt}`}
           onChanged={refreshCampaign}
         />
+      )}
+
+      {campaign.status === 'COUNTERED' && (
+        <section className="fl-card fl-section">
+          <h2>Counter-offer under review</h2>
+          <p>The brand is reviewing your counter-offer.</p>
+          {campaign.brandResponseDeadline && (
+            <p>Brand response due {when.format(new Date(campaign.brandResponseDeadline))}</p>
+          )}
+        </section>
+      )}
+
+      {campaign.status === 'AWAITING_CREATOR_RECONFIRMATION' && (
+        <section className="fl-card fl-section fl-stack">
+          <h2>Re-confirm approved terms</h2>
+          <p>
+            Review the approved price and deliverables above. The brand can pay after you confirm.
+          </p>
+          {campaign.reconfirmationDeadline && (
+            <p>Re-confirm by {when.format(new Date(campaign.reconfirmationDeadline))}</p>
+          )}
+          {reconfirmationClosed && <p>The re-confirmation deadline has passed.</p>}
+          <div className="fl-row">
+            <button
+              className="fl-btn fl-btn--primary"
+              disabled={busy || reconfirmationClosed}
+              onClick={() => void respond('confirm')}
+            >
+              Confirm approved terms
+            </button>
+            <button
+              className="fl-btn fl-btn--outline"
+              disabled={busy || reconfirmationClosed}
+              onClick={() => void respond('refuse')}
+            >
+              Decline approved terms
+            </button>
+          </div>
+        </section>
       )}
 
       {canRespond && (

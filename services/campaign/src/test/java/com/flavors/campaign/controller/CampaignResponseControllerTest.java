@@ -3,7 +3,6 @@ package com.flavors.campaign.controller;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.then;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -14,6 +13,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import com.flavors.campaign.dto.CounterOfferResponse;
 import com.flavors.campaign.enums.CounterOfferStatus;
 import java.util.List;
+import jakarta.servlet.http.Cookie;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import com.flavors.config.SecurityConfig;
 import com.flavors.dto.CurrentUser;
 import com.flavors.enums.Role;
@@ -45,9 +46,27 @@ class CampaignResponseControllerTest {
     @MockitoBean
     CampaignResponseService service;
 
+    private static MockHttpServletRequestBuilder spaPost(String path) {
+        return post(path).cookie(new Cookie("XSRF-TOKEN", "token")).header("X-XSRF-TOKEN", "token");
+    }
+
+    @Test
+    void onlyTheCreatorCanConfirmOrRefuseApprovedTerms() throws Exception {
+        String base = "/api/creator/campaigns/42/counter-offer/";
+        mvc.perform(spaPost(base + "confirm")).andExpect(status().isUnauthorized());
+        mvc.perform(spaPost(base + "confirm").with(user(KARIM))).andExpect(status().isForbidden());
+        mvc.perform(spaPost(base + "refuse").with(user(KARIM))).andExpect(status().isForbidden());
+        then(service).shouldHaveNoInteractions();
+
+        mvc.perform(spaPost(base + "confirm").with(user(LARA))).andExpect(status().isNoContent());
+        mvc.perform(spaPost(base + "refuse").with(user(LARA))).andExpect(status().isNoContent());
+        then(service).should().confirmCounterOffer(7L, 42L);
+        then(service).should().refuseCounterOffer(7L, 42L);
+    }
+
     @Test
     void aCreatorCanAccept() throws Exception {
-        mvc.perform(post("/api/creator/campaigns/42/accept").with(user(LARA)).with(csrf()))
+        mvc.perform(spaPost("/api/creator/campaigns/42/accept").with(user(LARA)))
                 .andExpect(status().isNoContent());
 
         then(service).should().acceptCampaign(7L, 42L);
@@ -55,7 +74,7 @@ class CampaignResponseControllerTest {
 
     @Test
     void aCreatorCanReject() throws Exception {
-        mvc.perform(post("/api/creator/campaigns/42/reject").with(user(LARA)).with(csrf()))
+        mvc.perform(spaPost("/api/creator/campaigns/42/reject").with(user(LARA)))
                 .andExpect(status().isNoContent());
 
         then(service).should().rejectCampaign(7L, 42L);
@@ -63,8 +82,8 @@ class CampaignResponseControllerTest {
 
     @Test
     void aCreatorCanCounterOffer() throws Exception {
-        mvc.perform(post("/api/creator/campaigns/42/counter-offer")
-                        .with(user(LARA)).with(csrf())
+        mvc.perform(spaPost("/api/creator/campaigns/42/counter-offer")
+                        .with(user(LARA))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"priceCents\": 60000}"))
                 .andExpect(status().isNoContent());
@@ -74,8 +93,8 @@ class CampaignResponseControllerTest {
 
     @Test
     void aNegativeCounterPriceIsRefused() throws Exception {
-        mvc.perform(post("/api/creator/campaigns/42/counter-offer")
-                        .with(user(LARA)).with(csrf())
+        mvc.perform(spaPost("/api/creator/campaigns/42/counter-offer")
+                        .with(user(LARA))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"priceCents\": -5}"))
                 .andExpect(status().isBadRequest());
@@ -85,7 +104,7 @@ class CampaignResponseControllerTest {
 
     @Test
     void aBrandCanApproveTheCounterOffer() throws Exception {
-        mvc.perform(post("/api/brand/campaigns/42/counter-offer/approve").with(user(KARIM)).with(csrf()))
+        mvc.perform(spaPost("/api/brand/campaigns/42/counter-offer/approve").with(user(KARIM)))
                 .andExpect(status().isNoContent());
 
         then(service).should().approveCounterOffer(9L, 42L);
@@ -93,7 +112,7 @@ class CampaignResponseControllerTest {
 
     @Test
     void aBrandCanDeclineTheCounterOffer() throws Exception {
-        mvc.perform(post("/api/brand/campaigns/42/counter-offer/decline").with(user(KARIM)).with(csrf()))
+        mvc.perform(spaPost("/api/brand/campaigns/42/counter-offer/decline").with(user(KARIM)))
                 .andExpect(status().isNoContent());
 
         then(service).should().declineCounterOffer(9L, 42L);
@@ -101,7 +120,7 @@ class CampaignResponseControllerTest {
 
     @Test
     void aBrandCannotAnswerOnBehalfOfACreator() throws Exception {
-        mvc.perform(post("/api/creator/campaigns/42/accept").with(user(KARIM)).with(csrf()))
+        mvc.perform(spaPost("/api/creator/campaigns/42/accept").with(user(KARIM)))
                 .andExpect(status().isForbidden());
 
         then(service).shouldHaveNoInteractions();
@@ -109,7 +128,7 @@ class CampaignResponseControllerTest {
 
     @Test
     void aCreatorCannotApproveHerOwnCounterOffer() throws Exception {
-        mvc.perform(post("/api/brand/campaigns/42/counter-offer/approve").with(user(LARA)).with(csrf()))
+        mvc.perform(spaPost("/api/brand/campaigns/42/counter-offer/approve").with(user(LARA)))
                 .andExpect(status().isForbidden());
 
         then(service).shouldHaveNoInteractions();
@@ -117,7 +136,7 @@ class CampaignResponseControllerTest {
 
     @Test
     void anonymousIsNotLoggedIn() throws Exception {
-        mvc.perform(post("/api/creator/campaigns/42/accept").with(csrf()))
+        mvc.perform(spaPost("/api/creator/campaigns/42/accept"))
                 .andExpect(status().isUnauthorized());
     }
     
@@ -125,7 +144,7 @@ class CampaignResponseControllerTest {
     void anUnknownCampaignIsA404WithAProblemBody() throws Exception {
         willThrow(new CampaignNotFoundException()).given(service).acceptCampaign(7L, 42L);
 
-        mvc.perform(post("/api/creator/campaigns/42/accept").with(user(LARA)).with(csrf()))
+        mvc.perform(spaPost("/api/creator/campaigns/42/accept").with(user(LARA)))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.title").value("Campaign not found"));
     }
@@ -135,7 +154,7 @@ class CampaignResponseControllerTest {
         willThrow(new CampaignResponseStateException("The response deadline for this request has passed."))
                 .given(service).acceptCampaign(7L, 42L);
 
-        mvc.perform(post("/api/creator/campaigns/42/accept").with(user(LARA)).with(csrf()))
+        mvc.perform(spaPost("/api/creator/campaigns/42/accept").with(user(LARA)))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.detail").value("The response deadline for this request has passed."));
     }
