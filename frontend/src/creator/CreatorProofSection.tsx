@@ -9,6 +9,7 @@ import {
   type DeliveryProof,
   type ProofDraftChange,
 } from '../api/proof'
+import type { CampaignStatus } from '../api/campaigns'
 import { getCreatorProofReviews } from '../api/proofReviews'
 import { Icon } from '../layout/Icon'
 import { useFetchWith } from '../layout/useFetch'
@@ -112,6 +113,8 @@ function startingLinks(proof: DeliveryProof): string[] {
 interface Props {
   campaignId: number
   lastPostingDate: string | null
+  /** The campaign's status on the page, which may be newer than the proof that was loaded (e.g. a dispute was opened). */
+  campaignStatus?: CampaignStatus
   onSubmitted: () => void
 }
 
@@ -127,7 +130,7 @@ export function CreatorProofSection(props: Props) {
   return <CampaignProofForm key={props.campaignId} {...props} />
 }
 
-function CampaignProofForm({ campaignId, lastPostingDate, onSubmitted }: Props) {
+function CampaignProofForm({ campaignId, lastPostingDate, campaignStatus, onSubmitted }: Props) {
   const load = useCallback(() => getCreatorProof(campaignId), [campaignId])
   const result = useFetchWith<DeliveryProof>(load)
   // The brand's decisions (EEC-47). If they can't be loaded the form still works; it just shows no decisions.
@@ -170,8 +173,15 @@ function CampaignProofForm({ campaignId, lastPostingDate, onSubmitted }: Props) 
   }
 
   const proof = updated ?? result.data
-  const status = proof.campaignStatus
-  const editable = status === 'ACTIVE' || status === 'CORRECTIONS_REQUESTED'
+  // The page learns of a dispute or cancellation before this section reloads: once the campaign is no longer open for
+  // proof, the form goes away at once instead of offering a send the server would refuse.
+  const isEditable = (value: CampaignStatus) =>
+    value === 'ACTIVE' || value === 'CORRECTIONS_REQUESTED'
+  const status =
+    campaignStatus && isEditable(proof.campaignStatus) && !isEditable(campaignStatus)
+      ? campaignStatus
+      : proof.campaignStatus
+  const editable = isEditable(status)
   const draft = proof.submissions.find((submission) => submission.status === 'DRAFT')
   const versions = submittedVersions(proof)
   const latest = versions[0]

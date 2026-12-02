@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { getEscrow, showsEscrow, type Escrow, type PayoutStatus } from '../api/payments'
 import { EscrowPanel } from './EscrowPanel'
@@ -181,4 +181,32 @@ it('shows manual review warning instead of normal pending status', async () => {
 
   expect(screen.getByText('$200.03')).toBeInTheDocument()
   expect(screen.getByText('$170.03')).toBeInTheDocument()
+})
+
+it('looks again soon while a disputed campaign still shows held money, until it reads frozen', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  try {
+    load
+      .mockResolvedValueOnce(base)
+      .mockResolvedValue({ ...base, status: 'FROZEN', payoutStatus: null })
+    render(
+      <EscrowPanel
+        campaignId={42}
+        viewer="creator"
+        fallbackStatus="HELD"
+        expectFrozen
+        refreshKey="1"
+      />,
+    )
+    expect(await screen.findByRole('status')).toHaveTextContent('Release authorized')
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3_000)
+    })
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Escrow is frozen'))
+    expect(load).toHaveBeenCalledTimes(2)
+  } finally {
+    vi.useRealTimers()
+  }
 })
