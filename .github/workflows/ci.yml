@@ -63,9 +63,9 @@ jobs:
       # Proves the production image still builds; nothing is pushed anywhere.
       - run: docker build -t flavors:ci .
 
-  # Staging gets every merge to develop, but only after all three checks pass.
+  # Railway staging is temporarily disabled pending the microservices deployment strategy.
   deploy-staging:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    if: ${{ false }}
     needs: [backend, frontend, docker]
     runs-on: ubuntu-latest
     environment: staging
