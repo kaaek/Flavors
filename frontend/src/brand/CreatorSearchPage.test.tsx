@@ -82,6 +82,14 @@ it('lists creators, shows missing figures, and links the verified portfolio', as
   expect(screen.getAllByRole('button', { name: 'Save' })).toHaveLength(2)
 })
 
+it('shows previous ROI as a percent and the redemption count (FR-F2.3)', async () => {
+  answers(page([{ ...connected, roi: 150, redemptions: 1234 }]))
+  renderPage()
+
+  expect(await screen.findByText('150%')).toBeInTheDocument()
+  expect(screen.getByText('1,234')).toBeInTheDocument()
+})
+
 it('sends the plain search text after typing, with the first page', async () => {
   const user = userEvent.setup()
   answers(page([connected]))
