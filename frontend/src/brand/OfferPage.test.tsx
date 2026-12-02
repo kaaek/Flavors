@@ -81,6 +81,7 @@ function server(
         return Promise.resolve(campaign)
       // No offer yet: the server answers 204, which apiFetch turns into undefined.
       case `GET ${OFFER}`:
+      case `GET ${OFFER}/suggestion`:
         return Promise.resolve(undefined)
       default:
         return Promise.reject(new Error(`no answer for ${key}`))
@@ -108,6 +109,41 @@ const change = (label: RegExp | string, value: string) =>
 
 beforeEach(() => {
   apiFetchMock.mockReset()
+})
+
+it('shows the creator suggestion as plain text without filling offer terms', async () => {
+  const idea = '<strong>Try a 50% discount.</strong>'
+  server({ [`GET ${OFFER}/suggestion`]: () => ({ text: idea }) })
+  renderPage()
+  expect(
+    await screen.findByRole('region', { name: "Creator's offer suggestion" }),
+  ).toBeInTheDocument()
+  expect(await screen.findByText(idea)).toBeInTheDocument()
+  expect(screen.getByLabelText(/Discount \(%\)/)).toHaveValue('')
+  expect(screen.getByRole('button', { name: 'Save offer' })).toBeEnabled()
+  expect(putBody()).toBeUndefined()
+})
+
+it('shows a useful empty suggestion state', async () => {
+  server()
+  renderPage()
+  expect(await screen.findByText('No offer suggestion has been submitted.')).toBeInTheDocument()
+})
+
+it('lets the brand save the offer when loading the suggestion fails', async () => {
+  server({
+    [`GET ${OFFER}/suggestion`]: () => {
+      throw new Error('Unavailable')
+    },
+    [`PUT ${OFFER}`]: () => saved,
+  })
+  renderPage()
+  expect(await screen.findByText('Could not load the offer suggestion.')).toBeInTheDocument()
+  change(/Discount \(%\)/, '20')
+  change(/Last day it works/, '2030-02-01')
+  fireEvent.click(screen.getByRole('button', { name: 'Save offer' }))
+  expect(await screen.findByText(/Offer saved\./)).toBeInTheDocument()
+  expect(putBody()).toMatchObject({ discountPercent: 20, expiresOn: '2030-02-01' })
 })
 
 // TC-F10.1.1
@@ -322,12 +358,18 @@ it("never shows or saves one campaign's offer on another campaign's page", async
   const campaign43Ready = new Promise<void>((resolve) => {
     release = resolve
   })
+  let releaseOldSuggestion: () => void = () => {}
+  const oldSuggestion = new Promise<{ text: string }>((resolve) => {
+    releaseOldSuggestion = () => resolve({ text: 'Old offer idea' })
+  })
   server({
     [`GET ${OFFER}`]: () => saved,
+    [`GET ${OFFER}/suggestion`]: () => oldSuggestion,
     'GET /api/brand/campaigns/43': () =>
       campaign43Ready.then(() => ({ ...campaign, id: 43, name: 'Winter menu' })),
     'GET /api/brand/campaigns/43/offer': () =>
       campaign43Ready.then(() => ({ ...saved, id: 6, campaignId: 43, discountPercent: 35 })),
+    'GET /api/brand/campaigns/43/offer/suggestion': () => ({ text: 'Winter offer idea' }),
     'PUT /api/brand/campaigns/43/offer': () => ({
       ...saved,
       id: 6,
@@ -355,6 +397,9 @@ it("never shows or saves one campaign's offer on another campaign's page", async
 
   expect(await screen.findByLabelText(/Discount \(%\)/)).toHaveValue('35')
   expect(screen.getByText('Winter menu')).toBeInTheDocument()
+  expect(await screen.findByText('Winter offer idea')).toBeInTheDocument()
+  await act(async () => releaseOldSuggestion())
+  expect(screen.queryByText('Old offer idea')).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Save offer' }))
   await screen.findByRole('status')
   const puts = apiFetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')

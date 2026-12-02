@@ -64,6 +64,22 @@ export interface Offer {
 
 const path = (campaignId: number) => `/api/brand/campaigns/${campaignId}/offer`
 
+interface OfferSuggestion {
+  text: string
+}
+
+const suggestionPath = (role: 'brand' | 'creator', campaignId: number) =>
+  `/api/${role}/campaigns/${campaignId}/offer/suggestion`
+
+export const getOfferSuggestion = (role: 'brand' | 'creator', campaignId: number) =>
+  apiFetch<OfferSuggestion | undefined>(suggestionPath(role, campaignId))
+
+export const saveOfferSuggestion = (campaignId: number, text: string) =>
+  apiFetch<OfferSuggestion>(suggestionPath('creator', campaignId), {
+    method: 'PUT',
+    body: { text },
+  })
+
 /** The campaign's offer, or null when none has been set up yet (the server answers 204). */
 export const getOffer = (campaignId: number) =>
   apiFetch<Offer | undefined>(path(campaignId)).then((offer) => offer ?? null)

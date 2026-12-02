@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Campaign } from '../api/campaigns'
@@ -15,6 +15,7 @@ vi.mock('../api/client', async (importOriginal) => ({
 vi.mock('./CreatorProofSection', () => ({ CreatorProofSection: () => null }))
 
 const apiFetchMock = vi.mocked(apiFetch)
+const SUGGESTION = '/api/creator/campaigns/42/offer/suggestion'
 
 const waiting: Campaign = {
   id: 42,
@@ -71,7 +72,7 @@ const reconfirming: Campaign = {
 }
 
 function openCampaign() {
-  render(
+  return render(
     <MemoryRouter initialEntries={['/creator/campaigns/42']}>
       <Link to="/creator/campaigns/43">Other campaign</Link>
       <Routes>
@@ -187,6 +188,7 @@ it('closes confirmation actions while the server still shows the expired phase',
 it('shows the payment deadline right after the creator accepts in the same session', async () => {
   apiFetchMock
     .mockResolvedValueOnce(waiting)
+    .mockRejectedValueOnce(new Error('Suggestion unavailable'))
     .mockResolvedValueOnce(undefined)
     .mockResolvedValue(awaitingPayment)
 
@@ -201,11 +203,13 @@ it('shows the payment deadline right after the creator accepts in the same sessi
   fireEvent.click(await screen.findByRole('button', { name: 'Accept campaign' }))
 
   expect(await screen.findByText(/left to pay/)).toBeInTheDocument()
+  expect(await screen.findByText('Could not load the offer suggestion.')).toBeInTheDocument()
 })
 
 it('keeps checking the brand payment after the creator accepts in the same session', async () => {
   apiFetchMock
     .mockResolvedValueOnce(waiting)
+    .mockResolvedValueOnce(undefined)
     .mockResolvedValueOnce(undefined)
     .mockResolvedValueOnce(awaitingPayment)
     .mockResolvedValue({ ...waiting, status: 'ACTIVE', escrowStatus: 'HELD' })
@@ -225,4 +229,132 @@ it('keeps checking the brand payment after the creator accepts in the same sessi
   act(() => intervals[0]())
 
   expect(await screen.findByText('Held')).toBeInTheDocument()
+})
+
+it('submits a trimmed suggestion and can update it after reloading the campaign', async () => {
+  let saved: { text: string } | undefined
+  apiFetchMock.mockImplementation(async (path, init) => {
+    if (path !== SUGGESTION) return waiting
+    if (init?.method === 'PUT') saved = init.body as { text: string }
+    return saved
+  })
+
+  const page = openCampaign()
+  fireEvent.change(await screen.findByLabelText('Your suggestion'), {
+    target: { value: '  Try a weekend special.  ' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Save suggestion' }))
+  expect(await screen.findByText('Suggestion saved.')).toBeInTheDocument()
+  expect(apiFetchMock).toHaveBeenCalledWith(SUGGESTION, {
+    method: 'PUT',
+    body: { text: 'Try a weekend special.' },
+  })
+
+  page.unmount()
+  openCampaign()
+  const field = await screen.findByLabelText('Your suggestion')
+  expect(field).toHaveValue('Try a weekend special.')
+  fireEvent.change(field, { target: { value: 'Try a lunch special.' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save suggestion' }))
+  expect(await screen.findByText('Suggestion saved.')).toBeInTheDocument()
+  expect(saved).toEqual({ text: 'Try a lunch special.' })
+})
+
+it('validates suggestion text and surfaces a save error independently of campaign actions', async () => {
+  apiFetchMock.mockImplementation(async (path, init) => {
+    if (path !== SUGGESTION) return waiting
+    if (init?.method === 'PUT') throw new ApiError(503, { detail: 'Please try again later.' })
+  })
+  openCampaign()
+  const field = await screen.findByLabelText('Your suggestion')
+  const save = screen.getByRole('button', { name: 'Save suggestion' })
+  for (const value of ['   ', 'x'.repeat(1001)]) {
+    fireEvent.change(field, { target: { value } })
+    fireEvent.click(save)
+    expect(
+      await screen.findByText('Enter an offer suggestion of 1 to 1,000 characters.'),
+    ).toBeInTheDocument()
+  }
+  expect(apiFetchMock.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false)
+  fireEvent.change(field, { target: { value: 'A valid suggestion' } })
+  fireEvent.click(save)
+  expect(await screen.findByText('Please try again later.')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Accept campaign' })).toBeEnabled()
+  expect(field).toHaveValue('A valid suggestion')
+})
+
+it('displays saved suggestions read-only after activation', async () => {
+  apiFetchMock.mockImplementation(async (path) =>
+    path === SUGGESTION ? { text: 'Try a lunch special.' } : { ...waiting, status: 'ACTIVE' },
+  )
+  openCampaign()
+  expect(await screen.findByText('Try a lunch special.')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Save suggestion' })).not.toBeInTheDocument()
+})
+
+it('switches to the saved read-only text when the server rejects an edit after activation', async () => {
+  apiFetchMock.mockImplementation(async (path, init) => {
+    if (path !== SUGGESTION) return awaitingPayment
+    if (init?.method === 'PUT')
+      throw new ApiError(409, { detail: 'Campaign is no longer editable.' })
+    return { text: 'Saved weekend idea' }
+  })
+  openCampaign()
+  fireEvent.change(await screen.findByLabelText('Your suggestion'), {
+    target: { value: 'Unsaved lunch idea' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Save suggestion' }))
+  expect(await screen.findByText('Campaign is no longer editable.')).toBeInTheDocument()
+  expect(screen.getByText('Saved weekend idea')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Save suggestion' })).not.toBeInTheDocument()
+})
+
+it('ignores an old suggestion response after switching campaigns', async () => {
+  let finishOldSuggestion!: (value: { text: string }) => void
+  const oldSuggestion = new Promise((resolve) => {
+    finishOldSuggestion = resolve
+  })
+  apiFetchMock.mockImplementation(async (path) => {
+    if (path === SUGGESTION) return oldSuggestion
+    if (path.endsWith('/offer/suggestion')) return { text: 'Other idea' }
+    if (path.endsWith('/43')) return { ...waiting, id: 43, name: 'Other campaign detail' }
+    return waiting
+  })
+  openCampaign()
+  expect(await screen.findByText('Loading suggestion…')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('link', { name: 'Other campaign' }))
+  const section = within(await screen.findByRole('region', { name: 'Suggest a follower offer' }))
+  expect(await section.findByDisplayValue('Other idea')).toBeInTheDocument()
+  await act(async () => finishOldSuggestion({ text: 'Old idea' }))
+  expect(section.getByLabelText('Your suggestion')).toHaveValue('Other idea')
+})
+
+it('keeps an in-flight save tied to the campaign it was submitted for', async () => {
+  let finishSave!: (value: { text: string }) => void
+  const pendingSave = new Promise((resolve) => {
+    finishSave = resolve
+  })
+  apiFetchMock.mockImplementation(async (path, init) => {
+    if (path === SUGGESTION && init?.method === 'PUT') return pendingSave
+    if (path === SUGGESTION) return undefined
+    if (path.endsWith('/offer/suggestion')) return { text: 'Other idea' }
+    if (path.endsWith('/43')) return { ...waiting, id: 43, name: 'Other campaign detail' }
+    return waiting
+  })
+
+  openCampaign()
+  fireEvent.change(await screen.findByLabelText('Your suggestion'), {
+    target: { value: 'Weekend idea' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Save suggestion' }))
+  expect(screen.getByRole('button', { name: 'Saving suggestion…' })).toBeDisabled()
+  fireEvent.click(screen.getByRole('link', { name: 'Other campaign' }))
+  const field = await screen.findByDisplayValue('Other idea')
+  await act(async () => finishSave({ text: 'Weekend idea' }))
+  expect(field).toHaveValue('Other idea')
+  expect(screen.queryByText('Suggestion saved.')).not.toBeInTheDocument()
+  expect(apiFetchMock).toHaveBeenCalledWith(SUGGESTION, {
+    method: 'PUT',
+    body: { text: 'Weekend idea' },
+  })
 })
