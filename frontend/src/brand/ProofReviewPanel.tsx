@@ -173,10 +173,7 @@ export function ProofReviewPanel({
       {choice === 'APPROVED' && (
         <div className="fl-confirm" role="group" aria-labelledby="approve-title">
           <h3 id="approve-title">Approve this proof?</h3>
-          <p>
-            This ends the review. The payment stays held in escrow; releasing it to {who} is not
-            automated yet.
-          </p>
+          <p>This ends the review and releases the payment to {who}. You cannot undo it.</p>
           <div className="fl-actions">
             <button
               className="fl-btn fl-btn--ghost"
