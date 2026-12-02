@@ -639,13 +639,17 @@ brand is "not found" (404), never "forbidden".
   (`flavors.campaign.response-expiration-cron`, zone `Asia/Beirut`) and rechecks each candidate under the campaign row lock.
   The campaign expires in one transaction per row. Timer B continues to run for 3 days from final acceptance.
 - **EEC-73 migration and rollout:** V25 copies the original cutoff into the brand deadline of existing `COUNTERED` campaigns
-  and leaves existing phases and payment timestamps intact. Apply the reserved V23 and V24 migrations first.
+  and leaves existing phases and payment timestamps intact. Apply V22, V23, V23.1 and EEC-70's V24 in order
+  before V25. Merge and deploy EEC-70 before EEC-73.
   Roll out compatible Offer, Proof, Payment, and web builds first. Drain requests and stop all old Campaign instances and their Timer A jobs
   before applying V25. Run the migration and start the new Campaign build before restoring Campaign traffic.
   Old instances can create counters without the new deadline, apply the old cutoff, or open payment at brand approval.
-  The follower offer and advisory suggestion remain read-only during creator re-confirmation.
-- **Notifications** (constants in `Notification`): the brand is told of an accept, a reject, a counter-offer and an expiry; the creator is told
-  when her counter is approved or declined, and when a countered request expires.
+  The follower offer and advisory suggestion remain read-only during creator re-confirmation. Existing suggestions stay
+  visible to authorized participants. Existing offers report `NOT_LIVE_YET` and are unavailable for claims and redemption.
+- **Notifications** (constants in `Notification`): the brand receives direct responses, counter-offer submissions,
+  creator confirmations and refusals, and negotiation expiries. Approval prompts the creator to re-confirm.
+  The confirmation notice tells the brand payment is available. Both parties receive notices when the brand response
+  or creator re-confirmation window expires.
 - **Audit:** every answer and every expiry is audited (`CAMPAIGN_ACCEPTED`, `CAMPAIGN_REJECTED`, `COUNTER_OFFER_SUBMITTED`,
   `COUNTER_OFFER_APPROVED`, `COUNTER_OFFER_DECLINED`, `CAMPAIGN_RESPONSE_EXPIRED`).
 - **Pages:** creator `/creator/campaigns` (list of requests) and `/creator/campaigns/:id` (terms, Accept, Reject, counter-offer form, agreed

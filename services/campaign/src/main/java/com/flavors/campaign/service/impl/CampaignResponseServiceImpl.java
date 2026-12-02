@@ -224,7 +224,8 @@ public class CampaignResponseServiceImpl implements CampaignResponseService {
         campaign.confirmCounterOffer(now);
         auditLogger.record("COUNTER_OFFER_CONFIRMED", "campaign", campaignId);
         notifyUser(campaign.getBrandId(), campaign, Notification.CAMPAIGN_ACCEPTED,
-                "The creator confirmed the terms for campaign " + campaign.getName() + ".");
+                "The creator confirmed the terms for campaign " + campaign.getName()
+                        + ". Payment is now available.");
     }
 
     @Override

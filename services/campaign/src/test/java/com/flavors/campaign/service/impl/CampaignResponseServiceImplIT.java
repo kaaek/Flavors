@@ -499,9 +499,11 @@ class CampaignResponseServiceImplIT {
         service.submitCounterOffer(creator, campaign, new CounterOfferRequest(65_000L, null));
         if (action.equals("confirm")) {
             service.approveCounterOffer(brand, campaign);
-            jdbc.update("UPDATE campaign SET reconfirmation_deadline = now() WHERE id = ?", campaign);
+            jdbc.update("UPDATE campaign SET reconfirmation_deadline = ? WHERE id = ?",
+                    Timestamp.from(Instant.now().minusSeconds(1)), campaign);
         } else {
-            jdbc.update("UPDATE campaign SET brand_response_deadline = now() WHERE id = ?", campaign);
+            jdbc.update("UPDATE campaign SET brand_response_deadline = ? WHERE id = ?",
+                    Timestamp.from(Instant.now().minusSeconds(1)), campaign);
         }
         Runnable decision = switch (action) {
             case "approve" -> () -> service.approveCounterOffer(brand, campaign);
@@ -574,6 +576,10 @@ class CampaignResponseServiceImplIT {
         assertThat(statusOf(campaign)).isEqualTo("AWAITING_PAYMENT");
         assertThat(auditCount("COUNTER_OFFER_CONFIRMED", campaign)).isEqualTo(1);
         assertThat(notificationCount(brand, campaign, "CAMPAIGN_ACCEPTED")).isEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT message FROM notification
+                WHERE user_id = ? AND campaign_id = ? AND type = 'CAMPAIGN_ACCEPTED'
+                """, String.class, brand, campaign)).contains("Payment is now available.");
     }
 
     /** Runs the call when the start signal comes; true if it went through, false if the campaign refused it. */

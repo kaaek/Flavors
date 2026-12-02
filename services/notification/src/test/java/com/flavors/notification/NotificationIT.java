@@ -81,6 +81,23 @@ class NotificationIT {
     }
 
     @Test
+    void redeliveredProfileDecisionsNotifyOnlyTheCreatorOnce() {
+        for (var decision : com.flavors.contracts.events.v1.CreatorProfileReviewedV1.Decision.values()) {
+            var review = new com.flavors.contracts.events.v1.CreatorProfileReviewedV1(creator, decision);
+            UUID id = UUID.randomUUID();
+            publish(id, "creator.profile-reviewed", 1, "creator_profile", Long.toString(creator), null, review);
+            publish(id, "creator.profile-reviewed", 1, "creator_profile", Long.toString(creator), null, review);
+            awaitHandled(id);
+            assertThat(jdbc.queryForList("""
+                    SELECT user_id, campaign_id, email_status FROM notification
+                    WHERE type = ? AND user_id IN (?, ?)
+                    """, "CREATOR_" + decision.name(), creator, brand))
+                    .singleElement().satisfies(row -> assertThat(row).containsEntry("user_id", creator)
+                            .containsEntry("campaign_id", null).containsEntry("email_status", "PENDING"));
+        }
+    }
+
+    @Test
     void aRedeliveredProofEventWritesOneBrandNotificationAndLeavesOtherRowsAlone() {
         legacyNotification(brand, "ESCROW_HELD", "Payment held.");
         UUID proof = UUID.randomUUID();

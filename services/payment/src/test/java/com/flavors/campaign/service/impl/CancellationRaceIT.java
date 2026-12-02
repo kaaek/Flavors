@@ -80,7 +80,7 @@ class CancellationRaceIT {
     @Autowired InProcessBus bus;
     @Autowired JdbcTemplate jdbc;
     @Autowired TransactionTemplate tx;
-
+    @Autowired com.flavors.notification.api.NotificationWritePort notifications;
     @BeforeEach
     void settle() {
         bus.reset();
@@ -203,7 +203,7 @@ class CancellationRaceIT {
     void aCancelNeverBeatsAnApprovalOrTimerCAndTheReleaseIsAuthorizedExactlyOnce(Order order) throws Exception {
         ProofFixture f = proofFixture();
         ProofReviewServiceImpl lateTimerC = new ProofReviewServiceImpl(campaigns, proof, reviewRepository, mapper, audit,
-                outbox, disputeOpener, Clock.fixed(Instant.now().plus(Duration.ofDays(6)), ZoneOffset.UTC));
+                outbox, disputeOpener, notifications, Clock.fixed(Instant.now().plus(Duration.ofDays(6)), ZoneOffset.UTC));
         TransactionTemplate newTx = new TransactionTemplate(tm);
         newTx.setPropagationBehavior(TransactionTemplate.PROPAGATION_REQUIRES_NEW);
         Callable<Object> release = () -> {

@@ -66,4 +66,14 @@ public class Notification {
     public Instant getCreatedAt() {
         return createdAt;
     }
+        public Long getUserId() {
+        return userId;
+    }
+
+    /** Marks it read; a second call keeps the first time. */
+    public void markRead(Instant when) {
+        if (readAt == null) {
+            readAt = when;
+        }
+    }
 }

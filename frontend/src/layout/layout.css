@@ -204,3 +204,73 @@ body::before {
 .fl-tablewrap {
   position: relative;
 }
+
+/* The notification bell (UC-F18.1): a nav-style button with the unread count, and a panel that opens under it. */
+.fl-bell {
+  position: relative;
+}
+.fl-bell__panel {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  z-index: 20;
+  width: min(24rem, 90vw);
+  max-height: 70vh;
+  overflow-y: auto;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 0.18);
+  padding: var(--space-2);
+}
+.fl-bell__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: var(--space-2) var(--space-3);
+  font-weight: 700;
+}
+.fl-bell__action {
+  background: transparent;
+  border: 0;
+  color: var(--color-link);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 400;
+  text-decoration: underline;
+}
+.fl-bell__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.fl-bell__item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+.fl-bell__item:hover {
+  background: var(--color-surface-muted);
+}
+.fl-bell__item--unread {
+  font-weight: 700;
+}
+.fl-bell__time {
+  display: block;
+  font-size: 0.85em;
+  font-weight: 400;
+  color: var(--color-text-muted);
+}
+.fl-bell__empty {
+  padding: var(--space-3);
+  margin: 0;
+  color: var(--color-text-muted);
+}

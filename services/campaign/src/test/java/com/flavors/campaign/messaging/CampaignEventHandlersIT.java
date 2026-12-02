@@ -167,6 +167,12 @@ class CampaignEventHandlersIT {
         assertThat(version(f)).isEqualTo(version + 1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_log WHERE action = 'CAMPAIGN_COMPLETED' "
                 + "AND entity_id = ?", Integer.class, f.campaignId())).isEqualTo(1);
+        // Both sides are told once, although the fact was delivered three times (FR-F18.1).
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM notification WHERE campaign_id = ? "
+                + "AND type = 'PAYMENT_RELEASED'", Integer.class, f.campaignId())).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM notification WHERE campaign_id = ? "
+                + "AND type = 'PAYMENT_RELEASED' AND user_id = ?", Integer.class, f.campaignId(), f.creatorId()))
+                .isEqualTo(1);
         assertThat(bus.deadLetters()).isEmpty();
     }
 

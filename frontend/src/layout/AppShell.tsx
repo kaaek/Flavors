@@ -6,7 +6,7 @@ import { homeByRole } from '../auth/homeByRole'
 import { LogoutButton } from '../auth/LogoutButton'
 import { useMe } from '../auth/useMe'
 import { navItems, roleLabel } from './navItems'
-
+import { NotificationBell } from './NotificationBell'
 /**
  * How many creators wait for approval, for the badge on the admin's Approvals link. Fetched again whenever the page
  * changes, so approving someone updates it. A failure just hides the badge: it is a hint, not data to act on.
@@ -53,6 +53,7 @@ export function AppShell({ role }: { role: Role }) {
             )}
           </NavLink>
         ))}
+        {role !== 'ADMIN' && <NotificationBell role={role} />}
         <span className="fl-role">{roleLabel[role]}</span>
         {email && <span className="fl-nav__email">{email}</span>}
         <LogoutButton className="fl-navlink" />

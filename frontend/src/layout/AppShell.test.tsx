@@ -92,7 +92,22 @@ describe('the top bar', () => {
     const bar = await screen.findByRole('navigation', { name: 'Main' })
     expect(await within(bar).findByRole('link', { name: 'Approvals 2' })).toBeInTheDocument()
   })
+  it('gives brands and creators a notification bell, but not the admin', async () => {
+    serverWith('BRAND', { '/api/notifications/unread-count': { count: 3 } })
+    const brandPage = openAt('/brand')
+    const brandBar = await screen.findByRole('navigation', { name: 'Main' })
+    expect(
+      await within(brandBar).findByRole('button', { name: 'Notifications, 3 unread' }),
+    ).toBeInTheDocument()
+    brandPage.unmount()
 
+    serverWith('ADMIN')
+    openAt('/admin')
+    const adminBar = await screen.findByRole('navigation', { name: 'Main' })
+    expect(
+      within(adminBar).queryByRole('button', { name: /Notifications/ }),
+    ).not.toBeInTheDocument()
+  })
   it('logs out and returns to the login page', async () => {
     const user = userEvent.setup()
     serverWith('BRAND')
