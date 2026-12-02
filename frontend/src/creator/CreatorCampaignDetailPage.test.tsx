@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Campaign } from '../api/campaigns'
@@ -45,9 +45,11 @@ let intervals: Array<() => void> = []
 beforeEach(() => {
   apiFetchMock.mockReset()
   intervals = []
+  const setInterval = window.setInterval.bind(window)
   vi.spyOn(window, 'setInterval').mockImplementation(((handler: () => void, delay: number) => {
-    if (delay === 30_000) intervals.push(handler)
-    return 1
+    if (delay !== 30_000) return setInterval(handler, delay)
+    intervals.push(handler)
+    return -intervals.length
   }) as unknown as typeof window.setInterval)
 })
 
@@ -97,6 +99,7 @@ it('refreshes a countered campaign, displays the approved terms and starts payme
   })
   openCampaign()
   expect(await screen.findByText(/Brand response due/)).toBeInTheDocument()
+  await waitFor(() => expect(intervals[0]).toBeTypeOf('function'))
   current = reconfirming
   await act(async () => intervals[0]())
   expect(await screen.findByText(/Re-confirm by/)).toBeInTheDocument()
@@ -163,6 +166,7 @@ it('ignores a negotiation refresh that finishes after opening another campaign',
   })
   openCampaign()
   expect(await screen.findByText('Counter-offer under review')).toBeInTheDocument()
+  await waitFor(() => expect(intervals[0]).toBeTypeOf('function'))
   act(() => intervals[0]())
   fireEvent.click(screen.getByRole('link', { name: 'Other campaign' }))
   expect(await screen.findByRole('heading', { name: 'Other campaign detail' })).toBeInTheDocument()
@@ -186,11 +190,15 @@ it('closes confirmation actions while the server still shows the expired phase',
 })
 
 it('shows the payment deadline right after the creator accepts in the same session', async () => {
-  apiFetchMock
-    .mockResolvedValueOnce(waiting)
-    .mockRejectedValueOnce(new Error('Suggestion unavailable'))
-    .mockResolvedValueOnce(undefined)
-    .mockResolvedValue(awaitingPayment)
+  let current = waiting
+  apiFetchMock.mockImplementation(async (path) => {
+    if (path === SUGGESTION) throw new Error('Suggestion unavailable')
+    if (path.endsWith('/accept')) {
+      current = awaitingPayment
+      return undefined
+    }
+    return current
+  })
 
   render(
     <MemoryRouter initialEntries={['/creator/campaigns/42']}>
@@ -207,12 +215,15 @@ it('shows the payment deadline right after the creator accepts in the same sessi
 })
 
 it('keeps checking the brand payment after the creator accepts in the same session', async () => {
-  apiFetchMock
-    .mockResolvedValueOnce(waiting)
-    .mockResolvedValueOnce(undefined)
-    .mockResolvedValueOnce(undefined)
-    .mockResolvedValueOnce(awaitingPayment)
-    .mockResolvedValue({ ...waiting, status: 'ACTIVE', escrowStatus: 'HELD' })
+  let current = waiting
+  apiFetchMock.mockImplementation(async (path) => {
+    if (path === SUGGESTION) return undefined
+    if (path.endsWith('/accept')) {
+      current = awaitingPayment
+      return undefined
+    }
+    return current
+  })
 
   render(
     <MemoryRouter initialEntries={['/creator/campaigns/42']}>
@@ -225,7 +236,8 @@ it('keeps checking the brand payment after the creator accepts in the same sessi
   fireEvent.click(await screen.findByRole('button', { name: 'Accept campaign' }))
   expect(await screen.findByText('Campaign accepted successfully.')).toBeInTheDocument()
 
-  expect(intervals).toHaveLength(1)
+  await waitFor(() => expect(intervals).toHaveLength(1))
+  current = { ...waiting, status: 'ACTIVE', escrowStatus: 'HELD' }
   act(() => intervals[0]())
 
   expect(await screen.findByText('Held')).toBeInTheDocument()

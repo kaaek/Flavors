@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { Campaign } from '../api/campaigns'
@@ -100,12 +100,21 @@ it.each(['approve', 'decline'] as const)(
       renderPage()
       expect(await screen.findByText('Awaiting creator response')).toBeInTheDocument()
       current = countered
-      const refreshCounter = addInterval.mock.calls.findLast(([, delay]) => delay === 30_000)?.[0]
-      expect(typeof refreshCounter).toBe('function')
+      const refreshCounter = await waitFor(() => {
+        const callback = addInterval.mock.calls.findLast(([, delay]) => delay === 30_000)?.[0]
+        expect(typeof callback).toBe('function')
+        return callback
+      })
       await act(async () => {
         if (typeof refreshCounter === 'function') refreshCounter()
       })
       expect(await screen.findByText(/Respond by/)).toBeInTheDocument()
+      await waitFor(() => {
+        const callback = addInterval.mock.calls.findLast(([, delay]) => delay === 30_000)?.[0]
+        expect(typeof callback).toBe('function')
+        expect(callback).not.toBe(refreshCounter)
+      })
+      const intervalsBeforeDecision = addInterval.mock.calls.length
       fireEvent.click(
         await screen.findByRole('button', { name: new RegExp(action + ' counter-offer', 'i') }),
       )
@@ -117,8 +126,13 @@ it.each(['approve', 'decline'] as const)(
       expect(await screen.findByText(/Creator re-confirmation due/)).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: /Pay \$/ })).not.toBeInTheDocument()
       current = campaign
-      const refresh = addInterval.mock.calls.findLast(([, delay]) => delay === 30_000)?.[0]
-      expect(typeof refresh).toBe('function')
+      const refresh = await waitFor(() => {
+        const callback = addInterval.mock.calls
+          .slice(intervalsBeforeDecision)
+          .findLast(([, delay]) => delay === 30_000)?.[0]
+        expect(typeof callback).toBe('function')
+        return callback
+      })
       await act(async () => {
         if (typeof refresh === 'function') refresh()
       })
