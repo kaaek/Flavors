@@ -4,6 +4,7 @@ import com.flavors.campaign.dto.CancelCampaignResponse;
 import com.flavors.campaign.dto.CancellationOptionsResponse;
 import com.flavors.campaign.dto.PostingExtensionRequest;
 import com.flavors.campaign.dto.PostingExtensionResponse;
+import com.flavors.campaign.dto.CreatorWarningResponse;
 import com.flavors.campaign.dto.ProfileWarningResponse;
 import com.flavors.campaign.service.CampaignCancellationService;
 import com.flavors.campaign.service.CampaignCancellationService.Side;
@@ -67,5 +68,11 @@ public class CampaignCancellationController {
     @GetMapping({"/api/brand/warnings", "/api/creator/warnings"})
     List<ProfileWarningResponse> warnings(@AuthenticationPrincipal CurrentUser user) {
         return cancellations.warnings(user.getId());
+    }
+
+    /** FR-F9.2: a brand looking at a creator's profile sees the creator's warnings. */
+    @GetMapping("/api/brand/creators/{creatorId}/warnings")
+    List<CreatorWarningResponse> creatorWarnings(@PathVariable long creatorId) {
+        return cancellations.creatorWarnings(creatorId);
     }
 }

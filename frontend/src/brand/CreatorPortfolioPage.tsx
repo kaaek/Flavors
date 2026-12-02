@@ -1,5 +1,8 @@
 import { Link, useParams } from 'react-router-dom'
-import { useFetch } from '../layout/useFetch'
+import { getCreatorWarnings } from '../api/profileWarnings'
+import { useFetch, useFetchWith } from '../layout/useFetch'
+import { WarningsCard } from '../layout/WarningsCard'
+import { useCallback } from 'react'
 import type { CreatorPortfolio } from '../api/creatorPortfolio'
 import { formatUSD } from '../lib/money'
 import { LOCALE } from '../lib/locale'
@@ -19,6 +22,20 @@ const price = (min: number | null, max: number | null) =>
         ? formatUSD(min)
         : `${formatUSD(min)} – ${formatUSD(max)}`
 
+/** FR-F9.2: a creator who cancelled an accepted campaign carries a warning that brands can see. */
+function CreatorWarnings({ creatorId }: { creatorId: number }) {
+  const load = useCallback(() => getCreatorWarnings(creatorId), [creatorId])
+  const result = useFetchWith(load)
+  if (result.status !== 'ready' || !Array.isArray(result.data)) return null
+  return (
+    <WarningsCard
+      title="Warnings on this profile"
+      intro="This creator cancelled a campaign after accepting it."
+      warnings={result.data}
+    />
+  )
+}
+
 function PortfolioDetails({ portfolio: p }: { portfolio: CreatorPortfolio }) {
   return (
     <div className="fl-stack creator-portfolio">
@@ -31,6 +48,7 @@ function PortfolioDetails({ portfolio: p }: { portfolio: CreatorPortfolio }) {
           <p>Approved creator · Verified portfolio</p>
         </div>
       </header>
+      <CreatorWarnings creatorId={p.creatorId} />
       <section className="fl-card fl-stack" aria-label="Creator profile">
         <h2>About the creator</h2>
         <p>{show(p.bio)}</p>

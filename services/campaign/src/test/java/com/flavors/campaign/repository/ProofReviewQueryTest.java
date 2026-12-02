@@ -26,6 +26,8 @@ class ProofReviewQueryTest {
                 .getAnnotation(Query.class).value();
         String ownedLock = CampaignRepository.class.getMethod("findByIdAndBrandIdForUpdate", Long.class, Long.class)
                 .getAnnotation(Query.class).value();
+        String creatorWarnings = com.flavors.repository.ProfileWarningRepository.class
+                .getMethod("findCreatorWarnings", long.class).getAnnotation(Query.class).value();
         StandardServiceRegistry registry = new StandardServiceRegistryBuilder()
                 .applySetting("hibernate.dialect", "org.hibernate.dialect.PostgreSQLDialect")
                 .applySetting("hibernate.boot.allow_jdbc_metadata_access", false)
@@ -39,6 +41,7 @@ class ProofReviewQueryTest {
                 .addAnnotatedClass(CampaignDeliverable.class)
                 .addAnnotatedClass(ProofSubmission.class)
                 .addAnnotatedClass(ProofReview.class)
+                .addAnnotatedClass(com.flavors.entity.ProfileWarning.class)
                 .addAnnotatedClass(com.flavors.payment.entity.EscrowPayment.class)
                 .addAnnotatedClass(com.flavors.payment.entity.EscrowReleaseOperation.class)
                 .buildMetadata().buildSessionFactory();
@@ -49,6 +52,9 @@ class ProofReviewQueryTest {
                     .doesNotThrowAnyException();
             assertThatCode(() -> session.createQuery(ownedLock, Campaign.class)
                     .setParameter("id", 42L).setParameter("brandId", 9L)).doesNotThrowAnyException();
+            // F5: the brand's view of a creator's warnings must name only warnings on campaigns sent to that creator.
+            assertThatCode(() -> session.createQuery(creatorWarnings, com.flavors.entity.ProfileWarning.class)
+                    .setParameter("creatorId", 7L)).doesNotThrowAnyException();
         } finally {
             StandardServiceRegistryBuilder.destroy(registry);
         }

@@ -3,6 +3,7 @@ package com.flavors.campaign.service;
 import com.flavors.campaign.dto.CancelCampaignResponse;
 import com.flavors.campaign.dto.CancellationOptionsResponse;
 import com.flavors.campaign.dto.PostingExtensionResponse;
+import com.flavors.campaign.dto.CreatorWarningResponse;
 import com.flavors.campaign.dto.ProfileWarningResponse;
 import java.time.LocalDate;
 import java.util.List;
@@ -40,4 +41,7 @@ public interface CampaignCancellationService {
 
     /** The warnings on this user's profile, newest first (FR-F9.2). */
     List<ProfileWarningResponse> warnings(long userId);
+
+    /** The warnings on a creator's profile as a brand sees them, newest first (FR-F9.2). */
+    List<CreatorWarningResponse> creatorWarnings(long creatorId);
 }
