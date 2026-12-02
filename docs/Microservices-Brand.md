@@ -60,6 +60,10 @@ in the monolith, moved unchanged apart from the pieces that now belong elsewhere
    If activation still fails, the account's real status decides: already `ACTIVE` keeps the profile, otherwise the
    committed profile rows are removed and the pending account is deleted.
 
+Registration requires a password of 8 to 72 characters, as for creator registration and password reset. A request
+that lists the same branch twice (same name and location, trimmed, ignoring case) is rejected, and so is adding a
+branch the brand already has through `/api/brand/branches`.
+
 `IdentityClient`/`RestIdentityClient` are copies of the monolith's (the monolith keeps its own for creator
 registration), so the brief's temporary `UserDirectoryClient` stub is not needed. `FLAVORS_IDENTITY_URL` and
 `FLAVORS_INTERNAL_KEY` configure it; the gateway and the Ingress do not route `/internal/**`.
