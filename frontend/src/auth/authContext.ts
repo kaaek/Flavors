@@ -19,6 +19,8 @@ export interface AuthContextValue {
   state: AuthState
   /** Ask the server again who is logged in (call after login or logout). */
   refresh: () => Promise<void>
+  /** Forget the logged-in user at once, without asking the server (call when logging out). */
+  clear: () => void
 }
 
 export const AuthContext = createContext<AuthContextValue | null>(null)
