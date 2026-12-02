@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
+import { ApiError } from '../api/client'
 
-type Result<T> = { status: 'loading' } | { status: 'error' } | { status: 'ready'; data: T }
+type Result<T> =
+  { status: 'loading' } | { status: 'error'; message?: string } | { status: 'ready'; data: T }
 
 /**
  * Runs `load(params)` whenever `params` changes (pass an already-debounced value). `load` must be a stable function
@@ -13,7 +15,19 @@ export function useSearchResults<P, T>(params: P, load: (params: P) => Promise<T
     let stale = false
     load(params)
       .then((data) => !stale && setAnswer({ params, result: { status: 'ready', data } }))
-      .catch(() => !stale && setAnswer({ params, result: { status: 'error' } }))
+      .catch(
+        (error: unknown) =>
+          !stale &&
+          setAnswer({
+            params,
+            // A 400 is the server telling the user what to fix (e.g. a reversed price range): pass its words on.
+            result: {
+              status: 'error',
+              message:
+                error instanceof ApiError && error.status === 400 ? error.message : undefined,
+            },
+          }),
+      )
     return () => {
       stale = true
     }
