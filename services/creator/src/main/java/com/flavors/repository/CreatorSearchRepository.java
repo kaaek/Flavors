@@ -60,7 +60,7 @@ public class CreatorSearchRepository {
 
     /** {@link Roi#percent} in SQL, rounded half up to one decimal like it, so the filter matches what is shown. */
     private static final String ROI_PERCENT = "round((pr.revenue_cents - (pr.agreed_cents - pr.refunded_cents"
-            + " + pr.discount_cents)) * 100.0 / (pr.agreed_cents - pr.refunded_cents + pr.discount_cents), 1)";
+            + " + pr.discount_cents)) * 100.0 / nullif(pr.agreed_cents - pr.refunded_cents + pr.discount_cents, 0), 1)";
 
     private final NamedParameterJdbcTemplate jdbc;
 
