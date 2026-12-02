@@ -128,6 +128,14 @@ public class CampaignEventHandlers {
         audit.record("CAMPAIGN_COMPLETED", "campaign", campaign.getId(), Map.of(
                 "operationId", confirmed.operationId(), "escrowId", confirmed.escrowId(),
                 "feeCents", confirmed.feeCents(), "creatorNetCents", confirmed.creatorNetCents()));
+        // FR-F18.1: both sides learn the payment was released (once: a repeated delivery returns earlier).
+        notifications.save(new Notification(campaign.getBrandId(), campaign.getId(), Notification.PAYMENT_RELEASED,
+                "The payment for campaign " + campaign.getName() + " was released to the creator."));
+        if (campaign.getCreatorId() != null) {
+            notifications.save(new Notification(campaign.getCreatorId(), campaign.getId(),
+                    Notification.PAYMENT_RELEASED,
+                    "Your payment for campaign " + campaign.getName() + " was released."));
+        }
     }
 
     /**

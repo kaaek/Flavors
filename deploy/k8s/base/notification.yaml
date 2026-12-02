@@ -30,7 +30,10 @@ spec:
             - configMapRef:
                 name: flavors-config
           env:
-            # Backend applies the migrations for the shared database.
+            # Campaign applies the migrations for the shared database.
+            - name: RESEND_API_KEY
+              valueFrom:
+                secretKeyRef: { name: flavors-secrets, key: resend-api-key, optional: true }
             - name: PGHOST
               value: monolith-db
             - name: PGPORT
@@ -74,10 +77,8 @@ metadata:
     app.kubernetes.io/part-of: flavors
     flavors.io/tier: service
 spec:
-  # STRANGLER: /api/notifications still goes to campaign. EEC-59 adds the read endpoints to the notification
-  # service and changes this selector to `notification` (EEC-103 is the write side only: it has no endpoints).
   selector:
-    app.kubernetes.io/name: campaign
+    app.kubernetes.io/name: notification
   ports:
     - name: http
       port: 8080
