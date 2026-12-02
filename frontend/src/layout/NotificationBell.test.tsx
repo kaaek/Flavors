@@ -110,6 +110,24 @@ describe('the notification bell', () => {
     expect(apiFetchMock).toHaveBeenCalledWith('/api/notifications/5/read', { method: 'POST' })
   })
 
+  // C4 / EEC-59 FR-F18.3: a real link, so it can be opened in a new tab and read out as a link.
+  it('makes a notification with a campaign a link to that campaign, and one without a plain button', async () => {
+    const user = userEvent.setup()
+    serverWith([
+      accepted,
+      { ...released, id: 9, campaignId: null, type: 'OTHER', message: 'Hello.' },
+    ])
+    renderBell()
+    await user.click(await screen.findByRole('button', { name: /^Notifications/ }))
+
+    expect(await screen.findByRole('link', { name: /Lara accepted/ })).toHaveAttribute(
+      'href',
+      '/creator/campaigns/7',
+    )
+    expect(screen.queryByRole('link', { name: /Hello/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Hello/ })).toBeInTheDocument()
+  })
+
   it('opens the campaign inside the brand area for a brand', async () => {
     const user = userEvent.setup()
     serverWith([accepted])
