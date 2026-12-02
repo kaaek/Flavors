@@ -2,6 +2,7 @@ package com.flavors.platform.messaging;
 
 import com.flavors.contracts.Exchanges;
 import com.flavors.contracts.events.v1.CampaignStatusChangedV1;
+import com.flavors.contracts.events.v1.CreatorProfileReviewedV1;
 import com.flavors.contracts.events.v1.PaymentEscrowHeldV1;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -59,7 +60,7 @@ public class MessagingTopology {
      */
     public Declarables notificationEventsQueue() {
         return consumerQueue(NOTIFICATION_EVENTS_QUEUE, Exchanges.EVENTS, false, CampaignStatusChangedV1.TYPE,
-                PaymentEscrowHeldV1.TYPE);
+                PaymentEscrowHeldV1.TYPE, CreatorProfileReviewedV1.TYPE);
     }
 
     /**

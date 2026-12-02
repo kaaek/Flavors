@@ -32,6 +32,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.flavors.entity.Notification;
+import com.flavors.notification.api.NotificationWritePort;
 
 @Service
 public class ProofReviewServiceImpl implements ProofReviewService {
@@ -43,18 +45,19 @@ public class ProofReviewServiceImpl implements ProofReviewService {
     private final AuditLogger audit;
     private final CampaignOutbox outbox;
     private final DisputeOpener disputes;
+    private final NotificationWritePort notifications;
     private final Clock clock;
 
     @Autowired
     public ProofReviewServiceImpl(CampaignRepository campaigns, ProofFacade submissions,
                                   ProofReviewRepository reviews, ProofReviewMapper mapper, AuditLogger audit,
-                                  CampaignOutbox outbox, DisputeOpener disputes) {
-        this(campaigns, submissions, reviews, mapper, audit, outbox, disputes, Clock.systemUTC());
+                                  CampaignOutbox outbox, DisputeOpener disputes, NotificationWritePort notifications) {
+        this(campaigns, submissions, reviews, mapper, audit, outbox, disputes, notifications, Clock.systemUTC());
     }
 
     ProofReviewServiceImpl(CampaignRepository campaigns, ProofFacade submissions,
                            ProofReviewRepository reviews, ProofReviewMapper mapper, AuditLogger audit,
-                           CampaignOutbox outbox, DisputeOpener disputes,
+                           CampaignOutbox outbox, DisputeOpener disputes, NotificationWritePort notifications,
                            Clock clock) {
         this.campaigns = campaigns;
         this.submissions = submissions;
@@ -63,6 +66,7 @@ public class ProofReviewServiceImpl implements ProofReviewService {
         this.audit = audit;
         this.outbox = outbox;
         this.disputes = disputes;
+        this.notifications = notifications;
         this.clock = clock;
     }
 
@@ -121,6 +125,7 @@ public class ProofReviewServiceImpl implements ProofReviewService {
         ProofReview saved = reviews.saveAndFlush(new ProofReview(submissionId, decision, reason, brandId, now));
         audit.record("PROOF_" + decision.name(), "proof_review", saved.getId(), Map.of(
                 "campaignId", campaignId, "submissionId", submissionId, "round", submission.round()));
+        notifyCreator(campaign, decision);
         if (decision == ProofReviewDecision.APPROVED) {
             authorizeApprovedRelease(campaign, submissionId, saved.getId(), now);
         } else if (decision == ProofReviewDecision.REJECTED) {
@@ -131,6 +136,23 @@ public class ProofReviewServiceImpl implements ProofReviewService {
         return mapper.toResponse(saved);
     }
 
+    /** FR-F18.1: the creator learns what the brand decided about the proof. Saved with the review, in one transaction. */
+    private void notifyCreator(Campaign campaign, ProofReviewDecision decision) {
+        if (campaign.getCreatorId() == null) {
+            return;
+        }
+        String name = campaign.getName();
+        Notification notification = switch (decision) {
+            case APPROVED -> new Notification(campaign.getCreatorId(), campaign.getId(), Notification.PROOF_APPROVED,
+                    "The brand approved your proof for campaign " + name + ".");
+            case REJECTED -> new Notification(campaign.getCreatorId(), campaign.getId(), Notification.PROOF_REJECTED,
+                    "The brand rejected your proof for campaign " + name + ". A dispute was opened.");
+            case CORRECTIONS_REQUESTED -> new Notification(campaign.getCreatorId(), campaign.getId(),
+                    Notification.PROOF_CORRECTIONS_REQUESTED,
+                    "The brand requested corrections to your proof for campaign " + name + ".");
+        };
+        notifications.save(notification);
+    }
     /**
      * Saga S3. Under the campaign lock, in the review's own transaction: nothing may have been rejected, then the release
      * is authorized (irrevocably) and payment is commanded to execute it.
@@ -176,9 +198,22 @@ public class ProofReviewServiceImpl implements ProofReviewService {
         outbox.authorizeRelease(campaign, ReleaseSource.TIMER_C, campaign.getCurrentSubmissionId(), null, now);
         audit.record("ESCROW_RELEASE_AUTHORIZATION_REQUESTED", "campaign", campaignId, Map.of(
                 "submissionId", campaign.getCurrentSubmissionId(), "source", ReleaseSource.TIMER_C.name()));
+        notifyAutomaticRelease(campaign);
         return true;
     }
-
+    /** FR-F18.4: on day 5 both sides learn that the payment is being released automatically. */
+    private void notifyAutomaticRelease(Campaign campaign) {
+        String name = campaign.getName();
+        notifications.save(new Notification(campaign.getBrandId(), campaign.getId(), Notification.PAYMENT_AUTO_RELEASE,
+                "The review period for campaign " + name
+                        + " ended without a decision, so the payment is being released to the creator automatically."));
+        if (campaign.getCreatorId() != null) {
+            notifications.save(new Notification(campaign.getCreatorId(), campaign.getId(),
+                    Notification.PAYMENT_AUTO_RELEASE,
+                    "The brand did not review your proof for campaign " + name
+                            + " in time, so your payment is being released automatically."));
+        }
+    }
     @Override
     @Transactional(readOnly = true)
     public CampaignProofReviewsResponse history(long userId, Role role, long campaignId) {

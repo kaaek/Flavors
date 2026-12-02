@@ -71,8 +71,7 @@ flavors:
     refresh-enabled: ${FLAVORS_SOCIAL_REFRESH_ENABLED:false}
   platform:
     outbox:
-      # The skeleton emits no events, so the relay stays off.
-      relay-enabled: false
+      relay-enabled: true
     revocation:
       # Hear identity's "logins revoked" events (suspension, password reset) over RabbitMQ, so a revoked token is
       # refused at once instead of when it expires. Off, only expiry (5 minutes) ends it.

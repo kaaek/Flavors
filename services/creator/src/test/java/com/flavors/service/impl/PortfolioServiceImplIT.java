@@ -27,6 +27,8 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import com.flavors.support.CreatorFixtures;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -282,7 +284,7 @@ class PortfolioServiceImplIT {
     // ---- POST /featured ----
 
     @Test
-    void featuringACompletedCampaignWorks() {
+    void featuringACompletedCampaignWithoutRedemptionsWorks() {
         long lara = newCreator(true);
         long completed = newCampaign(newBrand(), lara, "COMPLETED");
 
@@ -294,12 +296,13 @@ class PortfolioServiceImplIT {
     }
 
     // TC-F1.2.2
-    @Test
-    void featuringACampaignThatIsNotCompletedIsRefused() {
+    @ParameterizedTest
+    @ValueSource(strings = {"ACTIVE", "DISPUTED", "CANCELLED", "REJECTED"})
+    void featuringACampaignThatIsNotCompletedIsRefused(String status) {
         long lara = newCreator(true);
-        long active = newCampaign(newBrand(), lara, "ACTIVE");
+        long campaign = newCampaign(newBrand(), lara, status);
 
-        assertThatThrownBy(() -> service.featureCampaign(lara, active))
+        assertThatThrownBy(() -> service.featureCampaign(lara, campaign))
                 .isInstanceOf(InvalidPortfolioException.class)
                 .hasMessageContaining("completed");
 

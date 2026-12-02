@@ -1,0 +1,42 @@
+services:
+  gateway:
+    ports: !override
+      - "127.0.0.1:8088:80"
+  rabbitmq:
+    ports: !reset []
+  identity:
+    image: eec59-notification/identity:local
+  creator:
+    image: eec59-notification/creator:local
+  brand:
+    image: eec59-notification/brand:local
+  proof:
+    image: eec59-notification/proof:local
+  offer:
+    image: eec59-notification/offer:local
+  notification:
+    image: eec59-notification/notification:local
+    environment:
+      FLAVORS_MAIL_PROVIDER: resend
+      FLAVORS_MAIL_FROM: notification@example.com
+      FLAVORS_NOTIFICATION_EMAIL_NAMESPACE: eec59-disposable
+      FLAVORS_NOTIFICATION_EMAIL_RETRY_DELAY_SECONDS: "1"
+      FLAVORS_RESEND_URL: http://fake-email:18089
+      FLAVORS_APP_BASE_URL: http://localhost:8088
+      RESEND_API_KEY: eec59-disposable-fake
+  payment:
+    image: eec59-notification/payment:local
+    environment:
+      WHISH_MODE: mock
+      FLAVORS_PAYOUT_MODE: disabled
+  campaign:
+    environment:
+      FLAVORS_PAYOUT_MODE: disabled
+  fake-email:
+    image: python:3.12-alpine
+    command: ["python", "/fake_email.py"]
+    networks: [flavors]
+    volumes:
+      - ./e2e/fake_email.py:/fake_email.py:ro
+    ports:
+      - "127.0.0.1:18089:18089"

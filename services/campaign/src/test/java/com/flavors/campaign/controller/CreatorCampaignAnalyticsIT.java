@@ -122,14 +122,16 @@ class CreatorCampaignAnalyticsIT {
         assertThat(OFFER_REQUESTS.get()).isZero();
     }
 
-    @Test
-    void noRedemptionMeansZeroRevenueAndNoRoiEvenWithAnAgreedPrice() throws Exception {
+    @ParameterizedTest
+    @EnumSource(value = CampaignStatus.class, names = {"ACTIVE", "COMPLETED"})
+    void noRedemptionMeansZeroRevenueAndNoRoiEvenWithAnAgreedPrice(CampaignStatus campaignStatus)
+            throws Exception {
         REDEMPTIONS.set("{\"redemptions\":0,\"revenueCents\":0,\"discountCents\":0}");
-        analytics(campaign(creator, CampaignStatus.ACTIVE)).andExpect(status().isOk())
+        analytics(campaign(creator, campaignStatus)).andExpect(status().isOk())
                 .andExpect(content().json("""
-                        {"status":"ACTIVE","engagement":%s,
+                        {"status":"%s","engagement":%s,
                          "results":{"redemptions":0,"revenueCents":0,"roiPercent":null,"refunded":false}}
-                        """.formatted(ENGAGEMENT), JsonCompareMode.STRICT));
+                        """.formatted(campaignStatus, ENGAGEMENT), JsonCompareMode.STRICT));
     }
 
     @Test
@@ -163,7 +165,9 @@ class CreatorCampaignAnalyticsIT {
         long cancelled = campaign(creator, CampaignStatus.CANCELLED);
         long disputed = campaign(creator, CampaignStatus.DISPUTED);
         long draft = campaign(creator, CampaignStatus.DRAFT);
-        long someoneElses = campaign(newCreator(), CampaignStatus.ACTIVE);
+        long otherCreator = newCreator();
+        long someoneElsesActive = campaign(otherCreator, CampaignStatus.ACTIVE);
+        long someoneElsesCompleted = campaign(otherCreator, CampaignStatus.COMPLETED);
 
         mvc.perform(get(PATH + "/analytics").with(user(principal(creator, Role.CREATOR))))
                 .andExpect(status().isOk()).andExpect(content().json("""
@@ -172,9 +176,18 @@ class CreatorCampaignAnalyticsIT {
                          {"id":%d,"name":"Campaign","status":"REJECTED"}]
                         """.formatted(disputed, cancelled, rejected), JsonCompareMode.STRICT));
         analytics(draft).andExpect(status().isNotFound());
-        analytics(someoneElses).andExpect(status().isNotFound());
+        analytics(someoneElsesActive).andExpect(status().isNotFound());
+        analytics(someoneElsesCompleted).andExpect(status().isNotFound());
         mvc.perform(get(PATH + "/{id}/analytics", disputed).with(user(principal(brand, Role.BRAND))))
                 .andExpect(status().isForbidden());
+        assertThat(OFFER_REQUESTS.get()).isZero();
+    }
+
+    @Test
+    void unauthenticatedRequestsCannotListOrReadCompletedCampaigns() throws Exception {
+        long completed = campaign(creator, CampaignStatus.COMPLETED);
+        mvc.perform(get(PATH + "/analytics")).andExpect(status().isUnauthorized());
+        mvc.perform(get(PATH + "/{id}/analytics", completed)).andExpect(status().isUnauthorized());
         assertThat(OFFER_REQUESTS.get()).isZero();
     }
 

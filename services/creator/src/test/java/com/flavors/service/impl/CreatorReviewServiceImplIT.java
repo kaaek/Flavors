@@ -92,6 +92,10 @@ class CreatorReviewServiceImplIT {
         assertThat(profile.getReviewedAt()).isNotNull();
         assertThat(reviews.listPending()).extracting("id").doesNotContain(creatorId);
         assertAudit("CREATOR_APPROVED", creatorId, adminId);
+        assertThat(reviewsPublished(creatorId, "APPROVED")).isEqualTo(1);
+        assertThatThrownBy(() -> asAdmin(adminId, () -> reviews.approve(adminId, creatorId)))
+                .isInstanceOf(ReviewNotAllowedException.class);
+        assertThat(reviewsPublished(creatorId, "APPROVED")).isEqualTo(1);
     }
 
     @Test // TC-F20.1.2
@@ -105,6 +109,7 @@ class CreatorReviewServiceImplIT {
                 .isEqualTo(VerificationStatus.PENDING_APPROVAL);
 
         asAdmin(adminId, () -> reviews.reject(adminId, creatorId, "  Account is private.  "));
+        assertThat(reviewsPublished(creatorId, "REJECTED")).isEqualTo(1);
 
         var status = statuses.statusOf(creatorId);
         assertThat(status.verificationStatus()).isEqualTo(VerificationStatus.REJECTED);
@@ -218,6 +223,27 @@ class CreatorReviewServiceImplIT {
         } finally {
             SecurityContextHolder.clearContext();
         }
+    }
+
+    @Test
+    void rolledBackReviewDoesNotPublishAnEvent() {
+        long creatorId = newCreator();
+        long adminId = newAdmin();
+        transaction.executeWithoutResult(status -> {
+            asAdmin(adminId, () -> reviews.approve(adminId, creatorId));
+            assertThat(reviewsPublished(creatorId, "APPROVED")).isEqualTo(1);
+            status.setRollbackOnly();
+        });
+        assertThat(reviewsPublished(creatorId, "APPROVED")).isZero();
+        assertThat(creators.findById(creatorId).orElseThrow().getVerificationStatus())
+                .isEqualTo(VerificationStatus.PENDING_APPROVAL);
+    }
+
+    private long reviewsPublished(long creatorId, String decision) {
+        return jdbc.queryForObject("""
+                SELECT count(*) FROM outbox WHERE type = 'creator.profile-reviewed'
+                    AND aggregate_id = ? AND payload->>'decision' = ?
+                """, Long.class, Long.toString(creatorId), decision);
     }
 
     private long newCreator() {

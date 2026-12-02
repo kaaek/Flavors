@@ -3,6 +3,7 @@ package com.flavors.notification;
 import static com.flavors.platform.messaging.MessagingTopology.NOTIFICATION_EVENTS_QUEUE;
 
 import com.flavors.contracts.events.v1.CampaignStatusChangedV1;
+import com.flavors.contracts.events.v1.CreatorProfileReviewedV1;
 import com.flavors.contracts.events.v1.PaymentEscrowHeldV1;
 import com.flavors.entity.Notification;
 import com.flavors.platform.messaging.EventConsumer;
@@ -33,7 +34,8 @@ class NotificationMessaging {
     @Bean
     EventConsumer notificationCampaignConsumer(EventConsumer.Factory factory, NotificationRepository notifications,
                                                NotificationCampaigns campaigns) {
-        return factory.forQueue(NOTIFICATION_EVENTS_QUEUE, CampaignStatusChangedV1.TYPE, PaymentEscrowHeldV1.TYPE)
+        return factory.forQueue(NOTIFICATION_EVENTS_QUEUE, CampaignStatusChangedV1.TYPE, PaymentEscrowHeldV1.TYPE,
+                        CreatorProfileReviewedV1.TYPE)
                 .on(CampaignStatusChangedV1.TYPE, CampaignStatusChangedV1.class, event -> {
                     var change = event.payload();
                     campaigns.apply(change.campaignId(), change.brandId(), change.creatorId(), change.name(),
@@ -60,6 +62,13 @@ class NotificationMessaging {
                             message));
                     notifications.save(new Notification(campaign.creatorId(), campaign.campaignId(), ESCROW_HELD,
                             message));
+                })
+                .on(CreatorProfileReviewedV1.TYPE, CreatorProfileReviewedV1.class, event -> {
+                    var review = event.payload();
+                    boolean approved = review.decision() == CreatorProfileReviewedV1.Decision.APPROVED;
+                    notifications.save(new Notification(review.creatorId(), null,
+                            approved ? "CREATOR_APPROVED" : "CREATOR_REJECTED",
+                            approved ? "Your creator profile was approved." : "Your creator profile was rejected."));
                 })
                 .build();
     }

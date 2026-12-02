@@ -67,6 +67,7 @@ class ProofReviewServiceImplTest {
     private final ProofSubmissionRepository submissions = mock(ProofSubmissionRepository.class);
     private final ProofReviewRepository reviews = mock(ProofReviewRepository.class);
     private final AuditLogger audit = mock(AuditLogger.class);
+    private final NotificationRepository notifications = mock(NotificationRepository.class);
     private final OutboxWriter writer = mock(OutboxWriter.class);
     private final CampaignOutbox outbox = new CampaignOutbox(writer);
     private final List<ProofReview> saved = new ArrayList<>();
@@ -74,7 +75,7 @@ class ProofReviewServiceImplTest {
     private final DisputeOpener disputeOpener = new DisputeOpener(campaigns, disputes, outbox, audit,
             mock(NotificationRepository.class));
     private final ProofReviewServiceImpl service = new ProofReviewServiceImpl(campaigns, new DbProofFacade(submissions), reviews,
-            new ProofReviewMapper(), audit, outbox, disputeOpener, Clock.fixed(NOW, ZoneOffset.UTC));
+        new ProofReviewMapper(), audit, outbox, disputeOpener, notifications, Clock.fixed(NOW, ZoneOffset.UTC));
     private Campaign campaign;
     private ProofSubmission submission;
 
@@ -247,7 +248,7 @@ class ProofReviewServiceImplTest {
     void decisionAndCampaignUpdateUsePostgresMicrosecondPrecision() {
         Clock preciseClock = Clock.fixed(Instant.parse("2026-11-07T08:00:00.123456789Z"), ZoneOffset.UTC);
         var preciseService = new ProofReviewServiceImpl(campaigns, new DbProofFacade(submissions), reviews,
-                new ProofReviewMapper(), audit, outbox, disputeOpener, preciseClock);
+                new ProofReviewMapper(), audit, outbox, disputeOpener, notifications, preciseClock);
 
         var result = preciseService.review(9, 42, 5, request(ProofReviewDecision.APPROVED, null));
 
@@ -476,7 +477,29 @@ class ProofReviewServiceImplTest {
         assertThat(campaign.getReleaseSubmissionId()).isEqualTo(6L);
     }
 
-    private void round(int round) {
+    @Test
+    void whenTimerCReleasesBothSidesAreTold() { // TC-F18.1.4 (day 5)
+        overdue();
+
+        assertThat(service.authorizeOverdue(42L)).isTrue();
+
+        var captor = org.mockito.ArgumentCaptor.forClass(com.flavors.entity.Notification.class);
+        verify(notifications, times(2)).save(captor.capture());
+        assertThat(captor.getAllValues()).extracting(com.flavors.entity.Notification::getUserId)
+                .containsExactlyInAnyOrder(9L, 7L); // the brand and the creator
+        assertThat(captor.getAllValues()).allSatisfy(n ->
+                assertThat(n.getType()).isEqualTo(com.flavors.entity.Notification.PAYMENT_AUTO_RELEASE));
+    }
+
+    @Test
+    void aCampaignThatIsNoLongerEligibleAtTheDeadlineNotifiesNobody() {
+        overdue();
+        field(campaign, "status", CampaignStatus.DISPUTED);
+
+        assertThat(service.authorizeOverdue(42L)).isFalse();
+
+        verifyNoInteractions(notifications);
+    }    private void round(int round) {
         field(campaign, "correctionRoundsUsed", (short) (round - 1));
         submission = submitted(5, 42, round);
         when(submissions.findById(5L)).thenReturn(Optional.of(submission));
@@ -487,6 +510,35 @@ class ProofReviewServiceImplTest {
         field(submission, "id", id);
         submission.submit(NOW.minusSeconds(30));
         return submission;
+    }
+    @Test
+    void approvalTellsTheCreator() {
+        service.review(9, 42, 5, request(ProofReviewDecision.APPROVED, null));
+
+        assertThat(sentToCreator().getType()).isEqualTo(com.flavors.entity.Notification.PROOF_APPROVED);
+    }
+
+    @Test
+    void correctionsTellTheCreator() {
+        service.review(9, 42, 5, request(ProofReviewDecision.CORRECTIONS_REQUESTED, "Fix caption"));
+
+        assertThat(sentToCreator().getType())
+                .isEqualTo(com.flavors.entity.Notification.PROOF_CORRECTIONS_REQUESTED);
+    }
+
+    @Test
+    void rejectionTellsTheCreator() {
+        service.review(9, 42, 5, request(ProofReviewDecision.REJECTED, "Wrong dish"));
+
+        assertThat(sentToCreator().getType()).isEqualTo(com.flavors.entity.Notification.PROOF_REJECTED);
+    }
+
+    private com.flavors.entity.Notification sentToCreator() {
+        var captor = org.mockito.ArgumentCaptor.forClass(com.flavors.entity.Notification.class);
+        verify(notifications).save(captor.capture());
+        assertThat(captor.getValue().getUserId()).isEqualTo(7L); // the creator of the campaign
+        assertThat(captor.getValue().getCampaignId()).isEqualTo(42L);
+        return captor.getValue();
     }
 
     private static ProofReviewRequest request(ProofReviewDecision decision, String reason) {

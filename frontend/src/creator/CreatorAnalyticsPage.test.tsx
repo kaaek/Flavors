@@ -1,6 +1,6 @@
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { apiFetch } from '../api/client'
 import { CreatorAnalyticsPage } from './CreatorAnalyticsPage'
@@ -15,6 +15,8 @@ const campaigns = [
 ]
 const engagement = { views: 1200, likes: 96, comments: 14, shares: 8 }
 const results = { redemptions: 5, revenueCents: 50000, roiPercent: 66.7 }
+const completed = { id: 5, name: 'Completed launch', status: 'COMPLETED' }
+const noRedemptions = { id: 6, name: 'Quiet launch', status: 'COMPLETED' }
 
 beforeEach(() => {
   fetchMock.mockReset()
@@ -23,10 +25,16 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function showPage(id?: number) {
+function showPage(id?: number, completedOnly = false) {
+  const params = new URLSearchParams()
+  if (completedOnly) params.set('view', 'completed')
+  if (id) params.set('campaign', String(id))
   return render(
-    <MemoryRouter initialEntries={[`/creator/analytics${id ? `?campaign=${id}` : ''}`]}>
-      <CreatorAnalyticsPage />
+    <MemoryRouter initialEntries={[`/creator/analytics?${params}`]}>
+      <Routes>
+        <Route path="/creator/analytics" element={<CreatorAnalyticsPage />} />
+        <Route path="/creator/portfolio" element={<h1>Manage portfolio</h1>} />
+      </Routes>
     </MemoryRouter>,
   )
 }
@@ -54,6 +62,8 @@ it('lists all campaign statuses and shows only aggregate figures after selection
     expect(panel.getByText(value)).toBeInTheDocument()
   }
   expect(panel.queryByText(/discount|bill amount|phone|brand cost/i)).not.toBeInTheDocument()
+  expect(panel.queryByText('Verified')).not.toBeInTheDocument()
+  expect(panel.queryByRole('link', { name: 'Manage portfolio' })).not.toBeInTheDocument()
 })
 
 it('displays dispute results so far', async () => {
@@ -66,6 +76,7 @@ it('displays dispute results so far', async () => {
   const panel = within(await screen.findByRole('region', { name: 'Campaign results' }))
   expect(panel.getByText('Disputed')).toBeInTheDocument()
   expect(await panel.findByText('$500.00')).toBeInTheDocument()
+  expect(panel.queryByText('Verified')).not.toBeInTheDocument()
 })
 
 it.each([
@@ -79,6 +90,7 @@ it.each([
   expect(panel.queryByText('Redemptions')).not.toBeInTheDocument()
   expect(panel.queryByText('Attributed revenue')).not.toBeInTheDocument()
   expect(panel.queryByText('ROI')).not.toBeInTheDocument()
+  expect(panel.queryByText('Verified')).not.toBeInTheDocument()
 })
 
 it('shows zero redemptions and revenue with a dash for ROI', async () => {
@@ -94,16 +106,112 @@ it('shows zero redemptions and revenue with a dash for ROI', async () => {
   expect(panel.getByText('—')).toBeInTheDocument()
 })
 
+it('shows a completed campaign with zero redemptions and lets the creator manage featuring', async () => {
+  fetchMock.mockResolvedValueOnce([noRedemptions]).mockResolvedValueOnce({
+    status: 'COMPLETED',
+    engagement,
+    results: { redemptions: 0, revenueCents: 0, roiPercent: null },
+  })
+  showPage(noRedemptions.id, true)
+  const panel = within(await screen.findByRole('region', { name: 'Campaign results' }))
+  expect(await panel.findByText('$0.00')).toBeInTheDocument()
+  expect(panel.getByText('0')).toBeInTheDocument()
+  expect(panel.getByText('—')).toBeInTheDocument()
+  expect(panel.queryByText('Verified')).not.toBeInTheDocument()
+  await userEvent.setup().click(panel.getByRole('link', { name: 'Manage portfolio' }))
+  expect(screen.getByRole('heading', { name: 'Manage portfolio' })).toBeInTheDocument()
+})
+
+it('filters to completed campaigns and displays verified aggregate results', async () => {
+  fetchMock.mockResolvedValueOnce([...campaigns, completed]).mockResolvedValueOnce({
+    status: 'COMPLETED',
+    engagement,
+    results,
+  })
+  showPage()
+  const user = userEvent.setup()
+  await screen.findByRole('link', { name: completed.name })
+  const completedView = screen.getByRole('link', { name: 'Completed campaigns' })
+  await user.click(completedView)
+  expect(completedView).toHaveAttribute('aria-current', 'page')
+  for (const { name } of campaigns) {
+    expect(screen.queryByRole('link', { name })).not.toBeInTheDocument()
+  }
+  await user.click(screen.getByRole('link', { name: completed.name }))
+  const panel = within(screen.getByRole('region', { name: 'Campaign results' }))
+  expect(await panel.findByText('Verified')).toBeInTheDocument()
+  for (const value of ['$500.00', '66.7%', '5', '1,200', '96', '14', '8']) {
+    expect(panel.getByText(value)).toBeInTheDocument()
+  }
+  expect(completedView).toHaveAttribute('aria-current', 'page')
+  await user.click(screen.getByRole('link', { name: 'All campaigns' }))
+  for (const { name } of campaigns) {
+    expect(screen.getByRole('link', { name })).toBeInTheDocument()
+  }
+})
+
+it('does not show Verified when a completed summary has a non-completed detail response', async () => {
+  fetchMock.mockResolvedValueOnce([completed]).mockResolvedValueOnce({
+    status: 'DISPUTED',
+    engagement,
+    results,
+  })
+  showPage(completed.id, true)
+  const panel = within(await screen.findByRole('region', { name: 'Campaign results' }))
+  expect(await panel.findByText('$500.00')).toBeInTheDocument()
+  expect(panel.getByText('Disputed')).toBeInTheDocument()
+  expect(panel.queryByText('Verified')).not.toBeInTheDocument()
+})
+
+it('shows a completed-view empty state and does not fetch a disputed selection', async () => {
+  fetchMock.mockResolvedValueOnce(campaigns)
+  showPage(2, true)
+  expect(screen.getByText(/loading campaigns/i)).toHaveAttribute('aria-busy', 'true')
+  expect(await screen.findByText('No completed campaigns yet.')).toBeInTheDocument()
+  expect(screen.getByRole('alert')).toHaveTextContent('Campaign not found.')
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
+it('shows an error if the campaign list is unavailable', async () => {
+  fetchMock.mockRejectedValueOnce(new Error('Unavailable'))
+  showPage(undefined, true)
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not load your campaigns.')
+  expect(screen.queryByText('No completed campaigns yet.')).not.toBeInTheDocument()
+})
+
+it('clears the previous results immediately when a new selection fails to load', async () => {
+  let failResults!: (error: Error) => void
+  const nextResults = new Promise<never>((_, reject) => {
+    failResults = reject
+  })
+  fetchMock
+    .mockResolvedValueOnce([completed, noRedemptions])
+    .mockResolvedValueOnce({ status: 'COMPLETED', engagement, results })
+    .mockReturnValueOnce(nextResults)
+  showPage(completed.id, true)
+  expect(await screen.findByText('Verified')).toBeInTheDocument()
+
+  await userEvent.setup().click(screen.getByRole('link', { name: noRedemptions.name }))
+  const panel = within(screen.getByRole('region', { name: 'Campaign results' }))
+  expect(panel.getByRole('heading', { name: noRedemptions.name })).toBeInTheDocument()
+  expect(panel.getByText(/loading campaign results/i)).toHaveAttribute('aria-busy', 'true')
+  expect(panel.queryByText('$500.00')).not.toBeInTheDocument()
+  expect(panel.queryByText('Verified')).not.toBeInTheDocument()
+  failResults(new Error('Unavailable'))
+  expect(await panel.findByRole('alert')).toHaveTextContent('Could not load campaign results.')
+})
+
 it('shows a dash and a refunded note when the campaign was refunded', async () => {
-  fetchMock.mockResolvedValueOnce(campaigns).mockResolvedValueOnce({
+  fetchMock.mockResolvedValueOnce([completed]).mockResolvedValueOnce({
     status: 'COMPLETED',
     engagement,
     results: { redemptions: 5, revenueCents: 50000, roiPercent: null, refunded: true },
   })
-  showPage(1)
+  showPage(completed.id, true)
   const panel = within(await screen.findByRole('region', { name: 'Campaign results' }))
   expect(await panel.findByText('$500.00')).toBeInTheDocument()
   expect(panel.getByText('—')).toBeInTheDocument()
+  expect(panel.getByText('Verified')).toBeInTheDocument()
   expect(
     panel.getByText('This campaign was refunded, so no ROI is calculated.'),
   ).toBeInTheDocument()
