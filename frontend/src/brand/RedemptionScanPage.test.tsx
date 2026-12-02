@@ -30,6 +30,7 @@ const confirmed = {
 const auth: AuthContextValue = {
   state: { status: 'authenticated', me: { id: 12, email: 'cashier@example.com', role: 'BRAND' } },
   refresh: vi.fn(),
+  clear: vi.fn(),
 }
 
 beforeEach(() => {

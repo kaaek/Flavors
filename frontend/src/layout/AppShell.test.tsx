@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useNavigate } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppRoutes } from '../App'
 import { apiFetch } from '../api/client'
@@ -117,6 +117,40 @@ describe('the top bar', () => {
     await waitFor(() =>
       expect(apiFetchMock).toHaveBeenCalledWith('/api/auth/logout', { method: 'POST' }),
     )
+  })
+})
+
+describe('after logging out', () => {
+  // M3: the access token outlives the logout for a few minutes, so the server may still say who the user is; the
+  // pages visited before must still be gone when the browser's Back button returns to them.
+  function BackButton() {
+    const navigate = useNavigate()
+    return <button onClick={() => void navigate(-1)}>Back</button>
+  }
+
+  it('does not show the previous page again when the user goes back', async () => {
+    const user = userEvent.setup()
+    serverWith('CREATOR', {
+      '/api/creator/status': { verificationStatus: 'REJECTED', rejectionReason: 'Blurry photos' },
+      '/api/auth/logout': undefined,
+    })
+    render(
+      <MemoryRouter initialEntries={['/creator/status']}>
+        <AuthProvider>
+          <AppRoutes />
+          <BackButton />
+        </AuthProvider>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText(/Blurry photos/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Log out' }))
+    expect(await screen.findByRole('button', { name: 'Log in' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+
+    expect(screen.queryByText(/Blurry photos/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('navigation', { name: 'Main' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Log in' })).toBeInTheDocument()
   })
 })
 

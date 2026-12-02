@@ -80,7 +80,11 @@ describe('EEC-35 creator portfolio', () => {
       displayName: 'Sara Foodie',
     }
 
-    fetchMock.mockResolvedValueOnce(base).mockResolvedValueOnce(sara)
+    fetchMock.mockImplementation((path: string) =>
+      Promise.resolve(
+        path.endsWith('/warnings') ? [] : path.includes('/creators/8/') ? sara : base,
+      ),
+    )
 
     render(
       <MemoryRouter initialEntries={['/brand/creators/7/portfolio']}>
@@ -105,5 +109,40 @@ describe('EEC-35 creator portfolio', () => {
     expect(await screen.findByRole('heading', { name: 'Sara Foodie' })).toBeInTheDocument()
 
     expect(fetchMock).toHaveBeenCalledWith('/api/brand/creators/8/portfolio')
+  })
+
+  // F5 / FR-F9.2: the warning is on the creator's profile for brands too; only the date, not the campaign.
+  it("shows the creator's warnings to the brand, without naming any campaign", async () => {
+    fetchMock.mockImplementation((path: string) =>
+      Promise.resolve(
+        path === '/api/brand/creators/7/warnings' ? [{ createdAt: '2026-12-01T10:00:00Z' }] : base,
+      ),
+    )
+    render(
+      <MemoryRouter initialEntries={['/brand/creators/7/portfolio']}>
+        <Routes>
+          <Route path="/brand/creators/:creatorId/portfolio" element={<CreatorPortfolioPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    const warning = await screen.findByRole('region', { name: 'Warnings on this profile' })
+    expect(warning).toHaveTextContent('cancelled a campaign after accepting it')
+    expect(warning).toHaveTextContent('2026')
+  })
+
+  it('shows no warnings box for a creator without warnings', async () => {
+    fetchMock.mockImplementation((path: string) =>
+      Promise.resolve(path.endsWith('/warnings') ? [] : base),
+    )
+    render(
+      <MemoryRouter initialEntries={['/brand/creators/7/portfolio']}>
+        <Routes>
+          <Route path="/brand/creators/:creatorId/portfolio" element={<CreatorPortfolioPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await screen.findByRole('heading', { name: 'Layla Eats' })
+    expect(screen.queryByRole('region', { name: /Warnings/ })).not.toBeInTheDocument()
   })
 })

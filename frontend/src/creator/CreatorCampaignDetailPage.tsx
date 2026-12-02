@@ -366,6 +366,7 @@ function CreatorCampaignDetail({ campaignId }: { campaignId: number }) {
           campaignId={campaign.id}
           viewer="creator"
           fallbackStatus={campaign.escrowStatus}
+          expectFrozen={campaign.status === 'DISPUTED'}
           refreshKey={campaign.updatedAt}
           onStatusChanged={refreshCampaign}
         />
@@ -374,6 +375,7 @@ function CreatorCampaignDetail({ campaignId }: { campaignId: number }) {
         <CreatorProofSection
           campaignId={campaign.id}
           lastPostingDate={campaign.lastPostingDate}
+          campaignStatus={campaign.status}
           onSubmitted={() => setStatusOverride('PROOF_SUBMITTED')}
         />
       )}

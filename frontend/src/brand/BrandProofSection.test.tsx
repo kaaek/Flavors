@@ -267,6 +267,9 @@ it('lets the brand check the agreement and approve, then says what approval mean
   fireEvent.click(within(panel).getByRole('button', { name: 'Approve proof' }))
   const confirm = screen.getByRole('group', { name: 'Approve this proof?' })
   expect(requestsTo('POST', `${PROOF}/1/review`)).toHaveLength(0)
+  // C3: approval releases the payment, so the dialog must not say that releasing it is "not automated yet".
+  expect(within(confirm).getByText(/releases the payment to/)).toBeInTheDocument()
+  expect(within(confirm).queryByText(/not automated/)).not.toBeInTheDocument()
   fireEvent.click(within(confirm).getByRole('button', { name: 'Approve proof' }))
 
   expect(await screen.findByText(/You approved the proof on/)).toBeInTheDocument()

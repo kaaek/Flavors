@@ -263,7 +263,7 @@ export function CreatorSearchPage() {
       {results.status === 'error' && (
         <div className="fl-alert fl-alert--danger" role="alert">
           <Icon name="alert" />
-          <div>Could not load creators. Please try again.</div>
+          <div>{results.message ?? 'Could not load creators. Please try again.'}</div>
         </div>
       )}
 

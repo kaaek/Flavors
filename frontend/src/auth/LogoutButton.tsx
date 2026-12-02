@@ -5,14 +5,14 @@ import { useMe } from './useMe'
 
 /** @param className the button's look; the top bar passes its link style, elsewhere it is an outline button */
 export function LogoutButton({ className = 'fl-btn fl-btn--outline' }: { className?: string }) {
-  const { refresh } = useMe()
+  const { clear } = useMe()
   const navigate = useNavigate()
   const [error, setError] = useState<string>()
 
   async function logout() {
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' })
-      await refresh()
+      clear()
       navigate('/login', { replace: true })
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : 'Could not log out. Please try again.')

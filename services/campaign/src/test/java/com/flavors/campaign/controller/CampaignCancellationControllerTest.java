@@ -15,6 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.flavors.campaign.dto.CancelCampaignResponse;
 import com.flavors.campaign.dto.CancellationOptionsResponse;
 import com.flavors.campaign.dto.PostingExtensionResponse;
+import com.flavors.campaign.dto.CreatorWarningResponse;
 import com.flavors.campaign.dto.ProfileWarningResponse;
 import com.flavors.campaign.service.CampaignCancellationService;
 import com.flavors.campaign.service.CampaignCancellationService.Side;
@@ -153,5 +154,18 @@ class CampaignCancellationControllerTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].campaignId").value(42));
         mvc.perform(get("/api/creator/warnings").with(user(CREATOR)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+    }
+
+    @Test
+    void aBrandReadsACreatorsWarningsButNoOneElseDoes() throws Exception { // FR-F9.2: shown on the creator's profile
+        given(service.creatorWarnings(7)).willReturn(List.of(new CreatorWarningResponse(Instant.parse("2026-12-01T10:00:00Z"))));
+
+        mvc.perform(get("/api/brand/creators/7/warnings").with(user(BRAND)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].createdAt").value("2026-12-01T10:00:00Z"))
+                .andExpect(jsonPath("$[0].campaignId").doesNotExist())
+                .andExpect(jsonPath("$[0].reason").doesNotExist());
+        mvc.perform(get("/api/brand/creators/7/warnings").with(user(CREATOR))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/brand/creators/7/warnings")).andExpect(status().isUnauthorized());
     }
 }

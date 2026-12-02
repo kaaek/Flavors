@@ -17,12 +17,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
+  // After logout nothing of the user may stay on screen, whatever the server would still answer for a few minutes
+  // (the access token lives on until it expires), so the Back button cannot bring the old pages back.
+  const clear = useCallback(() => setState({ status: 'anonymous' }), [])
+
   useEffect(() => {
     // Fetching on mount is the point of this effect; state is set after the response arrives.
     // oxlint-disable-next-line react/set-state-in-effect -- refresh() sets state only after the await
     void refresh()
   }, [refresh])
 
-  const value = useMemo(() => ({ state, refresh }), [state, refresh])
+  const value = useMemo(() => ({ state, refresh, clear }), [state, refresh, clear])
   return <AuthContext value={value}>{children}</AuthContext>
 }

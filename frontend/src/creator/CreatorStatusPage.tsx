@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { apiFetch } from '../api/client'
+import { getMyWarnings } from '../api/profileWarnings'
 import { Icon } from '../layout/Icon'
+import { useFetchWith } from '../layout/useFetch'
+import { WarningsCard } from '../layout/WarningsCard'
 import { StatusChip, type VerificationStatus } from './StatusChip'
 
 interface CreatorStatus {
@@ -21,6 +24,8 @@ const progress: Record<VerificationStatus, string[]> = {
 /** The creator's own approval status (FR-F20.5, TC-F20.1.4). */
 export function CreatorStatusPage() {
   const [state, setState] = useState<State>({ kind: 'loading' })
+  // A nicety on top of the status: if the warnings cannot be loaded, the page still works without them.
+  const warnings = useFetchWith(getMyWarnings)
 
   useEffect(() => {
     let cancelled = false
@@ -93,6 +98,14 @@ export function CreatorStatusPage() {
           </div>
         )}
       </div>
+
+      {warnings.status === 'ready' && Array.isArray(warnings.data) && (
+        <WarningsCard
+          title="Warnings on your profile"
+          intro="You cancelled a campaign after accepting it. Brands can see that a warning exists."
+          warnings={warnings.data}
+        />
+      )}
 
       <div className="fl-row">
         <Link className="fl-btn fl-btn--outline" to="/creator/portfolio">

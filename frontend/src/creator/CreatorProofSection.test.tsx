@@ -556,3 +556,24 @@ it('does not ask for proof before the campaign is paid', async () => {
   expect(screen.queryByRole('heading', { name: 'Delivery proof' })).not.toBeInTheDocument()
   expect(requestsTo('GET', PROOF)).toHaveLength(0)
 })
+
+// M2: opening a dispute changes the campaign on the page; the proof loaded earlier must not keep offering "Send proof".
+it('takes the form away once the page says the campaign is in dispute', async () => {
+  serve({ [`GET ${PROOF}`]: proof(), [`GET ${REVIEWS}`]: reviews() })
+  const view = render(
+    <CreatorProofSection campaignId={42} lastPostingDate="2030-01-30" onSubmitted={vi.fn()} />,
+  )
+  expect(await screen.findByLabelText('Link 1')).toBeInTheDocument()
+
+  view.rerender(
+    <CreatorProofSection
+      campaignId={42}
+      lastPostingDate="2030-01-30"
+      campaignStatus="DISPUTED"
+      onSubmitted={vi.fn()}
+    />,
+  )
+
+  expect(screen.queryByLabelText('Link 1')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Send proof' })).not.toBeInTheDocument()
+})

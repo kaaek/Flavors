@@ -159,3 +159,27 @@ it('shows an error when the search fails', async () => {
 
   expect(await screen.findByText('Could not load creators. Please try again.')).toBeInTheDocument()
 })
+
+it("shows the server's own words when it refuses a reversed price range", async () => {
+  const user = userEvent.setup()
+  apiFetchMock.mockImplementation((path: string) =>
+    path.includes('/search?') && path.includes('minPriceCents=90000')
+      ? Promise.reject(
+          new ApiError(400, { detail: 'The minimum price must not be above the maximum price.' }),
+        )
+      : path.startsWith('/api/brand/creators/facets')
+        ? Promise.resolve({ locations: [], categories: [] })
+        : Promise.resolve(page([connected])),
+  )
+  renderPage()
+  await screen.findByText('Layla Eats')
+
+  await user.click(screen.getByRole('button', { name: 'Advanced' }))
+  await user.type(screen.getByLabelText('Min price $'), '900')
+  await user.type(screen.getByLabelText('Max price $'), '100')
+
+  expect(
+    await screen.findByText('The minimum price must not be above the maximum price.'),
+  ).toBeInTheDocument()
+  expect(screen.queryByText('Could not load creators. Please try again.')).not.toBeInTheDocument()
+})

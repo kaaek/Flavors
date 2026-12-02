@@ -9,8 +9,14 @@ interface Props {
   viewer: 'brand' | 'creator'
   fallbackStatus: EscrowStatus
   refreshKey: string
+  /** The campaign is in dispute, so the freeze is on its way: look again soon instead of in 30 seconds. */
+  expectFrozen?: boolean
   onStatusChanged?: () => void
 }
+
+/** How often and how many times to look again while a dispute's freeze is still on its way. */
+const FREEZE_CHECK_MS = 3_000
+const FREEZE_CHECKS = 10
 
 /** Mounted per campaign/role. A late response belongs only to its original instance. */
 export function EscrowPanel(props: Props) {
@@ -22,6 +28,7 @@ function CampaignEscrow({
   viewer,
   fallbackStatus,
   refreshKey,
+  expectFrozen = false,
   onStatusChanged,
 }: Props) {
   const [escrow, setEscrow] = useState<Escrow | null>(null)
@@ -31,6 +38,8 @@ function CampaignEscrow({
     let cancelled = false
     let loading = false
     let terminal = false
+    let soon: number | undefined
+    let soonLeft = FREEZE_CHECKS
 
     async function refresh() {
       if (cancelled || loading || terminal || document.visibilityState === 'hidden') {
@@ -58,6 +67,11 @@ function CampaignEscrow({
         if (fresh.status !== fallbackStatus) {
           onStatusChanged?.()
         }
+
+        // The freeze is a command to the payment service, so it lands a moment after the dispute opens.
+        if (expectFrozen && fresh.status === 'HELD' && soonLeft-- > 0) {
+          soon = window.setTimeout(() => void refresh(), FREEZE_CHECK_MS)
+        }
       } catch {
         if (!cancelled) {
           setError(true)
@@ -77,11 +91,12 @@ function CampaignEscrow({
 
     return () => {
       cancelled = true
+      window.clearTimeout(soon)
       window.clearInterval(timer)
       window.removeEventListener('focus', wake)
       document.removeEventListener('visibilitychange', wake)
     }
-  }, [campaignId, viewer, fallbackStatus, refreshKey, onStatusChanged])
+  }, [campaignId, viewer, fallbackStatus, refreshKey, expectFrozen, onStatusChanged])
 
   const status = escrow?.status ?? fallbackStatus
 

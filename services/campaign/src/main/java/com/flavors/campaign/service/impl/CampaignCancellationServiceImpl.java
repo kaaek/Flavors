@@ -4,6 +4,7 @@ import com.flavors.campaign.api.CampaignStatus;
 import com.flavors.campaign.dto.CancelCampaignResponse;
 import com.flavors.campaign.dto.CancellationOptionsResponse;
 import com.flavors.campaign.dto.PostingExtensionResponse;
+import com.flavors.campaign.dto.CreatorWarningResponse;
 import com.flavors.campaign.dto.ProfileWarningResponse;
 import com.flavors.campaign.entity.Campaign;
 import com.flavors.campaign.entity.Cancellation;
@@ -260,6 +261,13 @@ public class CampaignCancellationServiceImpl implements CampaignCancellationServ
     public List<ProfileWarningResponse> warnings(long userId) {
         return warnings.findByUserIdOrderByCreatedAtDescIdDesc(userId).stream()
                 .map(w -> new ProfileWarningResponse(w.getCampaignId(), w.getReason(), w.getCreatedAt())).toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<CreatorWarningResponse> creatorWarnings(long creatorId) {
+        return warnings.findCreatorWarnings(creatorId).stream().map(w -> new CreatorWarningResponse(w.getCreatedAt()))
+                .toList();
     }
 
     // ---- helpers --------------------------------------------------------------------------------------------------
