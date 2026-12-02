@@ -39,6 +39,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Proof review routes agree in nginx.conf and ingress.yaml
+        run: deploy/tests/check-proof-review-routes.sh
       - name: nginx -t on the gateway config
         run: |
           docker run --rm \
