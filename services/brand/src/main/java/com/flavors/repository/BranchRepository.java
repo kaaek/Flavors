@@ -8,5 +8,7 @@ public interface BranchRepository extends JpaRepository<Branch, Long> {
 
     List<Branch> findByBrandId(Long brandId);
 
+    boolean existsByBrandIdAndNameIgnoreCaseAndLocationIgnoreCase(Long brandId, String name, String location);
+
     List<Branch> findByBrandIdOrderByIdAsc(Long brandId);
 }

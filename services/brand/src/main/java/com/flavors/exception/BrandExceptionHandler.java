@@ -19,6 +19,11 @@ public class BrandExceptionHandler {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
     }
 
+    @ExceptionHandler(DuplicateBranchException.class)
+    ProblemDetail duplicateBranch(DuplicateBranchException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
+    }
+
     /** Identity did not answer a registration call: nothing was created, and the user can try again. */
     @ExceptionHandler(IdentityUnavailableException.class)
     ProblemDetail identityUnavailable(IdentityUnavailableException exception) {
