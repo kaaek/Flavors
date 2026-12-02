@@ -145,7 +145,7 @@ The browser uses one origin and stable paths. Compose uses the Nginx gateway. Ku
 | `/api/me`, `/api/auth/**`, public authentication, `/api/admin/users/**`, JWKS | Identity, with explicit Brand and Creator registration routes |
 | `/api/public/auth/register/brand`, `/api/brand/{profile,branches,saved-creators}/**`, `/api/creator/brands/search` | Brand |
 | Creator registration, `/api/creator/{status,portfolio,social}/**`, creator storefront settings, `/api/brand/creators/**`, `/api/admin/creators/**`, bare public storefront profile | Creator |
-| Brand campaign proof `/reviews` and `/{submissionId}/review` | Campaign, with precedence over the evidence route |
+| Brand, creator and admin campaign proof `/reviews` and `/{submissionId}/review` | Campaign, with precedence over the evidence route |
 | Other brand, creator and admin campaign proof paths, `/api/proof-files/**` | Proof |
 | Brand campaign payment, campaign escrow views, `/api/public/payments/**`, `/api/admin/payouts/**` | Payment |
 | `/api/creator/payments/**` | Campaign read side |

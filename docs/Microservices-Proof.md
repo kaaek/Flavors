@@ -23,7 +23,7 @@ the campaign row lock (plan §1.1). The code and tests were moved from `backend/
 | Package names | unchanged (`com.flavors.proof.*`, `com.flavors.exception`) |
 | Image | `flavors-proof` (`services/proof/Dockerfile`, built from the repository root) |
 
-The review endpoints (`/api/brand/campaigns/{id}/proof/{sid}/review`, `.../proof/reviews`) are **not** proof's: the gateway
+The review endpoints (`/api/brand/campaigns/{id}/proof/{sid}/review`, and `.../proof/reviews` for the brand, creator and admin roles) are **not** proof's: the gateway
 routes them to campaign. The monolith no longer has a copy of the proof controllers, services, mappers, storage adapters,
 image validation or their tests, so exactly one copy is live.
 

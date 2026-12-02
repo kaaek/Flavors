@@ -14,7 +14,7 @@ spec:
   rules:
     - http:
         paths:
-          - path: /api/brand/campaigns/[^/]+/proof/(reviews|[^/]+/review)(/|$)
+          - path: /api/(brand|creator|admin)/campaigns/[^/]+/proof/(reviews|[^/]+/review)(/|$)
             pathType: ImplementationSpecific
             backend:
               service: { name: campaign, port: { number: 8080 } }
