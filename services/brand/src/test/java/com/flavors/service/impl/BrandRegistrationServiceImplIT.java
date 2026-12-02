@@ -9,6 +9,7 @@ import com.flavors.dto.BranchRegistrationRequest;
 import com.flavors.dto.BrandRegistrationRequest;
 import com.flavors.dto.BrandRegistrationResponse;
 import com.flavors.platform.security.Role;
+import com.flavors.exception.DuplicateBranchException;
 import com.flavors.exception.DuplicateEmailException;
 import com.flavors.exception.IdentityUnavailableException;
 import com.flavors.repository.BrandRepository;
@@ -85,6 +86,18 @@ class BrandRegistrationServiceImplIT {
         assertThatThrownBy(() -> registration.register(request(email, List.of())))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("At least one branch is required.");
+
+        assertThat(accounts(email)).isZero();
+    }
+
+    @Test
+    void duplicateBranchesInTheRequestCreateNoAccount() {
+        String email = UUID.randomUUID() + "@example.com";
+
+        assertThatThrownBy(() -> registration.register(request(email, List.of(
+                new BranchRegistrationRequest("Downtown", "Main St"),
+                new BranchRegistrationRequest(" downtown ", "MAIN ST ")))))
+                .isInstanceOf(DuplicateBranchException.class);
 
         assertThat(accounts(email)).isZero();
     }

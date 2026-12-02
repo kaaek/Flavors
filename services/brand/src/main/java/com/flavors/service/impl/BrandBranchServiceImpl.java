@@ -8,6 +8,7 @@ import com.flavors.repository.BranchRepository;
 import com.flavors.platform.audit.AuditLogger;
 import com.flavors.service.BrandBranchService;
 import java.util.List;
+import java.util.Locale;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -43,6 +44,10 @@ public class BrandBranchServiceImpl implements BrandBranchService {
         Branch branch = branches.save(new Branch(brandId, name, location));
         auditLogger.record("BRANCH_ADDED", "branch", branch.getId());
         return toResponse(branch);
+    }
+
+    static String branchKey(String name, String location) {
+        return (name.trim() + "\u0000" + location.trim()).toLowerCase(Locale.ROOT);
     }
 
     private static BranchResponse toResponse(Branch branch) {

@@ -4,13 +4,16 @@ import com.flavors.dto.BrandRegistrationRequest;
 import com.flavors.dto.BrandRegistrationResponse;
 import com.flavors.entity.Brand;
 import com.flavors.entity.Branch;
+import com.flavors.exception.DuplicateBranchException;
 import com.flavors.platform.security.Role;
 import com.flavors.repository.BrandRepository;
 import com.flavors.repository.BranchRepository;
 import com.flavors.platform.audit.AuditLogger;
 import com.flavors.service.BrandRegistrationService;
 import com.flavors.service.IdentityClient;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -46,6 +49,12 @@ public class BrandRegistrationServiceImpl implements BrandRegistrationService {
     public BrandRegistrationResponse register(BrandRegistrationRequest request) {
         if (request.branches() == null || request.branches().isEmpty()) {
             throw new IllegalArgumentException("At least one branch is required.");
+        }
+        Set<String> seen = new HashSet<>();
+        for (var branch : request.branches()) {
+            if (!seen.add(BrandBranchServiceImpl.branchKey(branch.name(), branch.location()))) {
+                throw new DuplicateBranchException();
+            }
         }
 
         // Identity owns accounts, so it alone decides whether the email is taken (DuplicateEmailException, 409);
