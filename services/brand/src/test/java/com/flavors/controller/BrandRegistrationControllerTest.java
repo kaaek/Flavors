@@ -59,7 +59,7 @@ class BrandRegistrationControllerTest {
                                   "contactPerson":"Karim",
                                   "email":"karim@example.com",
                                   "phone":"+961 1 234567",
-                                  "password":"secret",
+                                  "password":"secret123",
                                   "branches":[]
                                 }
                                 """)
@@ -80,6 +80,19 @@ class BrandRegistrationControllerTest {
                         .header("X-XSRF-TOKEN", "token"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errors.phone").value("Enter a valid phone number."));
+
+        verifyNoInteractions(registration);
+    }
+
+    @Test
+    void passwordShorterThanEightCharactersIsRejected() throws Exception {
+        mvc.perform(post("/api/public/auth/register/brand")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validRequest().replace("secret123", "short"))
+                        .cookie(new Cookie("XSRF-TOKEN", "token"))
+                        .header("X-XSRF-TOKEN", "token"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.password").value("Password must be 8 to 72 characters."));
 
         verifyNoInteractions(registration);
     }
@@ -118,7 +131,7 @@ class BrandRegistrationControllerTest {
                   "contactPerson":"Karim",
                   "email":"karim@example.com",
                   "phone":"+961 1 234567",
-                  "password":"secret",
+                  "password":"secret123",
                   "branches":[
                     {"name":"Hamra","location":"Beirut"}
                   ]

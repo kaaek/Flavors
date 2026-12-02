@@ -64,6 +64,23 @@ class BrandBranchControllerTest {
     }
 
     @Test
+    void duplicateBranchIsRefusedWithAClearConflict() throws Exception {
+        when(branches.add(7, new com.flavors.dto.BranchRegistrationRequest("Hamra", "Beirut")))
+                .thenThrow(new com.flavors.exception.DuplicateBranchException());
+
+        mvc.perform(post("/api/brand/branches")
+                        .with(user(currentUser(7, Role.BRAND)))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"Hamra","location":"Beirut"}
+                                """)
+                        .cookie(new Cookie("XSRF-TOKEN", "token"))
+                        .header("X-XSRF-TOKEN", "token"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("You already have a branch with this name and location."));
+    }
+
+    @Test
     void creatorCannotUseBrandBranchEndpoints() throws Exception {
         mvc.perform(get("/api/brand/branches").with(user(currentUser(9, Role.CREATOR))))
                 .andExpect(status().isForbidden());
