@@ -23,6 +23,7 @@ public record BrandRegistrationRequest(
         @Pattern(regexp = "^\\+?[0-9][0-9 ()-]{5,28}$", message = "Enter a valid phone number.")
         String phone,
         @NotBlank(message = "Password is required.")
+        @Size(min = 8, max = 72, message = "Password must be 8 to 72 characters.")
         String password,
         @NotEmpty(message = "Add at least one branch.")
         List<@Valid BranchRegistrationRequest> branches,
