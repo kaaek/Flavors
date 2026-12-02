@@ -60,6 +60,10 @@ spec:
             pathType: ImplementationSpecific
             backend:
               service: { name: offer, port: { number: 8080 } }
+          - path: /api/creator/campaigns/[^/]+/offer/suggestion$
+            pathType: ImplementationSpecific
+            backend:
+              service: { name: offer, port: { number: 8080 } }
           - path: /api/public/offers(/|$)
             pathType: ImplementationSpecific
             backend:

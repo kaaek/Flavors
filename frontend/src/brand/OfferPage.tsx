@@ -15,6 +15,7 @@ import {
   type OfferInput,
 } from '../api/offers'
 import { Icon } from '../layout/Icon'
+import { OfferSuggestionSection } from '../campaigns/OfferSuggestionSection'
 import { useFetchWith } from '../layout/useFetch'
 import { LOCALE } from '../lib/locale'
 import { formatUSD } from '../lib/money'
@@ -308,6 +309,8 @@ function OfferForm({ campaign, offer: initialOffer, branches }: Loaded) {
         </div>
         <CampaignStatusChip status={campaign.status} />
       </header>
+
+      <OfferSuggestionSection campaignId={campaign.id} role="brand" />
 
       {banner && (
         <div
