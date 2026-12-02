@@ -188,7 +188,7 @@ main ◄── release/sprint-N ◄── develop ◄── EEC-NN-short-name
 |---|---|---|---|---|
 | `main` | What runs in production | (initial commit) | | **Production**, after a reviewer approves the deployment |
 | `release/sprint-N` | The sprint's release candidate, frozen at sprint end | `develop` | `main` via PR | |
-| `develop` | Integration branch; all finished work lands here | `main` | `release/sprint-N` via PR | **Staging**, automatically on every merge |
+| `develop` | Integration branch; all finished work lands here | `main` | `release/sprint-N` via PR | Automatic Railway staging deployment is intentionally paused pending the final microservices deployment strategy. |
 | `EEC-NN-short-name` | One feature/story | `develop` | `develop` via PR | |
 
 Rules:
@@ -501,8 +501,9 @@ reset-token lifetime, after-commit event listener, and privacy-preserving generi
    `FLAVORS_MAIL_PROVIDER=resend`, `RESEND_API_KEY=<secret>`,
    `FLAVORS_MAIL_FROM=Flavors <reset@verified-domain.example>` and
    `FLAVORS_APP_BASE_URL=https://<exact-staging-frontend-host>`.
-4. Deploy to staging using the team's workflow; do not change production settings. Test with an account
-   you control and confirm the link works once, expires, and leads back to staging. Check the Resend
+4. While automatic Railway staging deployment is paused, wait for a coordinated staging deployment
+   before running this check. Keep production settings unchanged. Test with an account you control
+   and confirm the link works once, expires, and leads back to staging. Check the Resend
    delivery dashboard and the application's sanitized mail error logs if a message does not arrive.
 
 The application fails startup if Resend is selected without an API key, with a malformed or local
