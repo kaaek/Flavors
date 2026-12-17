@@ -44,15 +44,9 @@ Restaurants pay food creators to post about them, and they rarely know what they
 
 ### Diner
 
-6. **Claim the offer.** A diner opens the offer on a phone, gets a personal QR code, and shows it at the till.
+6. **Claim the offer.** A diner opens the offer on a phone, gets a personal QR code, and shows it at the till. The cashier scans it, and the brand then sees redemptions, revenue, discounts, cost and ROI per campaign and per branch.
 
    <img src="docs/screenshots/07-offer-qr-mobile.png" alt="Diner QR code on a phone" width="260">
-
-### Results
-
-7. **See the ROI.** The brand sees redemptions, revenue, discounts, cost and ROI, per campaign and per branch.
-
-   ![Campaign performance](docs/screenshots/08-brand-roi.png)
 
 > The screenshots come from the eight services run directly on a development machine, not from Minikube. The data is demo data with invented names. Follower and engagement numbers are seeded, because the Instagram connection needs Meta app keys. Payments use the demo gateway, so no real money moves.
 
