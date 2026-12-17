@@ -19,7 +19,7 @@ EECE 430 course project, Fall 2026–27. Three two-week sprints:
 | Backend | Java 25, Spring Boot 4, Maven |
 | Database | PostgreSQL 17, schema managed by Flyway |
 | Frontend | React + TypeScript + Vite |
-| Deployment | One Docker image (Spring Boot serves the built frontend) on Railway |
+| Deployment | Eight Spring Boot services, a React web image, RabbitMQ and PostgreSQL behind an Nginx gateway; Docker Compose and Kubernetes (Minikube overlay), see [Architecture.md](Architecture.md) |
 | CI/CD | GitHub Actions |
 
 ## Prerequisites
@@ -35,14 +35,17 @@ EECE 430 course project, Fall 2026–27. Three two-week sprints:
 Paths are relative to the repository root. Entries marked *(planned)* arrive with EEC-27 (project foundation).
 
 ```
-services/campaign/  Spring Boot campaign API (package com.flavors), shared Flyway migrations
+services/     Eight Spring Boot services (identity, creator, brand, campaign, proof, payment, offer, notification) and a template
+libs/         Shared contracts and platform libraries
+deploy/       Gateway, web image, Docker Compose and Kubernetes (Minikube) configuration
+e2e/          End-to-end journey runner
 frontend/     React + TypeScript single-page app (Vite)
 docs/         This README and Architecture.md (design: schema, security, audit log, CI/CD)
 design/       Brand identity: logo, tokens, components, illustrations, style guide (open the .html files in a browser)
 .github/      Pull request template; CI/CD workflows (ci.yml, deploy-production.yml)
-Dockerfile    Builds the frontend and backend into one image
+Dockerfile    Builds the campaign service image (the other services have their own Dockerfile under services/)
 docker-compose.yml  Local Postgres for development
-railway.json  Railway build and health-check settings
+railway.json  Legacy Railway settings for the campaign image (automatic staging deployment is paused)
 ```
 
 See [Architecture.md](Architecture.md) for how the system is built and why. The backend's `campaign`, `proof` and
